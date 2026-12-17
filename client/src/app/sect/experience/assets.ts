@@ -72,12 +72,14 @@ import {
 } from "./materials";
 import { WorkerBitmapLoader, workerDecodePlugin } from "./bitmap-decode";
 import { addBridgeTrim } from "./bridges";
+import { addOutcrops } from "./rock-outcrops";
+import { pruneMirrorGrove } from "./mirror-grove";
 import { gatePlums } from "./blossom";
 import { addNeedles } from "./needles";
 import { gateCollars } from "./gate-collars";
 import { addArchitecturalDetail } from "./architecture";
 import { addCaldera } from "./caldera";
-import { addPineBoughsSliced } from "./pine-boughs";
+import { addPineBoughsSliced, pruneBridgeGrove } from "./pine-boughs";
 import { dressMirrorPond } from "./reflect/bank";
 import { dressKoiPool } from "./reflect/koi";
 import { IDLE_ON, planIdleSliced, type IdlePlan } from "./idle";
@@ -1312,6 +1314,8 @@ export async function prepareSetScenes(
         if (!known) ctx.hotspotMap.set(h.id, { ...h, chunk: id === "global" ? null : id, uniform: { value: 0 } });
         else if (known.size.every((s) => s <= 0)) Object.assign(known, { center: h.center, size: h.size });
       }
+      if (id === "gate") pruneBridgeGrove(root);
+      if (id === "mirror") pruneMirrorGrove(root);
       prepared.push(await prepareSceneSliced(root, prepareOpts(ctx), { budgetMs: ctx.sliceMs, ...opts.slice, signal }));
     }
     // Nothing after this waits: a load cancelled by now never comes back as a set.
@@ -1411,10 +1415,13 @@ export async function loadSet(
     disposeObjects(scenes, sharedResources(ctx));
     opts.signal.throwIfAborted();
   }
-  if (main && data.manifest.baked) addArchitecturalDetail(main, id, ctx.detail);
+  if (main && data.manifest.baked) {
+    addOutcrops(scenes, id, !ctx.detail);
+    addArchitecturalDetail(main, id, ctx.detail);
+  }
   if (main && id === "library" && data.manifest.baked) addCaldera(main);
   if (main && id === "gate" && data.manifest.baked) {
-    main.add(...gateCollars(), gatePlums(!ctx.detail));
+    main.add(...gateCollars(), gatePlums(!ctx.detail, ctx.waterfallMaterial.uniforms.uTime));
     addNeedles(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
   }
   for (const s of scenes) s.visible = false;

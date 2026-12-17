@@ -61,7 +61,7 @@ describe("streamed pine boughs", () => {
     m.material.onBeforeCompile(shader, {} as WebGLRenderer);
     expect(shader.uniforms.uNeedleTime).toBe(clock);
     expect(shader.vertexShader).toContain("sectGust(");
-    const other = (await addPineBoughsSliced([batch("mirror")], "mirror", clock, false, { budgetMs: 0 }))!;
+    const other = (await addPineBoughsSliced([batch("mirror")], "mirror", clock, false, { budgetMs: 0, pause: async () => {} }))!;
     expect(g.attributes.position.array).toEqual(other.geometry.attributes.position.array);
     expect(other.material.map).not.toBe(m.material.map);
   });
@@ -113,7 +113,8 @@ describe("streamed pine boughs", () => {
   describe.each([
     { id: "summit", ranges: [72] },
     { id: "library", ranges: [49392, 49410, 49428] },
-    { id: "gate", ranges: [51084, 51138, 51174, 51192, 51228, 51246, 51264, 51282, 55206, 55278, 55836, 55854, 56286, 56304] },
+    { id: "gate", ranges: [51084, 51102, 51120, 51138, 51174, 51192, 51228, 51246, 51264, 51282,
+      55206, 55224, 55242, 55260, 55278, 55836, 55854, 56286, 56304] },
   ])("replacing sprites in $id", ({ id, ranges }) => {
     const file = id + "_trees.glb.gz";
     it.skipIf(statSync(base + file).size < 1024).each(["", "low/"])("keeps the adjacent sprites in %s", async (tier) => {

@@ -79,6 +79,7 @@ import { gradeGlsl, SECT_LOOK, treeLiftGlsl, treeShadeGlsl, unitTint, type SectL
 import { FRAME_LOOK, starsGlsl, type FrameLook } from "@/lib/sect/looks";
 import { SUNSET_PULL, SUNSET_PULL_APPLY, sunsetPullChunk, sunsetPullData, sunsetPullGlsl, type PullChunk } from "@/lib/sect/night-bake";
 import { sandstone } from "./sandstone";
+import { cragShadows } from "./crags";
 import { clumpField, groundNoise, tilingNoise } from "@/lib/sect/noise";
 import {
   CARD_RANGE_MARGIN,
@@ -3044,7 +3045,7 @@ export function prepareBakedMaterial(mat: MeshBasicMaterial, detail?: DetailUnif
     // The abode already has a blue-hour Cycles bake. Only daylight cliffs
     // and distant spires need the extra cooling as the flight reaches night.
     const daylight = mat.name === "baked.craft.abode.rock" ? { value: 1 } : SECT_PULL.uSectPullAmount;
-    sandstone(mat, detail ?? null, getNoiseTexture(), daylight);
+    sandstone(mat, detail ?? null, getNoiseTexture(), daylight, undefined, detail ? cragShadows(SECT_LIVE) : undefined);
     return;
   }
   // The weathering goes with the detail layers: on the tiers that have their textures.

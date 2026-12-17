@@ -1,6 +1,7 @@
 import type { MeshBasicMaterial, Texture, Vector3 } from "three";
 import { STONE_RELIEF_GLSL } from "@/lib/sect/detail";
 import type { DetailUniforms } from "./materials";
+import { cragShadows, cragUniforms, CRAG_PARS } from "./crags";
 import { finishScan } from "./finish-maps";
 import { SCAN_PARS } from "@/lib/sect/surface-response";
 
@@ -9,10 +10,11 @@ import { SCAN_PARS } from "@/lib/sect/surface-response";
 export function sandstone(
   mat: MeshBasicMaterial, detail: DetailUniforms | null, noise: Texture,
   day: { value: number }, sun?: Vector3,
+  shadows?: ReturnType<typeof cragShadows>,
 ) {
   const patch = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => key + (sun ? "|sandstone" : "|bedrock") + (detail ? "|scan" : "") + "|strata3";
+  mat.customProgramCacheKey = () => key + (sun ? "|sandstone" : "|bedrock") + (detail ? "|scan" : "") + (shadows ? "|shadow" : "") + "|strata4";
   // One directional calculation per vertex. These are sheared instances, so
   // use the cofactor columns of their basis to transport the normals.
   mat.onBeforeCompile = (shader, renderer) => {
@@ -32,7 +34,8 @@ export function sandstone(
     // Unlike the neighbouring rocks, these faces have no second, night bake.
     shader.uniforms.uKarstDay = day;
     if (detail) {
-      Object.assign(shader.uniforms, finishScan("stone"));
+      Object.assign(shader.uniforms, finishScan("stone"), cragUniforms(mat.name));
+      if (shadows) Object.assign(shader.uniforms, shadows);
       shader.uniforms.uCliffScan = detail.tSectDetail;
       shader.uniforms.uScanMix = detail.uSectDetailOn;
       shader.uniforms.uStoneSun = detail.uSectSun;
@@ -42,7 +45,9 @@ export function sandstone(
       uniform float uKarstDay;
       ${detail ? "#define KARST_SCAN" : ""}
       #ifdef KARST_SCAN
+      ${shadows ? "#define CRAG_SHADOW" : ""}
       ${SCAN_PARS}
+      ${CRAG_PARS}
       uniform sampler2D uCliffScan;
       uniform float uScanMix;
       uniform vec3 uStoneSun;
@@ -118,7 +123,12 @@ export function sandstone(
       relief -= uScanMix * (.65*seam + .6*growth);
       weather = max(weather, growth*uScanMix);
       float ledge = smoothstep(.47,.81,.59*stain+.41*seep+.44*micro.y-.15*stone.x);
-      outgoingLight *= mix(vec3(1.), vec3(.42,.63,.23), ledge * uScanMix);
+
+      float closeStone = uSplit * uScanMix * (1.-smoothstep(.18,.53,pixel));
+      float legacyMoss = 1. - .86*closeStone;
+      outgoingLight *= mix(vec3(1.), vec3(.42,.63,.23), ledge * uScanMix * legacyMoss);
+      relief += closeStone * (.45*growth + .22*seam);
+      weather *= legacyMoss;
       outgoingLight *= mix(vec3(1.), vec3(.81,.95,.82), growth*uScanMix);
       // Light breaking through in patches. The seven-degree sun projects
       // even a small gap across many metres of face. Use the same world
@@ -134,6 +144,16 @@ export function sandstone(
       outgoingLight *= mix(vec3(1.), vec3(.53,.71,.39), weather);
       outgoingLight *= mix(vec3(.119,.161,.213), vec3(1.), uKarstDay);
       #ifdef KARST_SCAN
+
+      if (closeStone > .0) {
+        // The cool alcoves receive light scattered back from the stair.
+        vec3 slate = mix(outgoingLight, vec3(dot(outgoingLight,vec3(.24,.64,.12))),.24);
+        vec3 returnLight = slate*vec3(1.23,1.12,1.09)+vec3(.005,.006,.007);
+        #ifdef CRAG_SHADOW
+        returnLight *= 1. - vec3(.71,.62,.44)*cragUmbra(p,facet);
+        #endif
+        outgoingLight = mix(outgoingLight,returnLight*cragLight(p,dx,dy,facet,l,warp,seep),closeStone);
+      }
       // The sun bake already accounts for local occlusion. The moon rises
       // behind the perched eagle, grazing the rough summit and the talus.
       float night = (1.-uKarstDay) * smoothstep(226.,317.,p.y);

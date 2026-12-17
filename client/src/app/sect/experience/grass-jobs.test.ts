@@ -48,6 +48,22 @@ afterEach(() => {
 });
 
 describe("grass placement jobs", () => {
+  it("keeps the mirror bridge landing clear without clearing the bank outside the rail", () => {
+    const input = lawn();
+    for (const points of [input.ground.pos, input.rock.pos, input.cams]) {
+      for (let i = 0; i < points.length; i += 3) {
+        points[i] -= 77;
+        points[i + 1] += 59.55;
+        points[i + 2] -= 140.5;
+      }
+    }
+    const before = runSteps(placeGrass(input)).all;
+    const after = runSteps(placeGrass({ ...input, id: "mirror" })).all;
+    expect(after.count).toBeGreaterThan(0);
+    expect(after.count).toBeLessThan(before.count);
+    for (let i = 0; i < after.count; i++) expect(after.pos[i * 3]).toBeGreaterThanOrEqual(-72.45);
+  });
+
   it("transfers scratch buffers once and returns the same tuft, fringe and rim bytes as the original placement", async () => {
     vi.stubGlobal("Worker", TestWorker);
     const jobs = new GrassJobs();

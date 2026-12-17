@@ -725,6 +725,7 @@ export function grassEdges(ground: GroundSoup, rock: RockSoup): GrassEdges {
 // Instances
 
 export interface EdgeOptions {
+  excluded?: (x: number, y: number, z: number) => boolean;
   /** Scales how many instances each metre of edge gets (1 by default). */
   density?: number;
   /** Water the tufts also avoid (grass.ts underPond, nearSheet). */
@@ -784,7 +785,7 @@ function pack(ground: GroundSoup, edges: GrassEdges, slots: readonly Slot[], kin
     const x = G[a] * alpha + G[b] * beta + G[c] * gamma;
     const y = G[a + 1] * alpha + G[b + 1] * beta + G[c + 1] * gamma;
     const z = G[a + 2] * alpha + G[b + 2] * beta + G[c + 2] * gamma;
-    if (underPond(ponds, x, y, z) || nearSheet(sheets, x, y, z)) continue;
+    if (opts.excluded?.(x, y, z) || underPond(ponds, x, y, z) || nearSheet(sheets, x, y, z)) continue;
     res.pos[i * 3] = x;
     res.pos[i * 3 + 1] = y;
     res.pos[i * 3 + 2] = z;

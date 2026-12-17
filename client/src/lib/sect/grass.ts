@@ -668,6 +668,7 @@ export function flowerAt(x: number, z: number, u: number, seed = 0): number {
 
 export interface ScatterOptions {
   tier: GrassTier;
+  excluded?: (x: number, y: number, z: number) => boolean;
   ponds?: readonly Pond[];
   sheets?: SheetIndex | null;
   /** Varies the whole lawn (tests); 0 on the page. */
@@ -819,7 +820,7 @@ export function* scatterSteps(soup: GroundSoup, cams: CamIndex, opts: ScatterOpt
             const x = ax + ux * s + vx * r;
             const y = ay + uy * s + vy * r;
             const z = az + uz * s + vz * r;
-            if (underPond(ponds, x, y, z) || nearSheet(opts.sheets ?? null, x, y, z, sheetTests)) continue;
+            if (opts.excluded?.(x, y, z) || underPond(ponds, x, y, z) || nearSheet(opts.sheets ?? null, x, y, z, sheetTests)) continue;
             const w0 = 1 - s - r;
             const tu = UV[t * 6] * w0 + UV[t * 6 + 2] * s + UV[t * 6 + 4] * r;
             const tv = UV[t * 6 + 1] * w0 + UV[t * 6 + 3] * s + UV[t * 6 + 5] * r;

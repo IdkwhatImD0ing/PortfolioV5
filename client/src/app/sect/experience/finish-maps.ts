@@ -1,11 +1,14 @@
-import { ImageLoader, RepeatWrapping, Texture } from "three";
+import { DepthTexture, ImageLoader, LessEqualCompare, RepeatWrapping, Texture } from "three";
 import { WorkerBitmapLoader } from "./bitmap-decode";
 
 function scan() {
   return { tFinishScan: { value: null as Texture | null }, uFinishScan: { value: 0 } };
 }
-const maps = { stone: scan(), joinery: scan() };
-const files = { stone: "jointed-stone.webp?v=86294923cf15", joinery: "joinery.webp?v=27e69c682369" };
+const maps = { stone: scan(), joinery: scan(), split: scan(), lichen: scan() };
+const files = {
+  stone: "jointed-stone.webp?v=86294923cf15", joinery: "joinery.webp?v=27e69c682369",
+  split: "split-stone.webp?v=51a789e2e2f9", lichen: "lichen.webp?v=9772e942d1a6",
+};
 
 /** One linear data texture per material, shared across all sets, including both reflection passes. */
 export function finishScan(kind: keyof typeof maps) {
@@ -33,7 +36,21 @@ export function finishScan(kind: keyof typeof maps) {
   return state;
 }
 
+// A shadow sampler must always see a comparison texture, including while
+// the first live map is still compiling and on tiers without live shadows.
+let dummyDepth: DepthTexture | null = null;
+export function emptySunMap() {
+  if (!dummyDepth) {
+    dummyDepth = new DepthTexture(1, 1);
+    dummyDepth.compareFunction = LessEqualCompare;
+    dummyDepth.needsUpdate = true;
+  }
+  return dummyDepth;
+}
+
 export function disposeFinishMaps() {
+  dummyDepth?.dispose();
+  dummyDepth = null;
   for (const map of Object.values(maps)) {
     const t = map.tFinishScan.value;
     t?.dispose();

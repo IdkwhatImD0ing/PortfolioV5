@@ -4,7 +4,13 @@ import {
 import { seededRandom } from "@/lib/sect/travel";
 import { VEG_FLAG, type VegData } from "@/lib/sect/veg";
 import { prepareBakedMaterial } from "./materials";
-import { needleMaterial } from "./needles";
+import { finishScan } from "./finish-maps";
+import { needleMaterial, setNeedleUV } from "./needles";
+import { bridgeGrove } from "./bridge-grove";
+import { mirrorBudget, mirrorGrove, mirrorTrees } from "./mirror-grove";
+import { gateBoughs, gatePlumes } from "./gate-boughs";
+import { fernBudget, ledgeFerns } from "./ledge-ferns";
+export { pruneBridgeGrove } from "./bridge-grove";
 import { stairBank } from "./stair-bank";
 import { sliceBudget, yieldToBrowser, type SliceOptions } from "./prepare";
 
@@ -61,6 +67,11 @@ const SHOULDER: [number, Point, Point, number][] = [
   [34188, [80.57, 40.71, -2.02], [79.24, 41.31, -5.34], 6.24],
   [36804, [77.45, 39.41, -14.98], [80.34, 39.65, -14.96], 6.92],
   [36852, [90.43, 40.3, -7.41], [87.72, 41.01, -6.76], 6.03],
+  [34068, [78.02, 39.7, -.34], [80.38, 40.22, -.72], 4.71],
+  [34080, [86.68, 40.25, .06], [85.02, 40.61, -1.23], 3.93],
+  [36816, [77.23, 39.38, -.99], [80.71, 40.07, -.32], 8.09],
+  [36828, [87.29, 39.81, -6.33], [87.39, 39.88, -3.01], 8.04],
+  [36840, [88.12, 40.04, -6.24], [86.92, 40.43, -3.42], 6.91],
 ];
 
 const TIP_FACES = [0, 1, 2, 2, 1, 3, 2, 3, 0, 1, 0, 4, 4, 0, 3, 4, 3, 1];
@@ -134,6 +145,8 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
   const trees: Mesh[] = [];
   const shelves: Mesh[] = [];
   const undergrowth: Mesh[] = [];
+  const bridge = id === "gate" && scenes.some(scene => scene.userData.bridgeGrove);
+  const banks = id === "mirror" ? mirrorTrees(scenes) : [];
   let elder = false;
   let rimTrees = false;
   let perch = false;
@@ -155,17 +168,23 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
       perch = id === "gate";
     }
   });
+  if (!root && banks.length) root = scenes[0];
   if (!root) return;
   const rng = seededRandom(9203 + id.charCodeAt(0));
   const rand = (lo: number, hi: number) => lo + rng() * (hi - lo);
   const night = id === "summit" || id === "abode";
   const oldLight = elder ? 1 : 0;
   const wood: number[] = [], bark: number[] = [], faces: number[] = [];
-  const max = shelves.length ? (low ? 6400 : 16000) : (low ? 1950 : 6600);
+  const groveBudget = bridge ? (low ? 1260 : 4200) : mirrorBudget(banks, low);
+  const plumes = undergrowth.length === 1 ? gatePlumes(undergrowth[0]) : undefined;
+  const plumeBudget = plumes ? plumes.starts.length * 8 * (low ? 3 : 9) + (low ? 56 : 140) : 0;
+  const shoulderBudget = perch ? (low ? 200 : 600) : 0;
+  const ferns = shelves.length ? fernBudget(id, low) : 0;
+  const max = ferns + plumeBudget + groveBudget + shoulderBudget + (shelves.length ? (low ? 6400 : 16000) : (low ? 1950 : 6600));
   // Keep a small reserve for the exposed bushes below the lookout.
-  let limit = perch ? max - (low ? 134 : 390) : max;
+  let limit = max - ferns - plumeBudget - (groveBudget || (perch ? (low ? 134 : 390) : 0));
   const pos = new Float32Array(max * 12), uv = new Uint8Array(max * 8);
-  const green = new Uint8Array(max * 12), index = new Uint16Array(max * 6);
+  const green = new Uint8Array(max * 12), index = max > 16384 ? new Uint32Array(max * 6) : new Uint16Array(max * 6);
   const dir = new Vector3(), lateral = new Vector3(), up = new Vector3(0, 1, 0);
   let count = 0;
 
@@ -196,9 +215,8 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
       green[3 * v] = night ? 1 + 7 * lit + 33 * rim : 3 + 13 * lit + tip * 76 * tips;
       green[3 * v + 1] = night ? 2 + 12 * lit + 43 * rim : 6 + 21 * lit + tip * 91 * tips;
       green[3 * v + 2] = night ? 2 + 12 * lit + 46 * rim : 4 + 7 * lit + tip * 28 * tips;
-      uv[2 * v] = (i & 1) * 255;
-      uv[2 * v + 1] = tip * 255;
     }
+    setNeedleUV(uv, count);
     const j = 6 * count++;
     index[j] = first; index[j + 1] = index[j + 4] = first + 1;
     index[j + 2] = index[j + 3] = first + 2; index[j + 5] = first + 3;
@@ -310,7 +328,7 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
     yield;
     // Follow the centres of the old trunk rings from inside the soil
     // to the first crown. The fluted sleeve narrows into the old wood.
-    limb([
+    if (!plumes) limb([
       new Vector3(-16.9, 10.04, 77.99), new Vector3(-17.52, 10.57, 78.05),
       new Vector3(-18.19, 11.09, 78.14), new Vector3(-18.79, 11.53, 78.16),
       new Vector3(-19.37, 11.9, 78.3), new Vector3(-20.01, 12.27, 78.51),
@@ -435,11 +453,17 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
       if (!low) shoot(p, a - 1.73, rand(.1, 1.7), scale * .72, rand(.54, 1.29));
     }
   }
-  if (perch) {
+  if (banks.length) {
+    limit = max - ferns - plumeBudget;
+    yield* mirrorGrove(banks, low, limb, shoot);
+  } else if (bridge) {
+    limit = max - ferns - plumeBudget;
+    yield* bridgeGrove(low, limb, shoot);
+  } else if (perch) {
     // The shrubs rooted at the foot of the lookout have level, clipped
     // tops. Bring individual leaders through them at different heights.
     // Root and elbow positions were sampled from the packed gate shelf.
-    limit = max;
+    limit = max - ferns - plumeBudget;
     const scrub: [Point, Point, number][] = [
       [[45.3,39.45,-23.7], [46.6,42.65,-24.6], .91],
       [[45.5,39.43,-23.6], [46.8,41.43,-22.9], .68],
@@ -464,6 +488,14 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
     }
     yield;
   }
+  if (plumes) {
+    limit = max - ferns;
+    yield* gateBoughs(undergrowth[0], plumes, low, wood, bark, faces, limb, shoot);
+  }
+  if (ferns) {
+    limit = max;
+    yield* ledgeFerns(id, low, limb, shoot);
+  }
   if (!count) return;
   yield;
   if (wood.length) {
@@ -473,6 +505,7 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
     g.setIndex(faces);
     const mat = new MeshBasicMaterial({ name: "pine.bark", vertexColors: true, side: DoubleSide });
     prepareBakedMaterial(mat);
+    if (!low && (id === "gate" || id === "mirror")) weatherBark(mat);
     const branches = new Mesh(g, mat);
     branches.name = id + ".boughs";
     root.add(branches);
@@ -489,4 +522,35 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
   root.add(mesh);
   if (elder || rimTrees || perch) root.userData.replacedPines = id;
   return mesh;
+}
+
+// Break up the smooth trunk at arm's length. The grain runs up the tree,
+// with islands of the same lichen as the ledge it grows from. Both maps
+// are shared with the cliff and already resident for this set.
+function weatherBark(mat: MeshBasicMaterial) {
+  const patch = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => key + "|pineBark";
+  mat.onBeforeCompile = (shader, renderer) => {
+    patch.call(mat, shader, renderer);
+    const split = finishScan("split"), scale = finishScan("lichen");
+    shader.uniforms.tBark = split.tFinishScan;
+    shader.uniforms.uBark = split.uFinishScan;
+    shader.uniforms.tScale = scale.tFinishScan;
+    shader.uniforms.uScale = scale.uFinishScan;
+    shader.vertexShader = "varying vec3 vBark;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\n vBark = position;",
+    );
+    shader.fragmentShader = `varying vec3 vBark;
+      uniform sampler2D tBark, tScale;
+      uniform float uBark, uScale;
+    ` + shader.fragmentShader.replace("#include <opaque_fragment>", /* glsl */ `
+      vec2 barkUV = vec2(dot(vBark.xz,vec2(.51,-.32)), .16*vBark.y);
+      vec3 plate = texture2D(tBark, barkUV).rgb - .5;
+      vec2 colony = texture2D(tScale, vec2(vBark.x+.57*vBark.z,vBark.y)*.42).rg;
+      float pale = smoothstep(.46,.73,colony.r+.47*(colony.g-.5)-.25*plate.g)*uScale;
+      float relief = uBark*dot(vec3(-1.3,5.2,.93),plate) + uScale*3.1*(colony.g-.5);
+      outgoingLight *= exp2(clamp(relief,-1.7,1.21))*mix(vec3(1.),vec3(1.18,1.65,1.43),pale);
+      #include <opaque_fragment>
+    `);
+  };
 }
