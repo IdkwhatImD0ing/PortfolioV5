@@ -163,7 +163,7 @@ uniform float uScale;
 uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform vec3 uFlower[ ${FLOWER_COLORS.length} ];
-varying vec3 vColor;
+centroid varying vec3 vColor;
 #include <common>
 #include <fog_pars_vertex>
 ${grassRingGlsl()}
@@ -297,11 +297,13 @@ void main() {
 }
 
 const GRASS_FRAGMENT = /* glsl */ `
-varying vec3 vColor;
+// On a subpixel taper, a covered MSAA sample can be far from the pixel centre.
+// Interpolate at a covered location, keeping the colour inside the blade.
+centroid varying vec3 vColor;
 #include <common>
 #include <fog_pars_fragment>
 void main() {
-  gl_FragColor = vec4( vColor, 1.0 );
+  gl_FragColor = vec4( max(vColor, vec3(0.)), 1.0 );
   #include <colorspace_fragment>
   #include <fog_fragment>
 }

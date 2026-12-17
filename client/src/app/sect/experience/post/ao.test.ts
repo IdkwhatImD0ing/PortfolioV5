@@ -28,11 +28,11 @@ describe("ContactShadeEffect shader", () => {
     expect(fs).toContain("const in float depth");
     const off = fs.indexOf("if ( uAoStrength <= 0.0 || depth >= 0.999999 ) return;");
     expect(off).toBeGreaterThan(0);
-    expect(fs.indexOf("texture2D( tAo")).toBeGreaterThan(off);
+    expect(fs.indexOf("textureLod( tAo")).toBeGreaterThan(off);
     // Past the fade there is nothing to darken, before the upsample too.
     const fade = fs.indexOf("if ( fade <= 0.0 ) return;");
     expect(fade).toBeGreaterThan(off);
-    expect(fs.indexOf("texture2D( tAo")).toBeGreaterThan(fade);
+    expect(fs.indexOf("textureLod( tAo")).toBeGreaterThan(fade);
     e.dispose();
   });
 

@@ -11,6 +11,7 @@
  * that read them: the pond's image while the pond is drawn, the mirror's cube while a face of it is.
  */
 import { Frustum, Matrix4, Sphere, Vector2, Vector3, type PerspectiveCamera, type Scene, type Vector4, type WebGLRenderer } from "three";
+import { BANK, bankRadius } from "@/lib/sect/still-pond";
 import type { LoadedSet, PondReflection } from "../assets";
 import { SECT_MIRROR, SOFT_DEPTH, type WaterUniforms } from "../materials";
 import { isolateForReflection, reflectView } from "./isolate";
@@ -18,6 +19,19 @@ import { PondReuse, REFLECT, type ReflectTier } from "./plan";
 import { PondReflector, type PondImage } from "./pond";
 import { MirrorProbe } from "./probe";
 import type { SpanTimer } from "./timer";
+
+/** Called only after the regular click picker has rejected drags, obscured
+ * hot spots and taps on controls. Reject lotus pads and the bank itself. */
+export function tapPond(sets: readonly LoadedSet[], point: Vector3): boolean {
+  const pond = sets.find((s) => s.drawn && !s.dropped && !s.freed && s.pond)?.pond;
+  if (!pond || Math.abs(point.y - pond.level) > 0.016) return false;
+  const dx = point.x - BANK.x, dz = point.z - BANK.z;
+  if (Math.hypot(dx, dz) >= bankRadius(Math.atan2(dz, dx)) - 0.18) return false;
+  const now = pond.uniforms[0]?.uWaterTime.value as number;
+  if (!(now > 0)) return false;
+  for (const u of pond.uniforms) (u.uPondTap.value as Vector3).set(point.x, point.z, now);
+  return true;
+}
 
 export interface ReflectFrame {
   gl: WebGLRenderer;

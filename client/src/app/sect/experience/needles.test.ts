@@ -30,7 +30,15 @@ describe("the foreground pine tips", () => {
     expect(root.children[0].userData.pineSprays).toBeUndefined();
     expect(root.children[1]).toBe(mesh);
     const g = mesh.geometry;
-    expect(g.index!.count).toBe((low ? 2 : 3) * 6);
+    expect(g.index!.count).toBe((low ? 2 : 9) * 6);
+    expect(g.index!.array).toBeInstanceOf(Uint16Array);
+    expect(g.attributes.position.array.every(Number.isFinite)).toBe(true);
+    if (!low) {
+      const p = g.attributes.position;
+      const mid = (i: number) => (p.getX(i) + p.getX(i + 1)) * 0.5;
+      expect(mid(14)).toBeLessThan(mid(2));
+      expect(mid(26)).toBeGreaterThan(mid(2));
+    }
     expect(g.attributes.position.getY(0)).toBeCloseTo(37.82);
     expect(g.attributes.position.getY(2)).toBeCloseTo(39.12);
     expect(g.attributes.color.getY(0)).toBeCloseTo(0.92 * (47 / 255) ** 2);

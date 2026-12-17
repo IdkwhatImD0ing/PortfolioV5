@@ -67,7 +67,7 @@ import {
   Vector4,
   WebGLRenderTarget,
   ZeroFactor,
-  AdditiveBlending,
+
 } from "three";
 import {
   blazeIndices,
@@ -99,7 +99,7 @@ import type { SectMeta } from "@/lib/sect/types";
 import { distanceFade, fxTier } from "@/lib/sect/water";
 import type { LoadedSet } from "./assets";
 import { FORGE_FIRE_GLOW } from "./fx";
-import { getNoiseTexture, SECT_LOOK_GPU, sharedHazeColor, SOFT_DEPTH } from "./materials";
+import { getNoiseTexture, ADD_LIGHT, SECT_LOOK_GPU, sharedHazeColor, SOFT_DEPTH } from "./materials";
 import { keepShaderProgramsBeforeFree, materialsOf, primePrograms, programsReady } from "./program-prime";
 import type { SectStore } from "./store";
 
@@ -403,7 +403,7 @@ export function emberMaterial(src: SourceUniforms, fog: FogConstants): ShaderMat
     name: "sect.fire.embers",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: {
       uOn: src.uOn,

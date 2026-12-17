@@ -64,6 +64,38 @@ describe("the cards a chunk's shells stand in for", () => {
 });
 
 describe("a chunk's shell draw", () => {
+  it("packs the eight broadleaf sprays in the near draw and skips them when switching both grove types", () => {
+    const count = 48;
+    const forest = shellInstances({
+      count, pos: Float32Array.from({ length: count * 3 }, (_, i) => i % 3 === 0 ? i * 3 : 0),
+      height: new Float32Array(count).fill(8), radius: new Float32Array(count).fill(4),
+      yaw: new Uint8Array(count), sun: new Uint8Array(count),
+      family: Uint8Array.from({ length: count }, (_, i) => i % 2 === 0 ? 0 : 2),
+      flags: new Uint8Array(count),
+    }, FAMILIES);
+    const batches = crownBatches(forest);
+    expect(batches).toHaveLength(2);
+    const material = createVegMaterial(uniforms(), "sect.veg.mirror", true);
+    const made = batches.map((b) => createShellMesh(b, material));
+    const g = made[batches.findIndex((b) => b.clustered)].geometry;
+    const index = g.getIndex()!;
+    const parts = g.getAttribute("aCrownPart");
+    expect(parts.count).toBe(g.getAttribute("position").count);
+    const drawnParts = () => {
+      const result = new Set<number>();
+      for (let i = 0; i < g.drawRange.count; i++) result.add(parts.getX(index.getX(g.drawRange.start + i)));
+      return [...result];
+    };
+    expect(updateCrownDetail(made, new Vector3())).toBe(24 * (96 + 80));
+    expect(drawnParts()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(updateCrownDetail(made, new Vector3(0, 0, 1200))).toBe(count * 32);
+    expect(g.drawRange).toEqual({ start: 96 * 3, count: 32 * 3 });
+    expect(drawnParts()).toEqual([1, 2, 3, 4]);
+    expect(updateCrownDetail(made, new Vector3())).toBe(24 * (96 + 80));
+    expect(g.drawRange).toEqual({ start: 0, count: 96 * 3 });
+    disposeShellMeshes(made);
+  });
+
   it("switches only the index range of distant groves, with a return band and a guard for large crowns", () => {
     const material = createVegMaterial(uniforms(), "sect.veg.gate", false);
     const make = (radius: number) => createShellMesh({

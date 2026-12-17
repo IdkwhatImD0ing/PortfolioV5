@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending,
+  OneFactor,
   BufferGeometry,
   Color,
   CustomBlending,
@@ -321,6 +321,26 @@ describe("the night-baked stops' pull toward the sunset bake (night-bake.ts)", (
 });
 
 describe("lantern light on the gate and summit", () => {
+  it("isolates the lacquer projection and switchable terrace bounce on the gate wood", () => {
+    function make(subject: string, name = "baked.gate_A0") {
+      const mat = new MeshBasicMaterial({ map: new Texture() });
+      mat.name = name;
+      mat.userData = { baked: true };
+      patchMaterial(mat, { lit: true, exposure: 1, highlight: { value: 0 }, subject });
+      return mat;
+    }
+    const wood = make("gate");
+    const f = compile(wood);
+    expect(f.uniforms.uTerraceBounce).toEqual({ value: 1 });
+    expect(f.fragmentShader).toContain("textureGrad(tFinishScan");
+    const coat = f.fragmentShader.indexOf("outgoingLight = gateSurface(");
+    expect(coat).toBeGreaterThan(f.fragmentShader.indexOf("outgoingLight = sectLanternBounce("));
+    expect(coat).toBeLessThan(f.fragmentShader.indexOf("#include <fog_fragment>"));
+    for (const other of [make("gate-lions"), make("gate-swords"), make("gate", "baked.gate_A0.glow.lantern")]) {
+      expect(wood.customProgramCacheKey()).not.toBe(other.customProgramCacheKey());
+      expect(compile(other).fragmentShader).not.toContain("uTerraceBounce");
+    }
+  });
   const hotspot = (name: string, extra: Record<string, unknown> = {}) => {
     const mat = new MeshBasicMaterial({ map: new Texture() });
     mat.name = name;
@@ -1167,7 +1187,9 @@ describe("moon", () => {
     expect(glow.fragmentShader).toContain("sectScreenAdd( uColor * a * uStrength, ");
     expect(glow.fragmentShader).toContain("vec3 sectScreenClip( vec3 c )");
     for (const m of [glow, createBeamMaterial(fog, "#c8ada0", time), createDomeMaterial(fog, "#ffd9a0", time), createShaftMaterial(fog, time, { value: 1 })]) {
-      expect(m.blending).toBe(AdditiveBlending);
+      expect(m.blending).toBe(CustomBlending);
+      expect(m.blendSrc).toBe(SrcAlphaFactor);
+      expect(m.blendDst).toBe(OneFactor);
       expect(m.fragmentShader).not.toContain("colorspace_fragment");
     }
   });
@@ -1411,8 +1433,8 @@ describe("what veils the world says so in the frame's alpha", () => {
   });
 
   it("leaves lights that only add (beams, glows) out of it", () => {
-    expect(createBeamMaterial(fog, "#c8ada0", { value: 0 }).blending).toBe(AdditiveBlending);
-    expect(createGlowMaterial("#ffffff", 1).blending).toBe(AdditiveBlending);
+    expect(createBeamMaterial(fog, "#c8ada0", { value: 0 }).blendDstAlpha).toBe(OneFactor);
+    expect(createGlowMaterial("#ffffff", 1).blendSrcAlpha).toBe(ZeroFactor);
   });
 });
 

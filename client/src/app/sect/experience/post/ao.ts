@@ -161,20 +161,24 @@ void main() {
   vec4 c = texture2D( tAo, vUv );
   vec2 sum = c.rb * 0.2270;
   float wsum = 0.2270;
+  float mask = c.a * wsum;
   // A sample counts while it lies on the same surface: within a few percent of this pixel's depth.
   float tol = 1.0 / ( c.g * 0.03 + 0.02 );
   for ( int i = 1; i <= 3; i ++ ) {
     float g = i == 1 ? 0.1945 : ( i == 2 ? 0.1216 : 0.0540 );
     vec2 o = uStep * float( i );
-    vec3 a = texture2D( tAo, vUv + o ).rgb;
-    vec3 b = texture2D( tAo, vUv - o ).rgb;
+    vec4 a = texture2D( tAo, vUv + o );
+    vec4 b = texture2D( tAo, vUv - o );
     float wa = g * max( 0.0, 1.0 - abs( a.g - c.g ) * tol );
     float wb = g * max( 0.0, 1.0 - abs( b.g - c.g ) * tol );
     sum += a.rb * wa + b.rb * wb;
+    mask += a.a * wa + b.a * wb;
     wsum += wa + wb;
   }
   sum /= wsum;
-  // a rides along unblurred (the shafts keep a mask there).
+  #ifdef BLUR_SHADOW_MASK
+  c.a = mask / wsum;
+  #endif
   gl_FragColor = vec4( sum.x, c.g, sum.y, c.a );
 }
 `;
@@ -207,7 +211,9 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   float wsum = 0.0;
   for ( int i = 0; i < 4; i ++ ) {
     vec2 o = vec2( float( i - ( i / 2 ) * 2 ), float( i / 2 ) );
-    vec2 s = texture2D( tAo, base + o * texel ).rg;
+    // Neighbours are single-level targets. Rays past the depth cutoff
+    // skipped this loop, so their derivatives cannot be used here.
+    vec2 s = textureLod( tAo, base + o * texel, 0.0 ).rg;
     vec2 bw = mix( 1.0 - f, f, o );
     float w = ( bw.x * bw.y + 1e-3 ) / ( 0.02 + abs( s.g - z ) / z );
     sum += s.r * w;

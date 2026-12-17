@@ -259,7 +259,7 @@ export const WATERFALL_FX = {
   maxPathDistance: 1500,
   spray: {
     /** Drops in the one instanced draw, shared by the feet in view. */
-    count: { high: 250, mid: 160, low: 80 },
+    count: { high: 1200, mid: 510, low: 160 },
     /** Full within `near` of the camera, gone by `far`. */
     near: 140,
     far: 300,
@@ -278,7 +278,7 @@ export const WATERFALL_FX = {
     /** Horizontal air drag (1/s). */
     drag: 0.8,
     /** Drop radius (m). */
-    size: [0.035, 0.09],
+    size: [0.011, 0.046],
   },
   puffs: {
     /** Puffs per foot in view (instances are laid out `max` per foot). */
@@ -288,7 +288,7 @@ export const WATERFALL_FX = {
     far: 700,
     period: [4.5, 7.5],
     /** Peak opacity of one puff. */
-    opacity: [0.15, 0.3],
+    opacity: [0.09, 0.21],
     /** Birth ring (x width), rise (x scale) and outward roll (x scale). */
     ring: [0.1, 0.55],
     rise: [0.3, 0.8],
@@ -296,7 +296,7 @@ export const WATERFALL_FX = {
     /** Azimuth spread around the pour direction (share of a full turn). */
     spread: 0.8,
     /** Radius at birth (x width), and growth over a life (0.8: 1.8x at the end). */
-    size: [0.3, 0.55],
+    size: [0.23, 0.49],
     grow: 0.8,
     /** Share of the wind a puff drifts with. */
     wind: 0.3,
@@ -311,17 +311,17 @@ export const WATERFALL_FX = {
     radius: 1.5,
     /**
      * The boil mound under the fall (x width, at most boilMax): a flat top out to boilIn of the
-     * radius, meeting the pool at boilOut. Tall enough to cover the abode's baked foam disc and
-     * splash blobs (nature.waterfall: blobs up to about 1.1 m within 0.45 x width).
+     * radius, meeting the pool at boilOut. The tallest shipped splash stones
+     * reach 250.18 m, 36 cm above the actual water plane.
      */
-    boil: 0.2,
-    boilMax: 1.6,
-    boilIn: 0.22,
-    boilOut: 0.6,
+    boil: 0.103,
+    boilMax: 1.1,
+    boilIn: 0.08,
+    boilOut: 0.55,
     /** Sits this far above the pool so it never flickers against the baked water. */
     lift: 0.04,
-    segments: 48,
-    rings: 10,
+    segments: 72,
+    rings: 20,
     /** Two foam layers drifting outward (m/s), and their texture tiles (m). */
     outward: [0.45, 0.8],
     tile: [2.6, 1.1],
@@ -369,7 +369,7 @@ export function groundedFalls<T extends { kind?: string; foot: Vec3 | null }>(fa
 export interface FallFoot {
   /** The first sheet's name (for the debug probe). */
   name: string;
-  /** Mean of the sheets' feet (world). */
+  /** Mean of the sheets' horizontal landings, on the ground at the pool. */
   center: Vec3;
   /** The pool's surface under it (three y). */
   level: number;
@@ -448,6 +448,10 @@ export function fallFeet(
       len = Math.hypot(px, pz) || 1;
     }
     const pour: [number, number] = [px / len, pz / len];
+    // The exported 'foot' is the centre of the last bent row, 77 cm above
+    // ground on the abode. The lowest corner reaches ground. Leaving that
+    // offset in puts a disc of foam above the koi and hides the shore.
+    center[1] = Math.min(center[1], ...g.sheets.map(({ corners: c }) => Math.min(c[2][1], c[3][1])));
     let spread = 0;
     for (const s of g.sheets) spread = Math.max(spread, Math.hypot(s.foot[0] - center[0], s.foot[2] - center[2]));
     return {
@@ -537,11 +541,12 @@ export function buildSkirts(
   feet: readonly FallFoot[],
   segments: number = WATERFALL_FX.skirt.segments,
   rings: number = WATERFALL_FX.skirt.rings,
-): { positions: Float32Array; uv: Float32Array; skirt: Float32Array; index: Uint32Array } {
+): { positions: Float32Array; uv: Float32Array; skirt: Float32Array; current: Float32Array; index: Uint32Array } {
   const per = (segments + 1) * (rings + 1);
   const positions = new Float32Array(feet.length * per * 3);
   const uv = new Float32Array(feet.length * per * 2);
   const skirt = new Float32Array(feet.length * per * 4);
+  const current = new Float32Array(feet.length * per * 2);
   const index = new Uint32Array(feet.length * segments * rings * 6);
   let v = 0;
   let t = 0;
@@ -558,6 +563,7 @@ export function buildSkirts(
         positions.set([f.center[0] + Math.cos(a) * r, y, f.center[2] + Math.sin(a) * r], v * 3);
         uv.set([j / segments, s], v * 2);
         skirt.set([R, k, slope, f.width], v * 4);
+        current.set([Math.cos(a - f.pourAngle), Math.sin(a - f.pourAngle)], v * 2);
         v++;
       }
     }
@@ -571,7 +577,7 @@ export function buildSkirts(
       }
     }
   });
-  return { positions, uv, skirt, index };
+  return { positions, uv, skirt, current, index };
 }
 
 // ---- spray and mist puffs (mirrored by the shaders) -------------------------------------------

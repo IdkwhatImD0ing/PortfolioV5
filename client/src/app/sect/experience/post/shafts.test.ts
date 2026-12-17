@@ -158,7 +158,7 @@ describe("SunShaftsEffect shader", () => {
     expect(fs).toContain("const in float depth");
     const off = fs.indexOf("if ( uShaftGain.x <= 0.0 && uShaftGain.y <= 0.0 ) return;");
     expect(off).toBeGreaterThan(0);
-    expect(fs.indexOf("texture2D( tShafts")).toBeGreaterThan(off);
+    expect(fs.indexOf("textureLod( tShafts,")).toBeGreaterThan(off);
     expect(fs.indexOf("texture2D( tShaftsWide")).toBeGreaterThan(off);
     expect(fs).toContain(`#define SHAFT_DIM_MAX ${glslFloat(LUX.shafts.dimMax)}`);
     expect(fs).toContain("1.0 - min( take, SHAFT_DIM_MAX )");

@@ -75,6 +75,11 @@ import { addBridgeTrim } from "./bridges";
 import { gatePlums } from "./blossom";
 import { addNeedles } from "./needles";
 import { gateCollars } from "./gate-collars";
+import { addArchitecturalDetail } from "./architecture";
+import { addCaldera } from "./caldera";
+import { addPineBoughsSliced } from "./pine-boughs";
+import { dressMirrorPond } from "./reflect/bank";
+import { dressKoiPool } from "./reflect/koi";
 import { IDLE_ON, planIdleSliced, type IdlePlan } from "./idle";
 import { lookMeta } from "./look-switch";
 import { REFLECT } from "./reflect/plan";
@@ -1392,15 +1397,22 @@ export async function loadSet(
   const pond = data.manifest.baked
     ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials))
     : null;
+  if (main && pond) dressMirrorPond(main, pond, hotspotMeshes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
+  if (main && id === "abode" && data.manifest.baked) dressKoiPool(main, hotspotMeshes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
   const idle = id === "global" ? undefined : await planIdleSliced(id, main, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
   if (main && data.manifest.baked && data.manifest.rev) addBridgeTrim(main, id, data.manifest.rev, proxies, ctx.detail);
-  await yieldToBrowser();
+  if (main && data.manifest.baked) {
+    await addPineBoughsSliced(scenes, id, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (!opts.signal?.aborted) await yieldToBrowser();
   if (opts.signal?.aborted) {
     idle?.reset();
     for (const u of pond?.uniforms ?? []) u.uHasReflect.value = 0;
     disposeObjects(scenes, sharedResources(ctx));
     opts.signal.throwIfAborted();
   }
+  if (main && data.manifest.baked) addArchitecturalDetail(main, id, ctx.detail);
+  if (main && id === "library" && data.manifest.baked) addCaldera(main);
   if (main && id === "gate" && data.manifest.baked) {
     main.add(...gateCollars(), gatePlums(!ctx.detail));
     addNeedles(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);

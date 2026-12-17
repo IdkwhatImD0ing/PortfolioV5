@@ -162,13 +162,13 @@ export const LUX = {
     toe: 0.26,
     toePower: 3,
     /** Saturation after the toe (1 = unchanged): what the deeper darks take, given back as colour. */
-    saturation: 1.07,
+    saturation: 1.015,
     /**
      * Sharpening on High (0 = off): the frame's difference from its four neighbours' mean, added
      * back times this, never more than `sharpenMax` of linear light. The bake's texels are several
      * centimetres wide; this gives their edges back some bite.
      */
-    sharpen: 0.27,
+    sharpen: 0.16,
     sharpenMax: 0.032,
     /** Film grain in 8-bit steps at mid grey, fading out toward white and black. 0 = off. */
     grain: 1.6,

@@ -25,6 +25,7 @@ import type { Quality } from "@/lib/sect/runtime";
 import type { Vec3 } from "@/lib/sect/types";
 import { parseVeg, parseVegIndex, parseVegParam, shellInstanceSteps, vegBoughUniform, vegChunkId, vegShellsOn, type ShellInstances, type VegIndex } from "@/lib/sect/veg";
 import type { LoadedSet, WorldContext } from "./assets";
+import { markModeledPines } from "./pine-boughs";
 import { sliceBudget, yieldToBrowser } from "./prepare";
 import { wake, type SectStore } from "./store";
 import {
@@ -35,10 +36,10 @@ import {
   crownBatchSteps,
   disposeShellMeshes,
   farCardMeshes,
+  prepareCanopySlice,
   setCardFarCut,
   TRUNK_TRIANGLES,
   updateCrownDetail,
-  vegShell,
   type CrownBatch,
   type VegUniforms,
 } from "./veg-mesh";
@@ -70,10 +71,13 @@ interface Forest extends Pick<ShellInstances, "count" | "cards" | "plants" | "sk
   batches: CrownBatch[];
 }
 
-function* prepareForest(buffer: ArrayBuffer, families: readonly string[], sun: Vec3): Generator<void, Forest, void> {
-  const forest = yield* shellInstanceSteps(parseVeg(buffer), families, { sun });
+function* prepareForest(buffer: ArrayBuffer, families: readonly string[], sun: Vec3, modeled: string | null): Generator<void, Forest, void> {
+  const data = parseVeg(buffer);
+  if (modeled) markModeledPines(data, modeled);
+  const forest = yield* shellInstanceSteps(data, families, { sun });
   const { count, cards, plants, skipped, trunks } = forest;
   const batches = yield* crownBatchSteps(forest);
+  if (count) while (!prepareCanopySlice()) yield;
   return { count, cards, plants, skipped, trunks, batches };
 }
 
@@ -105,8 +109,8 @@ function loadIndex(base: string, rev?: Readonly<Record<string, string>>): Promis
 }
 
 /** `sun`: the direction toward the scene's sun, for each crown's depth among the others (vegDepth). */
-function loadShells(base: string, rev: Readonly<Record<string, string>> | undefined, chunk: string, sun: Vec3, sliceMs?: () => number): Promise<Loaded> {
-  const key = `${base}|${chunk}`;
+function loadShells(base: string, rev: Readonly<Record<string, string>> | undefined, chunk: string, sun: Vec3, modeled: boolean, sliceMs?: () => number): Promise<Loaded> {
+  const key = `${base}|${chunk}${modeled ? "|modeled" : ""}`;
   let p = loaded.get(key);
   if (!p) {
     p = (async (): Promise<Loaded> => {
@@ -120,7 +124,7 @@ function loadShells(base: string, rev: Readonly<Record<string, string>> | undefi
       // Keep the baked sprites drawing while the crowns are packed. Read the
       // scene's time budget again after each frame, as prepareSceneSliced does.
       const budget = sliceBudget(sliceMs);
-      const steps = prepareForest(await res.arrayBuffer(), index.families, sun);
+      const steps = prepareForest(await res.arrayBuffer(), index.families, sun, modeled ? chunk : null);
       let deadline = performance.now() + budget();
       let step = steps.next();
       while (!step.done) {
@@ -264,7 +268,8 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
     };
     const build = async (set: LoadedSet) => {
       const id = vegChunkId(set.id);
-      const got = await loadShells(ctx.data.base, ctx.data.manifest.rev, id, [ctx.sunDir.x, ctx.sunDir.y, ctx.sunDir.z], ctx.sliceMs);
+      const modeled = set.scenes.some(s => s.userData.replacedPines === id);
+      const got = await loadShells(ctx.data.base, ctx.data.manifest.rev, id, [ctx.sunDir.x, ctx.sunDir.y, ctx.sunDir.z], modeled, ctx.sliceMs);
       if (!alive(set)) return;
       const inst = got.inst;
       const root = set.scenes[0];
@@ -324,7 +329,7 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
         cards: inst.cards,
         instances: inst.count,
         batches: inst.batches.length,
-        triangles: inst.count * vegShell().triangles,
+        triangles: updateCrownDetail(made, camera.position),
         trunks: trunks ? inst.trunks.count : 0,
         trunkTriangles: trunks ? inst.trunks.count * TRUNK_TRIANGLES : 0,
         hidden: hidden.length,

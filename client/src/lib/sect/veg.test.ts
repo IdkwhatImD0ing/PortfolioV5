@@ -1,5 +1,5 @@
 import { CARD_LOOK, cardFarCutGlsl, farCutCellGlsl } from "./card-shading";
-import { SHOOT_SIZE, shootTile } from "./veg-leaves";
+import { nearLeavesGlsl, SHOOT_SIZE, shootTile } from "./veg-leaves";
 import { describe, expect, it } from "vitest";
 import { glslFloat, hexToLinear } from "./glsl";
 import { tierQuality } from "./runtime";
@@ -622,7 +622,7 @@ describe("the trunk shaders", () => {
     expect(vs).toContain("vVegRib = vec3( position.x, radius / drawn, iTrunk.z );");
     // With alpha to coverage the true width's share is the coverage, with a soft edge; without, a hard cut.
     expect(fs).toContain("#ifdef ALPHA_TO_COVERAGE");
-    expect(fs).toContain("float alpha = reveal * vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );");
+    expect(fs).toContain("float alpha = reveal * clamp( vVegRib.y, 0.0, 1.0 ) * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );");
     expect(fs).toContain("if ( vVegRib.y < 0.5 || abs( across ) > reveal ) discard;");
     expect(fs).toContain("gl_FragColor = vec4( col, alpha );");
     // The derivative is taken before any cut.
@@ -1051,6 +1051,13 @@ describe("the ?veg= switch and the tier", () => {
 });
 
 describe("the repeating leaf sprays", () => {
+  it.each([false,true])("keeps the combined foliage function's local declarations unique (craft=%s)", craft => {
+    const src = nearLeavesGlsl(craft);
+    const locals = Array.from(src.matchAll(/\b(?:float|vec[234])\s+(\w+)\s*=/g), m => m[1]);
+    expect(locals.length).toBeGreaterThan(5);
+    expect(new Set(locals).size).toBe(locals.length);
+  });
+
   it("tiles deterministically and converges to neutral leaf light, coverage and slope at the last mip", () => {
     const tile = shootTile();
     const copy = shootTile();

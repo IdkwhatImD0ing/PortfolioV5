@@ -66,7 +66,7 @@ export function castsShafts(material: Material | Material[] | undefined): boolea
   if (Array.isArray(material)) return material.some((m) => castsShafts(m));
   if (material.transparent || material.alphaTest > 0 || !material.visible) return false;
   if (/^water\./i.test(material.name)) return false;
-  return material.userData?.baked === true || /^trees\.mesh\./i.test(material.name);
+  return material.userData?.baked === true || /^trees\.mesh\./i.test(material.name) || material.name === "sect.sandstone";
 }
 
 const PHASE = LUX.shafts.phase;
@@ -97,6 +97,29 @@ float shHg( float c, float g ) {
 float shPhase( float c ) {
   return ${glslFloat(PHASE.mix)} * shHg( c, ${glslFloat(PHASE.forward)} ) + ${glslFloat(1 - PHASE.mix)} * shHg( c, ${glslFloat(PHASE.broad)} );
 }
+// Soft long-range shadows. The two live maps already resolve the joinery
+// and contact at a stop. Look for blockers several metres *in front* of the
+// receiver on the coarse sun map so we only catch neighbouring landforms.
+float shBlocker(vec3 s, vec2 offset) {
+  float depth = textureLod(tShadow, s.xy + offset, 0.).r;
+  float gap = (s.z - depth) * ${glslFloat(LUX.shafts.reach + LUX.shafts.back - 1)};
+  return smoothstep(4.0, 24.0, gap);
+}
+float shRidge(vec3 p, float t) {
+  vec3 s = (uLight * vec4(p,1.)).xyz * .5 + .5;
+  vec2 edge = abs(s.xy - .5);
+  float inside = 1. - smoothstep(.38,.49,max(edge.x,edge.y));
+  float weight = inside * smoothstep(28.,91.,t) * (1.-smoothstep(510.,1200.,t));
+  if (weight <= 0. || s.z >= 1. || s.z <= 0.) return 0.;
+  // A 1.2 degree solar disc is about two metres wide at 100 m. A second
+  // ring gives a little spill around gaps between columns of rock.
+  vec2 b = vec2(.92, .39) * (1. / ${glslFloat(2*LUX.shafts.box)});
+  vec2 a = vec2(-b.y, b.x);
+  return weight * (.2 * shBlocker(s,vec2(0.)) + .13 * (
+    shBlocker(s,b) + shBlocker(s,-b) + shBlocker(s,a) + shBlocker(s,-a)) +
+    .07 * (shBlocker(s,2.*(a+b)) + shBlocker(s,-2.*(a+b)) +
+           shBlocker(s,2.*(a-b)) + shBlocker(s,-2.*(a-b))));
+}
 void main() {
   float z = sectLinearZ( vUv );
   vec3 pv = sectViewPos( vUv, 1.0 );
@@ -121,6 +144,12 @@ void main() {
     float dt = tEnd * 2.0 * u / float( SH_STEPS );
     vec3 p = ro + rd * t;
     float sigma = uAir.x * exp( clamp( - ( p.y - uAir.y ) * uAir.z, - 8.0, 3.0 ) );
+    // Wind carries humid air through the hollows. Density is sampled at
+    // the march points, never on the projected surface behind the mist.
+    vec2 valley = vec2(p.x+.56*p.z, p.z-.25*p.x-3.5*p.y);
+    float bank = textureLod(tWeather, valley*.0017 + uWeatherDrift*.28, min(4.,.65+.087*dt)).r;
+    float low = 1.-smoothstep(uCloudTop+25.,uCloudTop+310.,p.y);
+    sigma *= (.69+.18*bank) + (1.18*low+.22)*smoothstep(.37,.72,bank);
     float w = exp( - od ) * sigma * dt * ( 1.0 - smoothstep( 0.7 * reach, reach, t ) );
     od += sigma * dt;
     vec4 lp = uLight * vec4( p, 1.0 );
@@ -143,8 +172,10 @@ void main() {
   // stripe drawn on the cloud: a is 0 there (no shade), 1 on everything that stands above it.
   float ySurf = ro.y + rd.y * z * stretch;
   float clear = z * stretch < 8000.0 ? smoothstep( uCloudTop - 60.0, uCloudTop - 15.0, ySurf ) : 1.0;
-  // r: the light the ray's lit air sends to the eye, b: what all of its air would send.
-  gl_FragColor = vec4( lit * phase, z, sum * phase, clear );
+  // Alpha stores the cloud-sea mask in the lower half, then the projected
+  // ridge shadow in the upper half. Its bilateral blur follows the depth edge.
+  float blocker = shRidge(ro+rd*(z*stretch),z*stretch);
+  gl_FragColor = vec4( lit * phase, z, sum * phase, clear * (.5 + .5*blocker) );
 }
 `;
 
@@ -199,12 +230,14 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   vec2 texel = 1.0 / uShaftSize;
   vec2 sum = vec2( 0.0 );
   float wsum = 0.0;
+  float airMask = 0.;
   for ( int i = 0; i < 4; i ++ ) {
     vec2 o = vec2( float( i - ( i / 2 ) * 2 ), float( i / 2 ) );
-    vec3 s = texture2D( tShafts, base + o * texel ).rgb;
+    vec4 s = textureLod( tShafts, base + o * texel, 0.0 );
     vec2 bw = mix( 1.0 - f, f, o );
     float w = ( bw.x * bw.y + 1e-3 ) / ( 0.02 + abs( s.g - z ) / z );
     sum += s.rb * w;
+    airMask += s.a * w;
     wsum += w;
   }
   sum /= wsum;
@@ -218,11 +251,20 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
     outputColor = vec4( max( dbg, 0.0 ), inputColor.a );
     return;
   }
-  float take = ( uShaftGain.y * max( - delta, 0.0 ) + uShaftGain.z * ( sum.y - sum.x ) ) * texture2D( tShafts, uv ).a;
-  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) * vec3(1.12,1.,.79) );
+  float air = 2.*airMask / wsum;
+  float warm = clamp((uShaftColor.r-uShaftColor.b)*1.4,0.,1.);
+  float shade = clamp(air-1.,0.,1.) * smoothstep(0.,.55,uShaftGain.y);
+  float take = ( uShaftGain.y * max( - delta, 0.0 ) + uShaftGain.z * ( sum.y - sum.x ) ) * min(1.,air);
+  // In the lee the warm direct lobe is missing but the sky still
+  // illuminates the rock. Emissive fittings are independent light sources.
+  float luma = dot(inputColor.rgb, vec3(.2126,.7152,.0722));
+  shade *= 1.-smoothstep(.52,1.1,luma);
+  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) * vec3(1.31,.99,.55) );
+  col *= 1. - shade * mix(vec3(.31,.265,.216),vec3(.42,.34,.23),warm);
+  col += vec3(.002,.004,.007) * shade;
   // Broad bands of illuminated air carry a little of the key as well.
-  float haze = max(share - .54, 0.) * sum.y * .058;
-  float beam = max(delta,0.) * 1.16 + haze;
+  float haze = max(share - .63, 0.) * sum.y * .043;
+  float beam = max(delta,0.) * .95 + haze;
   outputColor = vec4( col + uShaftColor * ( uShaftGain.x * beam ), inputColor.a );
 }
 `;
@@ -328,7 +370,7 @@ export class SunShaftsEffect extends Effect {
       uBias: new Uniform(c.bias / (c.reach + c.back - 1)),
       uCloudTop: new Uniform(fog.cloudTop),
     });
-    this.blurMaterial = fullscreenMaterial("SectSunShafts.Blur", AO_BLUR_FRAGMENT, {
+    this.blurMaterial = fullscreenMaterial("SectSunShafts.Blur", "#define BLUR_SHADOW_MASK\n" + AO_BLUR_FRAGMENT, {
       tAo: new Uniform<Texture | null>(null),
       uStep: new Uniform(new Vector2(1, 0)),
     });

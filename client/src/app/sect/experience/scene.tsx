@@ -90,7 +90,7 @@ import { fxTier } from "@/lib/sect/water";
 import { fallPickQuads, rayQuad } from "@/lib/sect/waterfall";
 import { drawable, setCardCoverage, setOverlayTier, type LoadedSet, type WorldContext } from "./assets";
 import { createPipeline, type Pipeline } from "./effects";
-import { SectReflections } from "./reflect";
+import { SectReflections, tapPond } from "./reflect";
 import { reflectTier } from "./reflect/plan";
 import { SpanTimer } from "./reflect/timer";
 import { Flames } from "./flames";
@@ -110,6 +110,7 @@ import {
   createGlowMaterial,
   createMoonMaterial,
   createSkyMaterial,
+  FORGE_CASTERS,
   releasePageTextures,
   SECT_ENV,
   setLookHaze,
@@ -1326,6 +1327,8 @@ function Hotspots({
     };
   }, [hotQueue, occ, store]);
 
+  // Streamed neighbours can rebuild the picker between taps.
+  const lastSplash = useRef<{ x: number; y: number; time: number } | null>(null);
   useEffect(() => {
     const el = gl.domElement;
     const setFrom = (e: { clientX: number; clientY: number }) => {
@@ -1522,9 +1525,21 @@ function Hotspots({
     };
     const click = (e: MouseEvent) => {
       // The click that ends a drag (free look) is not a pick.
+      const prior = lastSplash.current;
+      lastSplash.current = null;
       if (takeClick(store.look)) return;
       setFrom(e);
       const id = pick();
+      // An exact surface hit was opening the reader over its own wave.
+      // A second tap in place opens Still Pond, as do the bank, pads,
+      // keyboard, map and the single-tap reduced-motion path.
+      const again = e.detail >= 2 || (prior && e.timeStamp - prior.time < 650 &&
+        Math.hypot(prior.x - e.clientX, prior.y - e.clientY) < 28);
+      if (id === "mirror-pond" && !again && !store.reducedMotion && tapPond(sets, hitPoint)) {
+        lastSplash.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
+        wake(store, 3400);
+        return;
+      }
       if (id) onSelect(id);
       else if (pressedBy !== "mouse" && onLore) {
         // A tap names the reference under it (its card shows for a few seconds); a tap on nothing
@@ -1545,7 +1560,7 @@ function Hotspots({
       el.removeEventListener("click", click);
       if (cardFrame) cancelAnimationFrame(cardFrame);
     };
-  }, [gl, camera, size, pickables, fallPicks, ray, ndc, onSelect, onLore, loreBoxes, occ, store, hitPoint, moon, moonFromFrame]);
+  }, [gl, camera, size, pickables, fallPicks, ray, ndc, onSelect, onLore, loreBoxes, occ, store, hitPoint, moon, moonFromFrame, sets]);
 
   const lastPick = useRef(0);
   const corner = useMemo(() => new Vector3(), []);
@@ -1613,7 +1628,11 @@ function Hotspots({
     }
     for (const h of ctx.hotspotMap.values()) {
       const active = store.hovered === h.id || store.focused === h.id || store.selected === h.id;
-      const target = active ? (store.reducedMotion ? 0.85 : 0.75 + 0.25 * Math.sin(now * 3.2)) : 0;
+      // Gold Fresnel covers almost the whole reflection at this camera
+      // angle. Keep the label and a small cue while a pointer is over
+      // open water. Keyboard focus retains its full contrast.
+      const amount = h.id === "mirror-pond" && store.focused !== h.id && store.selected !== h.id ? 0.033 : 1;
+      const target = active ? amount * (store.reducedMotion ? 0.85 : 0.75 + 0.25 * Math.sin(now * 3.2)) : 0;
       if (target === 0 && h.uniform.value === 0) continue;
       h.uniform.value = damp(h.uniform.value, target, 10, delta);
     }
@@ -1637,7 +1656,22 @@ function IdleMotion({ sets, store }: { sets: LoadedSet[]; store: SectStore }) {
     IDLE_TIME.value = t;
     IDLE_ON.value = still ? 0 : 1;
     const pointed = (prefix: string) => !!(store.hovered?.startsWith(prefix) || store.focused?.startsWith(prefix));
-    for (const s of sets) if (s.idle && s.drawn) updateIdle(s.idle, t, delta, still, pointed);
+    let i = 0;
+    const casters = FORGE_CASTERS.value;
+    for (const s of sets) {
+      if (!s.idle || !s.drawn) continue;
+      updateIdle(s.idle, t, delta, still, pointed);
+      if (s.id !== "forge") continue;
+      for (const r of s.idle.rigid) {
+        if (r.name !== "forge.ring") continue;
+        for (const { box } of r.groups) {
+          if (!box || i >= casters.length) continue;
+          const { c, s0 } = box;
+          casters[i++].set(c[0], c[1], c[2], Math.sqrt(s0[0] * s0[2]) * 0.37);
+        }
+      }
+    }
+    for (; i < casters.length; i++) casters[i].w = 0;
   }, -2);
   return null;
 }
@@ -2641,6 +2675,7 @@ function SectCanvas(props: SectCanvasProps) {
     onContextLost,
   } = props;
   const [globalReady, setGlobalReady] = useState(false);
+  const proofClean = typeof window !== "undefined" && /[?&]proof=clean\b/.test(window.location.search);
   // False once the canvas has gone: R3F then loses its context on purpose (to free the GPU memory
   // at once), and that loss is not the graphics card dropping the scene.
   const mounted = useRef(false);
@@ -2751,9 +2786,9 @@ function SectCanvas(props: SectCanvasProps) {
         farFull={quality.farFull === true}
         onGlobalReady={onGlobalReady}
       />
-      {global && <Petals count={quality.post ? SECT_LOOK.petals.count : Math.round(SECT_LOOK.petals.count / 2)} store={store} sunDir={meta.sun.direction} />}
+      {global && !proofClean && <Petals count={quality.post ? SECT_LOOK.petals.count : Math.round(SECT_LOOK.petals.count / 2)} store={store} sunDir={meta.sun.direction} />}
       {global && <Cranes areas={anchors} store={store} fog={fog} fogColor={meta.fog.color} />}
-      {global && <Life meta={meta} store={store} fog={fog} quality={quality} />}
+      {global && !proofClean && <Life meta={meta} store={store} fog={fog} quality={quality} />}
       {global && <Grass chunks={chunks} ctx={ctx} meta={meta} store={store} quality={quality} debug={grassDebug} />}
       {global && <VegShells global={global} chunks={chunks} ctx={ctx} store={store} quality={quality} />}
       {global && <LiveLight chunks={chunks} ctx={ctx} store={store} quality={quality} />}

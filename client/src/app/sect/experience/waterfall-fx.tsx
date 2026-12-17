@@ -172,6 +172,7 @@ export function skirtMaterial(time: IUniform<number>, feet: number, sunDir: read
     vertexShader: /* glsl */ `
 #include <fog_pars_vertex>
 attribute vec4 skirt;
+attribute vec2 current;
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform float uFootW[ ${Math.max(feet, 1)} ];
@@ -180,16 +181,22 @@ varying float vR;
 varying float vWidth;
 varying float vW;
 varying float vShade;
+varying vec2 vFlow;
 void main() {
   vUv = uv;
   vR = skirt.x;
   vWidth = skirt.w;
+  vFlow = current * uv.y * skirt.x;
   vW = uFootW[ int( skirt.y + 0.5 ) ];
   vec3 p = position;
   // The boil heaves (most in the middle; whole turns of the angle, so the seam stays shut).
   float ang = uv.x * 6.2831853;
   float heave = 1.0 - smoothstep( 0.0, ${f(S.boilOut)}, uv.y );
-  p.y += heave * min( vWidth / 6.0, 1.5 ) * ( 0.1 * sin( uTime * 2.3 + ang * 3.0 + uv.y * 9.0 ) + 0.07 * sin( uTime * 3.7 - ang * 5.0 + uv.y * 4.0 ) );
+  // Waves travel away from the impact line. At r = 0 every copy of the
+  // polar centre must move by the same amount or a hole flashes open.
+  float crossJet = sin( vFlow.y * 3.6 + uTime * 1.7 );
+  float boil = sin( vFlow.y * 2.47 - uTime * 3.3 ) * sin( vFlow.x * 3.4 + uTime * 2.92 );
+  p.y += heave * min( vWidth / 6.0, 1.5 ) * ( 0.16 * boil + 0.07 * crossJet );
   // The mound's sides catch the low sun or turn from it (normal from the profile's slope).
   vec3 n = normalize( vec3( - skirt.z * cos( ang ), 1.0, - skirt.z * sin( ang ) ) );
   vShade = 0.8 + 0.28 * max( dot( n, uSunDir ), 0.0 ) + 0.06 * n.y;
@@ -214,6 +221,7 @@ varying float vR;
 varying float vWidth;
 varying float vW;
 varying float vShade;
+varying vec2 vFlow;
 // One return (an early return inside the branch makes ANGLE's D3D compiler warn X4000).
 float wfxFoamAt( vec2 st ) {
   float foam;
@@ -239,19 +247,30 @@ void main() {
   float f0 = wfxFoamAt( q0 );
   float f1 = wfxFoamAt( q1 );
   float foam = max( f0, f1 * 0.85 );
-  // White water: solid on the boil, breaking into lace outward (in widths of the fall).
-  float th = smoothstep( 0.2 * wd, 1.05 * wd, r ) * 0.9;
-  float white = smoothstep( th - 0.12, th + 0.12, foam );
-  white = max( white, 1.0 - smoothstep( 0.18 * wd, 0.4 * wd, r ) );
-  // Aerated water under it, out past the bake's foam disc (0.85 x width), darkening into the pool.
-  float veil = 0.92 * ( 1.0 - smoothstep( 1.15 * wd, 1.42 * wd, r + ( f0 - 0.5 ) * 1.2 ) );
-  float a = max( white, veil ) * ( 1.0 - smoothstep( 0.86, 1.0, k + ( f1 - 0.5 ) * 0.1 ) );
+  // Two unequal jets strike the pool parallel to the cleft. Break the
+  // margins into turbulent fingers. Unwrapped flow coordinates carry the
+  // large eddies through the seam of the finer polar textures.
+  vec2 currentUv = vFlow / wd - vec2( uTime * 0.098, 0.0 );
+  float eddy = texture2D( tNoise, currentUv * 0.64 ).r;
+  float bubbles = texture2D( tNoise, currentUv * 3.7 + 0.4 * eddy ).r;
+  vec2 p = vFlow / wd + vec2( -0.04, 0.12 * ( eddy - 0.5 ) );
+  float d0 = length( ( p - vec2( -0.015, -0.18 ) ) * vec2( 1.02, 0.79 ) );
+  float d1 = length( ( p - vec2( 0.09, 0.28 ) ) * vec2( 1.31, 1.42 ) );
+  float leading = min( d0, d1 ) + ( 0.52 - eddy ) * 0.48 + ( 0.5 - bubbles ) * 0.21;
+  float core = 1.0 - smoothstep( 0.05, 0.46, leading );
+  float th = 0.14 + smoothstep( 0.11, 0.89, leading ) * 0.86;
+  float lace = smoothstep( th - 0.15, th + 0.12, foam + 0.29 * ( bubbles - 0.50 ) );
+  float white = max( core * 0.78, lace );
+  float veil = 0.94 * ( 1.0 - smoothstep( 0.46, 1.26, leading ) );
+  float a = max( white, veil ) * ( 1.0 - smoothstep( 0.82, 1.0, k + ( f1 - 0.5 ) * 0.12 ) );
   a *= vW;
   if ( a < 0.01 ) discard;
   // Ripples running outward through the churned water.
-  float rip = sin( ( r - uTime * 1.4 ) * 3.9 + ( f0 - 0.5 ) * 2.5 );
-  vec3 water = mix( uWater, uDeep, smoothstep( 0.35 * wd, 1.1 * wd, r ) ) * ( 0.85 + 0.3 * f1 + 0.12 * rip );
-  vec3 col = mix( water, uFoam * ( 0.8 + 0.2 * foam ), white ) * vShade;
+  float wave = ( d0 * wd - uTime * 1.34 ) * 5.17 + 3.1 * eddy;
+  float rip = sin( wave ) + 0.46 * sin( wave * 1.47 + 1.9 * bubbles );
+  vec3 water = mix( uWater, uDeep, smoothstep( 0.18, 0.85, leading ) ) * ( 0.86 + 0.28 * f1 + 0.28 * rip );
+  water += vec3( 0.092, 0.126, 0.16 ) * smoothstep( 0.82, 1.41, rip );
+  vec3 col = mix( water, uFoam * ( 0.27 + 0.29 * foam + 0.45 * bubbles ), white ) * vShade;
   gl_FragColor = vec4( col, a );
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -324,8 +343,8 @@ void main() {
   vAlpha = a;
   vDir = fwd;
   vDist = dist;
-  // Glints re-rolled eight times a second.
-  vGlint = wfxHash( iSeed.y * 31.7 + floor( uTime * 8.0 + iSeed.w * 8.0 ) );
+  // Continuous light on a moving drop: no step changes when the camera rests.
+  vGlint = 0.5 + 0.5 * sin( 10.2 * uTime + iSeed.y * 31.7 + iSeed.w * 8.0 );
   gl_Position = projectionMatrix * viewMatrix * vec4( wp, 1.0 );
 }
 `,
@@ -346,7 +365,7 @@ void main() {
   if ( a < 0.01 ) discard;
   // Drops between the eye and the sun light up (forward scatter); a few glint past 1.0 for bloom.
   float toward = pow( max( dot( vDir, SECT_SUN_DIR ), 0.0 ), 6.0 );
-  vec3 col = uColor * ( 0.82 + 0.2 * ( 1.0 - q ) ) + uSun * toward * ( 0.5 + 1.8 * step( 0.8, vGlint ) );
+  vec3 col = uColor * ( 0.82 + 0.2 * ( 1.0 - q ) ) + uSun * toward * ( 0.5 + 1.8 * smoothstep( 0.82, 1.0, vGlint ) );
   gl_FragColor = vec4( wfxFog( col, uFogColor, vDir, vDist ), a );
 ${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
@@ -559,6 +578,7 @@ export function WaterfallFx({ meta, base, time, sets, store, fog, quality, overl
     skirtGeo.setAttribute("position", new BufferAttribute(sk.positions, 3));
     skirtGeo.setAttribute("uv", new BufferAttribute(sk.uv, 2));
     skirtGeo.setAttribute("skirt", new BufferAttribute(sk.skirt, 4));
+    skirtGeo.setAttribute("current", new BufferAttribute(sk.current, 2));
     skirtGeo.setIndex(new BufferAttribute(sk.index, 1));
     skirtGeo.computeBoundingSphere();
     const skirtMat = skirtMaterial(time, feet.length, meta.sun.direction);

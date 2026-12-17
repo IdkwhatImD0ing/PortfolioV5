@@ -1,4 +1,4 @@
-import { AdditiveBlending, Color, type ShaderMaterial, Vector3 } from "three";
+import { CustomBlending, OneFactor, ZeroFactor, Color, type ShaderMaterial, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { fogConstantsFromMeta, SCREEN_GRADE_GLSL } from "@/lib/sect/glsl";
 import { parseMeta } from "@/lib/sect/parse";
@@ -115,7 +115,7 @@ describe("the look along the flight reaches every effect", () => {
       expect(m.fragmentShader, m.name).not.toContain(SCREEN_GRADE_GLSL);
     }
     for (const name of ["sect.fire.embers", "sect.forgefire", "sect.life.motes", "sect.beam", "sect.shaft", "sect.dome"]) {
-      expect(lights.find((m) => m.name === name)?.blending, name).toBe(AdditiveBlending);
+      expect(lights.find((m) => m.name === name), name).toMatchObject({ blending: CustomBlending, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor });
     }
   });
 

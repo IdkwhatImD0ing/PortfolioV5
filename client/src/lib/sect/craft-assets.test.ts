@@ -55,12 +55,19 @@ describe.skipIf(!hasLfs)("Blender inlays, trees and rock", () => {
         }
       }
       const prefix = "baked.craft." + area.id;
-      expect(names).toEqual(["arena", "summit"].includes(area.id) ? [prefix] : [prefix, prefix + ".rock"]);
+      expect(names).toEqual([prefix, prefix + ".rock"]);
       expect(triangles).toBeGreaterThan(0);
-      // The eight foreground pines have closed needle clusters. In addition
-      // to their triangle budget cap the compressed geometry entering the browser.
-      expect(triangles).toBeLessThan(area.id === "gate" ? 295_000 : 42_000);
-      expect(packedBytes).toBeLessThan(area.id === "gate" ? 1_800_000 : 260_000);
+      // Gate, mirror and mission use the finer escarpment. The gate also
+      // streams eight foreground pines with closed clusters and shoot sockets.
+      // Mirror adds raked outcrops and a second layer of cliff pines.
+      const budget: Record<string, [number, number]> = {
+        gate: [332_000, 1_800_000],
+        mirror: [125_000, 735_000],
+        mission: [79_000, 440_000],
+      };
+      const [maxTriangles, maxBytes] = budget[area.id] ?? [57_000, 315_000];
+      expect(triangles).toBeLessThan(maxTriangles);
+      expect(packedBytes).toBeLessThan(maxBytes);
       const bytes = files.reduce((sum, file) => sum + statSync(base + file).size, 0);
       expect(bytes).toBe(tier ? area.bytesLow : area.bytes);
       return digest.digest("hex");

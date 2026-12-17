@@ -345,7 +345,7 @@ export const VEG_LOOK: VegLook = {
     bamboo: ["#27451c", "#3f6d2a", "#5f8a34", "#a3b65a"],
   },
   vary: { value: 0.24, hue: 0.09 },
-  leaves: { tileM: 7.6, dark: 0.46, bright: 1.42 },
+  leaves: { tileM: 3.4, dark: 0.45, bright: 1.52 },
   grade: 1,
   trunk: {
     // The scene's own trunks (nature.py), which scale with the tree: a broadleaf's tube is 0.034 of the prototype's
@@ -393,9 +393,10 @@ export interface ShellGeometry {
 
 /**
  * The unit crown: detail 1 is an icosphere of subdivision 1 (42 vertices, 80 triangles), detail 0
- * an octahedron split once (18 vertices, 32 triangles). Deterministic.
+ * an octahedron split once (18 vertices, 32 triangles). A clustered crown
+ * spends the same triangles on four separate, unsplit lobes.
  */
-export function shellGeometry(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
+export function shellGeometry(detail: 0 | 1 = VEG_LOOK.detail, subdivide = true): ShellGeometry {
   let verts: number[][];
   let faces: number[][];
   if (detail === 1) {
@@ -430,6 +431,10 @@ export function shellGeometry(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
   };
   const split: number[][] = [];
   for (const [a, b, c] of faces) {
+    if (!subdivide) {
+      split.push([a, b, c]);
+      continue;
+    }
     const ab = midpoint(a, b);
     const bc = midpoint(b, c);
     const ca = midpoint(c, a);
@@ -444,6 +449,21 @@ export function shellGeometry(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
   }
   const positions = new Float32Array(verts.flat());
   return { positions, normals: new Float32Array(positions), indices: new Uint16Array(split.flat()), triangles: split.length };
+}
+
+/** Central leader and three side boughs. Both LODs keep the same branch
+ * origins, so a switch in the distance preserves the shape of a grove. */
+export function clusteredShell(detail: 0 | 1): ShellGeometry {
+  const base = shellGeometry(detail, false);
+  const positions = new Float32Array(4 * base.positions.length);
+  const indices = new Uint16Array(4 * base.indices.length);
+  for (let part = 0; part < 4; part++) {
+    positions.set(base.positions, part * base.positions.length);
+    for (let i = 0; i < base.indices.length; i++) {
+      indices[part * base.indices.length + i] = base.indices[i] + part * base.positions.length / 3;
+    }
+  }
+  return { positions, normals: positions.slice(), indices, triangles: 4 * base.triangles };
 }
 
 function unit(v: number[]): number[] {
@@ -754,10 +774,17 @@ export function* shellInstanceSteps(veg: VegData, families: readonly string[], o
 }
 
 /** The trunks of the plants shellInstances turned into crowns (the same list, so the same skip rules), packed. */
-function trunkInstances(veg: VegData, crowns: readonly { i: number; a: VegArchetype; list: Crown[] }[], tone: readonly number[], look: VegLook): TrunkInstances {
+function trunkInstances(veg: VegData, crowns: readonly { i: number; a: VegArchetype; seed: number; list: Crown[] }[], tone: readonly number[], look: VegLook): TrunkInstances {
   const list: { i: number; t: Trunk }[] = [];
-  for (const { i, a, list: c } of crowns) {
+  for (const { i, a, seed, list: c } of crowns) {
     const t = plantTrunk(a, veg.height[i], veg.radius[i], c, look);
+    if (t && a === "broadleaf") {
+      // The root stays planted. End inside the central leader, on a
+      // different side of the crown for each tree, before computing bounds.
+      const lean = Math.min(c[0].rz * 0.21, veg.height[i] * 0.12) * seedRandom(seed, 21);
+      const dir = seedRandom(seed, 22) * Math.PI * 2;
+      t.top = [lean * Math.cos(dir), t.top[1] + c[0].ry * 0.13, lean * Math.sin(dir)];
+    }
     if (t) list.push({ i, t });
   }
   const count = list.length;
@@ -1175,6 +1202,10 @@ varying vec4 vVegInfo;
 // The erosion cells' size (m) and the fraction of the shoots showing past the card.
 varying float vVegEdgeM;
 varying float vVegReveal;
+// Broadleaf stands and conifers have deeper, more crowded crowns than scrub.
+varying float vVegDensity;
+// Unit fan coordinates, then 0 on the solid core or 1..2 on a fading spray.
+varying vec3 vVegFringe;
 varying vec3 vVegDark;
 varying vec3 vVegMid;
 varying vec3 vVegLight;
@@ -1199,6 +1230,7 @@ attribute vec3 iCenter;
 attribute vec4 iShape;
 attribute vec4 iParams;
 attribute float iDepth;
+attribute float aCrownPart;
 ${SHELL_VARYINGS}
 #include <common>
 #include <fog_pars_vertex>
@@ -1214,25 +1246,103 @@ vec3 sectVegYaw( vec3 v, float a ) {
 }
 void main() {
   float seed = iParams.y;
-  vec3 so = vec3( seed * 61.7, seed * 23.3, seed * 47.9 );
+  bool fringe = aCrownPart > 4.5;
+  float part = fringe ? 1.0 + mod( aCrownPart - 5.0, 4.0 ) : aCrownPart;
+  vec3 so = vec3( seed * 61.7, seed * 23.3, seed * 47.9 ) + part * vec3( 4.71, 2.58, 7.31 );
+  vVegFringe = vec3( 0.0 );
   vec3 n0 = normalize( position );
+  float h1 = sectVegHash( vec3( seed * 113.0, 1.7, 3.1 ) );
+  float h2 = sectVegHash( vec3( seed * 97.0, 5.3, 0.7 ) );
+  float h3 = sectVegHash( vec3( seed * 71.0, 2.9, 8.3 ) );
   // Lumps: +- ${f(D.amount)} of the radius along the normal.
   float lump = ( sectVegNoise( n0 * ${f(D.scale)} + so ) - 0.5 ) * 2.0 * ${f(D.amount)};
   vec3 r = iShape.xyz;
   // A spire's top narrows (iShape.w = 0: round).
   float narrow = 1.0 - iShape.w * smoothstep( -0.2, 1.0, n0.y );
   vec3 shellP = n0 * ( 1.0 + lump ) * r * vec3( narrow, 1.0, narrow );
+  bool broadleaf = iParams.w < 0.5;
+  vVegDensity = broadleaf ? 1.0 : ( iParams.w < 1.5 ? 0.65 : 0.0 );
+  vec3 offset = vec3( 0.0 );
+  float branchLight = 1.0;
+  if ( aCrownPart > 0.5 ) {
+    // A high leader overlapping three spreading limbs. The cluster's
+    // orientation, habit and height vary independently from its leaves.
+    float spread = sectVegHash( so );
+    float level = sectVegHash( so.zxy + 7.51 );
+    float habit = sectVegHash( vec3( seed * 119.2, 4.2, 1.5 ) );
+    vec3 scale;
+    if ( part < 1.5 ) {
+      offset = vec3( 0.16 * ( h3 - 0.5 ), -0.18 + 0.82 * habit, 0.14 * ( h1 - 0.5 ) );
+      scale = vec3( 0.52 + 0.14 * spread, 0.70 + 0.24 * h2, 0.56 );
+      branchLight = 1.14;
+    } else {
+      float angle = ( part - 2.0 ) * 2.094395 + ( spread - 0.5 ) * 1.08;
+      float outM = 0.39 + 0.24 * level;
+      offset = vec3( outM * cos( angle ), -0.69 + 0.73 * level + 0.43 * habit, outM * sin( angle ) );
+      scale = vec3( 0.40 + 0.15 * spread, 0.34 + 0.23 * h2, 0.36 + 0.21 * ( 1.0 - spread ) );
+      branchLight = 0.63 + 0.52 * level;
+      if ( part > 3.5 ) {
+        // Where neighbours overlap, a low mass of shaded growth fills
+        // part of the gap from the high branches to the forest floor.
+        // Pull it towards the trunk so it also sits on narrow ledges.
+        float low = min( 1.0, 0.38 + 0.54 * iDepth + 0.28 * spread );
+        offset.xz *= 1.0 - low * 0.64;
+        offset.y = mix( offset.y, -0.89, low );
+        scale.y = mix( scale.y, 1.14 + 0.22 * level, low );
+        branchLight *= 1.0 - 0.53 * low;
+      }
+    }
+    // Younger trees carry shorter lateral growth and leave breaks
+    // between the larger trees. The low shade stays close to the foot.
+    float growth = 0.68 + 0.39 * smoothstep( 0.0, 0.72, h3 );
+    scale.xz *= growth;
+    offset.xz *= growth;
+    vec3 limb = n0 * ( 1.0 + lump );
+    if ( fringe ) {
+      // Two fixed sprays on opposite sides of each bough. Reverse only
+      // the winding for a view from behind. Their positions and texture
+      // coordinates never rotate towards a camera or reflection.
+      float turn = 6.283185 * spread + ( aCrownPart > 8.5 ? 2.35 + level : 0.0 );
+      vec3 outDir = vec3( cos( turn ), 0.0, sin( turn ) );
+      vec3 across = vec3( outDir.z, 0.0, -outDir.x );
+      vec3 lift = vec3( 0.0, 1.0, 0.0 ) + outDir * ( 0.15 + 0.28 * h3 );
+      vec3 eye = cameraPosition - iCenter;
+      vec3 viewDir = sectVegYaw( eye, -iParams.x ) / max( length( eye ), 1e-5 );
+      vec3 width = across * ( 0.8 + 0.38 * h2 );
+      vec3 height = lift * 0.93;
+      // A fixed panel seen along its plane can collapse to a bright
+      // needle. Fade it by projected area relative to the squared lengths
+      // of its projected axes, including the bough's unequal radii.
+      vec3 u = width * scale * r;
+      vec3 v = height * scale * r;
+      u -= viewDir * dot( u, viewDir );
+      v -= viewDir * dot( v, viewDir );
+      float area = dot( cross( u, v ), viewDir );
+      float aspect = abs( area ) / max( dot( u, u ) + dot( v, v ), 1e-6 );
+      float grazing = 1.0 - smoothstep( 0.115, 0.29, aspect );
+      vec2 uv = position.xy;
+      if ( area < 0.0 ) uv.x = -uv.x;
+      limb = outDir * 0.76 + vec3( 0.0, 0.65, 0.0 ) + width * uv.x + height * uv.y;
+      n0 = normalize( limb );
+      vVegFringe = vec3( uv, 1.0 + max( grazing, smoothstep( 195.0, 315.0, length( eye ) ) ) );
+      branchLight *= 1.22;
+    }
+    shellP = r * ( offset + limb * scale );
+    // Bound the entire tree in metres. A wide, flat tree has room for
+    // low branches within the same culling sphere as the spread above.
+    float reach = max( r.x, max( r.y, r.z ) ) * ${f(1 + D.amount)};
+    shellP *= min( 1.0, reach / max( length( shellP ), 1e-5 ) );
+    offset *= r;
+    r *= scale;
+  }
   vec4 worldP = modelMatrix * vec4( iCenter + sectVegYaw( shellP, iParams.x ), 1.0 );
   vVegWorld = worldP.xyz;
   vVegCenter = ( modelMatrix * vec4( iCenter, 1.0 ) ).xyz;
   // The ellipsoid's normal (the lumps leave it be; the fragment stage breaks it up).
   vVegShellN = normalize( mat3( modelMatrix ) * sectVegYaw( n0 / r, iParams.x ) );
-  vVegLocal = shellP + so;
+  vVegLocal = shellP - offset + so;
   vVegUnit = n0;
   float rMax = max( r.x, max( r.y, r.z ) );
-  float h1 = sectVegHash( vec3( seed * 113.0, 1.7, 3.1 ) );
-  float h2 = sectVegHash( vec3( seed * 97.0, 5.3, 0.7 ) );
-  float h3 = sectVegHash( vec3( seed * 71.0, 2.9, 8.3 ) );
   // Bough cells: seeded per crown, never more than ${f(B.maxRel)} of the crown's radius (a shrub keeps a few boughs).
   float boughM = min( mix( ${f(B.cellM[0])}, ${f(B.cellM[1])}, h1 ), rMax * ${f(B.maxRel)} );
   vVegInfo = vec4( iParams.z, boughM, iDepth, iParams.x );
@@ -1240,6 +1350,13 @@ void main() {
   // This crown's own brightness and warm-cool tilt.
   float tilt = ( h3 - 0.5 ) * 2.0 * ${f(look.vary.hue)};
   vec3 k = ( 1.0 + ( h2 - 0.5 ) * 2.0 * ${f(look.vary.value)} ) * vec3( 1.0 + tilt, 1.0, 1.0 - tilt );
+  // Drifts of cooler evergreens and warmer new growth extend across
+  // neighbouring crowns, including trees on opposite sides of a batch.
+  if ( vVegDensity > 0.0 ) {
+    float grove = sectVegNoise( iCenter * vec3( 0.032, 0.016, 0.032 ) );
+    float fresh = smoothstep( 0.21, 0.8, grove * 0.74 + h1 * 0.26 );
+    k *= branchLight * mix( vec3( 0.52, 0.78, 0.96 ), vec3( 1.35, 1.19, 0.92 ), fresh );
+  }
   int tone = clamp( int( iParams.w + 0.5 ), 0, ${VEG_TONES.length - 1} ) * 4;
   vVegDark = SECT_VEG_PALETTE[ tone ] * k;
   vVegMid = SECT_VEG_PALETTE[ tone + 1 ] * k;
@@ -1255,6 +1372,9 @@ ${farCutCellGlsl("vVegCenter", "uVegNear")}
     vVegReveal = smoothstep( -1.0, 0.28, sectCrossover );
     if ( ! sectCellFar ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
   }
+  // All four parts hand off to the baked card together, but each catches
+  // light around the centre of its own volume.
+  vVegCenter += mat3( modelMatrix ) * sectVegYaw( offset, iParams.x );
   #include <fog_vertex>
 }
 `;
@@ -1315,18 +1435,37 @@ void main() {
   float pxIso = max( min( length( dFdx( vVegLocal ) ), length( dFdy( vVegLocal ) ) ), 1e-5 );
   // Project the spray along all three local axes, so the pattern wraps over the
   // crown and the sides of a pine pad. Filter before discard, including on the rim.
-  vec3 w = vVegUnit * vVegUnit;
-  w *= w;
+  // The shell is often two to three times wider than tall. A sphere's
+  // projection weights smear leaves across the shoulders of those crowns.
+  // Account for the ellipsoid and reject planes almost edge-on to a face.
+  float yawC = cos( vVegInfo.w );
+  float yawS = sin( vVegInfo.w );
+  vec3 localN = vec3( Ns.x * yawC - Ns.z * yawS, Ns.y, Ns.x * yawS + Ns.z * yawC );
+  vec3 face = abs( cross( dFdx( vVegLocal ), dFdy( vVegLocal ) ) );
+  face /= max( length( face ), 1e-10 );
+  vec3 w = localN * localN;
+  w *= 0.09 + 0.91 * smoothstep( vec3( 0.03 ), vec3( 0.5 ), face );
   w /= max( w.x + w.y + w.z, 1e-6 );
   vec3 tile = vVegLocal / ( ${f(look.leaves.tileM)} + vVegEdgeM * 2.4 );
-  vec4 sprayX = texture2D( tVegShoots, tile.zy );
-  vec4 sprayY = texture2D( tVegShoots, tile.xz + vec2( 0.731, 0.143 ) );
-  vec4 sprayZ = texture2D( tVegShoots, tile.xy + vec2( 0.267, 0.618 ) );
+  vec4 sprayX = texture2D( tVegShoots, tile.zy, -0.55 );
+  vec4 sprayY = texture2D( tVegShoots, tile.xz + vec2( 0.731, 0.143 ), -0.55 );
+  vec4 sprayZ = texture2D( tVegShoots, tile.xy + vec2( 0.267, 0.618 ), -0.55 );
   vec2 spray = sprayX.rg * w.x + sprayY.rg * w.y + sprayZ.rg * w.z;
   // Mips converge to the tile mean. A dark space between shoots can only
   // cut the silhouette, leaving the interior and the pine pads intact.
   float en = 0.5 + ( spray.g - 0.602 ) * 0.68 + ( spray.r - 0.389 ) * 0.13;
   float thr = smoothstep( ${f(E.from)}, 1.0, 1.0 - facing ) * ${f(E.max)};
+  if ( vVegFringe.z > 0.5 ) {
+    // Break the tips into separate fans with the same filtered coverage
+    // as the bough beneath. Hide the four edges of the support entirely.
+    vec2 q = vVegFringe.xy;
+    q.x *= 1.0 + 0.19 * q.y;
+    thr = 0.37 + 0.62 * smoothstep( 0.22, 0.93, dot( q, q ) ) + ( vVegFringe.z - 1.0 ) * 0.53;
+  } else if ( vVegDensity > 0.9 ) {
+    // The young upper fans let the sky show between groups of shoots.
+    // At the final mip en tends to 0.5 and the interior closes again.
+    thr += ( 0.095 + 0.19 * smoothstep( -0.56, 0.52, vVegUnit.y ) ) * ( 1.0 - 0.43 * facing );
+  }
   thr += ( 1.0 - vVegReveal ) * 0.90;
 #ifdef ALPHA_TO_COVERAGE
   float alpha = clamp( ( en - thr ) / max( fwidth( en - thr ), 1e-4 ) + 0.5, 0.0, 1.0 );
@@ -1353,9 +1492,7 @@ void main() {
   vec2 tx = ( sprayX.ba - 0.5 ) * w.x;
   vec2 ty = ( sprayY.ba - 0.5 ) * w.y;
   vec2 tz = ( sprayZ.ba - 0.5 ) * w.z;
-  slope += vec3( ty.x + tz.x, tx.y + tz.y, tx.x + ty.y ) * 2.65;
-  float yawC = cos( vVegInfo.w );
-  float yawS = sin( vVegInfo.w );
+  slope += vec3( ty.x + tz.x, tx.y + tz.y, tx.x + ty.y ) * 1.22;
   slope = vec3( slope.x * yawC + slope.z * yawS, slope.y, - slope.x * yawS + slope.z * yawC );
   N = normalize( N - uVegBough.x * ( slope - dot( slope, N ) * N ) );
   float leaf = clamp( 0.5 + ( spray.r - 0.389 ) * 2.0, 0.0, 1.0 );
@@ -1368,6 +1505,16 @@ void main() {
   // direction is near level almost everywhere, and the pad's lit top would count as its lower half.
   float deep = vVegInfo.z * ( 1.0 - smoothstep( ${f(D.low[0])}, ${f(D.low[1])}, normalize( vVegUnit ).y ) );
   float sun = clamp( wrap * mix( ${f(L.floor)}, 1.0, vVegInfo.x ) * ${f(L.sun)} * ( 1.0 - deep * ${f(D.shadow)} ), 0.0, 1.0 );
+  // The sun reaches the outer fans first. Deeper leaves see it through
+  // several layers at a grazing angle. The neighbouring canopy shades
+  // the shoulders too, while the very top stays open to the sky.
+  float shoulder = vVegInfo.z * ( 1.0 - smoothstep( 0.02, 0.85, vVegUnit.y ) );
+  float fans = mix( 0.5, smoothstep( 0.25, 0.75, bough.x ), boughK );
+  float exposure = 0.53 * leaf + 0.47 * fans;
+  float path = 1.0 - max( 0.0, dot( Ns, key ) );
+  float opticalDepth = vVegDensity * ( 0.64 * shoulder + ( 1.0 - exposure ) * ( 0.36 + 1.12 * path ) );
+  float transmission = exp2( -opticalDepth );
+  sun *= transmission;
   vec3 shade = mix( vVegDark, vVegMid, leaf );
   vec3 lit = mix( vVegLight, vVegLit, smoothstep( ${f(L.lit[0])}, ${f(L.lit[1])}, N.y ) );
   vec3 col = mix( shade, lit, sun );
@@ -1380,11 +1527,17 @@ void main() {
   float creaseS = smoothstep( ${f(B.crease[0])}, ${f(B.crease[1])}, bough.x );
   float crease = 1.0 - ( 1.0 - uVegBough.y ) * ( 1.0 - mix( ${f(meanCrease)}, creaseS, boughK ) );
   col *= mix( ${f(O.under)}, 1.0, under ) * crease * ( 1.0 - deep * ${f(D.dark)} ) * mix( ${f(look.leaves.dark)}, ${f(look.leaves.bright)}, leaf );
+  // Keep dark interstices cool and let small lit shoots stand out. At
+  // distance both fields converge to 0.5 and leave the grove's colour.
+  col *= mix( vec3( 1.0 ), mix( vec3( 0.54, 0.64, 0.79 ), vec3( 1.6, 1.48, 1.26 ), exposure ), vVegDensity );
   // Leaves lit from behind glow at the silhouette when the view looks toward the sun.
   float toward = pow( max( dot( - V, uVegSun ), 0.0 ), ${f(T.power)} );
   float tips = leaf * leaf * ( 1.0 - deep );
+  tips *= transmission;
   col += vVegLit * vec3( 1.14, 0.91, 0.54 ) * ( sun * tips * 0.46 );
   col += ${glslVec3(hexToLinear(T.color))} * toward * pow( 1.0 - facing, ${f(T.rim)} ) * ${f(T.amount)} * vVegInfo.x * ( 0.36 + 1.82 * tips );
+  // The lower fans also screen transmitted light from the crown above.
+  col *= 1.0 - 0.59 * vVegDensity * ( 1.0 - under );
   // The scene's grade, as the baked cards get it.
   col *= ${f(L.gain)};
   col = mix( col, sectTreeShade( sectGrade( col ), col ), ${f(look.grade)} );
@@ -1513,7 +1666,9 @@ ${farCutCellGlsl("vegCut", "uVegNear")}
     reveal = smoothstep( -1.0, 0.28, sectCrossover );
   }
 #ifdef ALPHA_TO_COVERAGE
-  float alpha = reveal * vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );
+  // On a thin silhouette an MSAA sample may be covered while the pixel
+  // centre lies outside the triangle. Bound the interpolated area ratio.
+  float alpha = reveal * clamp( vVegRib.y, 0.0, 1.0 ) * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );
   if ( alpha <= 0.0 ) discard;
 #else
   if ( vVegRib.y < 0.5 || abs( across ) > reveal ) discard;

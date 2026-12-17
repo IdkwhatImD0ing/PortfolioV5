@@ -276,7 +276,9 @@ export class LiveShadowMap {
       const mat = depthMaterial(src);
       let p: Mesh;
       if (inst.isInstancedMesh) {
-        const im = new InstancedMesh(src.geometry, mat, inst.count);
+        // The source already owns its matrix buffer. Avoid allocating
+        // and filling another complete set of identity matrices.
+        const im = new InstancedMesh(src.geometry, mat, 1);
         im.instanceMatrix = inst.instanceMatrix;
         im.count = inst.count;
         p = im;

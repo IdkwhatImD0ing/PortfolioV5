@@ -112,8 +112,10 @@ export const POURS: readonly PourSpec[] = [
     backOver: 2,
     centre: -0.76,
     neck: 0.86,
-    fanOver: 14,
-    widen: 1.2,
+    // A loose outside curtain separates slowly from the jet. Keep spreading
+    // until well below the crest rather than ending the fan a third down.
+    fanOver: 30,
+    widen: 1.43,
     // To the pool: the baked sheets spread to about 4.7 m either side there and land up to 6.5 m out.
     reach: { across: 8, behind: 2, front: 10 },
     stream: { width: 5.3, from: -3.3, levelFrom: -3.2, floor: 0.9, rows: 8, bend: -0.37, bendFrom: -0.9, seed: 0.37, flow: 0.5 },

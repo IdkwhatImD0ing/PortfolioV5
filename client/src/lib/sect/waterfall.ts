@@ -169,7 +169,7 @@ export const SHEET = {
   pourEdge: 0.12,
   pourWander: 0.35,
   pourFaint: 0.4,
-  pourHaze: 0.12,
+  pourHaze: 0.063,
   /** The glassy lip's tint and the sun's glow through the water (sRGB hex). */
   glass: "#7c9ca3",
   glow: "#ffcf9a",
@@ -483,7 +483,7 @@ export const WET = {
   edgeSpread: 0.4,
   edgeSoft: 0.18,
   /** Look at full wetness: brightness factor, extra saturation, sheen (times the sun's colour). */
-  dark: 0.52,
+  dark: 0.35,
   saturate: 0.2,
   sheen: 0.22,
   gloss: 0.015,
@@ -746,8 +746,11 @@ vec3 sectWetRock( vec3 col, vec3 p ) {
   if ( dot( n, v ) < 0.0 ) n = - n;
   // Explicit level of detail: this runs in non-uniform control flow (no implicit derivatives).
   float lod = clamp( log2( max( dist * 0.08, 1.0 ) ), 0.0, 7.0 );
-  float drip = textureLod( tWetNoise, vec2( across * 0.45, ( p.y + uWetTime * 0.35 ) * 0.11 ), lod ).r;
-  drip = smoothstep( 0.3, 0.7, drip );
+  // Permanent seepage darkens fissures. Small beads move over that stationary
+  // pattern rather than scrolling the shape of the wet stain down the wall.
+  float seep = textureLod( tWetNoise, vec2( across * 0.21, p.y * 0.033 ), max( 0.0, lod - 1.0 ) ).r;
+  float drip = textureLod( tWetNoise, vec2( across * 0.86 + seep, ( p.y + uWetTime * 0.35 ) * 0.11 ), lod ).r;
+  drip = smoothstep( 0.31, 0.66, 0.32 * drip + 0.68 * seep );
   // The trickles eat into the soft edges (ragged, streaked tops and sides, never a ruled band) and
   // mottle the inside. Continuous at w = 0: the lowest threshold's ramp starts there.
   float cut = ${glslFloat(WET.edgeCut)} + ${glslFloat(WET.edgeSpread)} * ( 1.0 - drip );
@@ -758,6 +761,7 @@ vec3 sectWetRock( vec3 col, vec3 p ) {
   // clamp, not max: where the facet faces the camera the dot rounds to just over 1 (glsl.ts POW_BASE_NOTE).
   float fres = pow( 1.0 - clamp( dot( n, v ), 0.0, 1.0 ), 5.0 );
   wet += uWetSheen * ( ${glslFloat(WET.sheen)} * ( 0.35 + 0.65 * drip ) * ( spec * 0.8 + fres * 0.2 ) + ${glslFloat(WET.gloss)} );
+  wet += vec3( 0.049, 0.072, 0.095 ) * smoothstep( 0.76, 1.0, drip ) * ( 0.24 + 0.76 * fres );
   return mix( col, wet, w );
 }
 `;

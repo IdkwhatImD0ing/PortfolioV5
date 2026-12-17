@@ -6,13 +6,17 @@
 import {
   Box3,
   BufferAttribute,
+  DataTexture,
   DoubleSide,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   type IUniform,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   type Material,
   Mesh,
   type Object3D,
+  RepeatWrapping,
   ShaderMaterial,
   Sphere,
   UniformsLib,
@@ -22,6 +26,7 @@ import {
   type Vector4,
 } from "three";
 import {
+  clusteredShell,
   shellGeometry,
   vegFragmentGlsl,
   vegTrunkFragmentGlsl,
@@ -32,7 +37,8 @@ import {
   type ShellInstances,
   type TrunkInstances,
 } from "@/lib/sect/veg";
-import { enableFogEncodeOnce, isTreeCardMaterial, SECT_LOOK_GPU, shootTexture } from "./materials";
+import { CANOPY_SIZE, canopyTileSteps } from "@/lib/sect/veg-canopy";
+import { enableFogEncodeOnce, isTreeCardMaterial, SECT_LOOK_GPU } from "./materials";
 import { proxyOf } from "./prepare";
 
 /** Uniforms every chunk's shell material shares. */
@@ -69,13 +75,34 @@ export function setCardFarCut(meshes: readonly Mesh[], from: number, to: number)
 
 let shaders: { vertex: string; fragment: string } | null = null;
 const shells = new Map<number, ShellGeometry>();
+const clusters = new Map<number, ShellGeometry>();
+
+// Concurrent area loads take turns advancing the same generator. Keep the
+// final texture across quality changes, as with the near trees' shoots.
+const canopy = canopyTileSteps();
+let texture: DataTexture | undefined;
+export function prepareCanopySlice(): DataTexture | undefined {
+  if (texture) return texture;
+  const step = canopy.next();
+  if (!step.done) return undefined;
+  texture = new DataTexture(step.value, CANOPY_SIZE, CANOPY_SIZE);
+  texture.name = "sect.canopy";
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.anisotropy = 2;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 /** Each unit crown is made once. */
-export function vegShell(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
-  let s = shells.get(detail);
+export function vegShell(detail: 0 | 1 = VEG_LOOK.detail, clustered = false): ShellGeometry {
+  const cache = clustered ? clusters : shells;
+  let s = cache.get(detail);
   if (!s) {
-    s = shellGeometry(detail);
-    shells.set(detail, s);
+    s = clustered ? clusteredShell(detail) : shellGeometry(detail);
+    cache.set(detail, s);
   }
   return s;
 }
@@ -88,10 +115,13 @@ export function vegShell(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
  */
 export function createVegMaterial(uniforms: VegUniforms, name: string, alphaToCoverage: boolean): ShaderMaterial {
   shaders ??= { vertex: vegVertexGlsl(), fragment: vegFragmentGlsl() };
+  // Already prepared by prepareForest in the flight. Also support standalone draws.
+  let shoots = prepareCanopySlice();
+  while (!shoots) shoots = prepareCanopySlice();
   const material = new ShaderMaterial({
     name,
     // Not through UniformsUtils.merge: that would clone the shared sun direction and bough strength.
-    uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms, ...SECT_LOOK_GPU, tVegShoots: { value: shootTexture() } },
+    uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms, ...SECT_LOOK_GPU, tVegShoots: { value: shoots } },
     vertexShader: shaders.vertex,
     fragmentShader: shaders.fragment,
     fog: true,
@@ -102,7 +132,7 @@ export function createVegMaterial(uniforms: VegUniforms, name: string, alphaToCo
   return material;
 }
 
-export type CrownBatch = Pick<ShellInstances, "count" | "center" | "shape" | "params" | "depth" | "bounds">;
+export type CrownBatch = Pick<ShellInstances, "count" | "center" | "shape" | "params" | "depth" | "bounds"> & { clustered?: boolean };
 
 /**
  * A whole island's sphere can intersect the camera even when every crown is behind it. Divide
@@ -125,7 +155,7 @@ export function crownBatches(inst: CrownBatch): CrownBatch[] {
 /** Pause between partitions, on the same slice budget as the depth search. */
 export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[], void> {
   const target = 1200;
-  if (inst.count <= target) return [inst];
+  if (inst.count < 24) return [inst];
   const batches: CrownBatch[] = [];
   const point = new Vector3();
   const reach = (i: number) =>
@@ -136,7 +166,7 @@ export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[]
     for (const i of ids) for (let j = 0; j < stride; j++) out[at++] = values[i * stride + j];
     return out;
   };
-  function* split(ids: number[], level: number): Generator<void, void, void> {
+  function* split(ids: number[], level: number, clustered: boolean): Generator<void, void, void> {
     yield;
     const box = new Box3();
     for (const i of ids) {
@@ -153,14 +183,15 @@ export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[]
       const right: number[] = [];
       for (const i of ids) (inst.center[i * 3 + axis] < mid ? left : right).push(i);
       if (left.length && right.length) {
-        yield* split(left, level + 1);
-        yield* split(right, level + 1);
+        yield* split(left, level + 1, clustered);
+        yield* split(right, level + 1, clustered);
         return;
       }
     }
     let radius = 0;
     for (const i of ids) radius = Math.max(radius, c.distanceTo(point.fromArray(inst.center, i * 3)) + reach(i));
     batches.push({
+      clustered,
       count: ids.length,
       center: gather(ids, inst.center, 3),
       shape: gather(ids, inst.shape, 4),
@@ -169,9 +200,14 @@ export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[]
       bounds: { center: c.toArray(), radius, min: box.min.toArray(), max: box.max.toArray() },
     });
   }
-  const ids = new Array<number>(inst.count);
-  for (let i = 0; i < ids.length; i++) ids[i] = i;
-  yield* split(ids, 0);
+  // Partition by crown topology once per area, then by position, so
+  // switching to lobes does not require a second draw per spatial batch.
+  const trees: number[] = [], other: number[] = [];
+  for (let i = 0; i < inst.count; i++) {
+    (inst.params[i * 4 + 3] === 0 ? trees : other).push(i);
+  }
+  if (trees.length) yield* split(trees, 0, true);
+  if (other.length) yield* split(other, 0, false);
   return batches;
 }
 
@@ -182,22 +218,48 @@ export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[]
  * every attribute it holds.
  */
 export function createShellMesh(inst: CrownBatch, material: ShaderMaterial): Mesh {
-  const shell = vegShell();
-  const far = VEG_LOOK.detail === 1 ? vegShell(0) : null;
+  const shell = vegShell(VEG_LOOK.detail, inst.clustered);
+  const far = VEG_LOOK.detail === 1 ? vegShell(0, inst.clustered) : null;
   const geo = new InstancedBufferGeometry();
   // Both shells live in the same vertex and index buffers. Switching drawRange below
   // leaves the VAO, shader, instance attributes and culling bounds untouched.
-  const positions = new Float32Array(shell.positions.length + (far?.positions.length ?? 0));
-  const indices = new Uint16Array(shell.indices.length + (far?.indices.length ?? 0));
+  // Two airy sprays on each broadleaf bough. They share the existing
+  // instance draw, and disappear before switching to the coarse mesh.
+  const sprays = inst.clustered && far ? 8 : 0;
+  const coarseVertex = shell.positions.length / 3 + sprays * 4;
+  const coarseIndex = shell.indices.length + sprays * 6;
+  const positions = new Float32Array(3 * coarseVertex + (far?.positions.length ?? 0));
+  const indices = new Uint16Array(coarseIndex + (far?.indices.length ?? 0));
   positions.set(shell.positions);
   indices.set(shell.indices);
   if (far) {
-    positions.set(far.positions, shell.positions.length);
-    for (let i = 0; i < far.indices.length; i++) indices[shell.indices.length + i] = far.indices[i] + shell.positions.length / 3;
+    positions.set(far.positions, coarseVertex * 3);
+    for (let i = 0; i < far.indices.length; i++) indices[coarseIndex + i] = far.indices[i] + coarseVertex;
   }
   geo.setIndex(new BufferAttribute(indices, 1));
   geo.setAttribute("position", new BufferAttribute(positions, 3));
-  geo.setDrawRange(0, shell.indices.length);
+  // A per-vertex branch index costs one byte. Zero is the original
+  // single shell used by shrubs, pine pads, blossoms and spires.
+  const parts = new Uint8Array(positions.length / 3);
+  if (inst.clustered) {
+    for (let i = 0; i < 4; i++) {
+      const n = shell.positions.length / 12;
+      parts.fill(i + 1, i * n, (i + 1) * n);
+      if (far) {
+        const m = far.positions.length / 12;
+        parts.fill(i + 1, coarseVertex + i * m, coarseVertex + (i + 1) * m);
+      }
+    }
+    for (let i = 0; i < sprays; i++) {
+      const v = shell.positions.length / 3 + i * 4;
+      positions.set([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], v * 3);
+      indices.set([v, v + 1, v + 2, v, v + 2, v + 3], shell.indices.length + i * 6);
+      parts.fill(5 + i, v, v + 4);
+    }
+  }
+  geo.setAttribute("aCrownPart", new BufferAttribute(parts, 1));
+  geo.userData.crownNearIndices = coarseIndex;
+  geo.setDrawRange(0, coarseIndex);
   let radius = 0;
   for (let i = 0; i < inst.shape.length; i += 4) radius = Math.max(radius, inst.shape[i], inst.shape[i + 1], inst.shape[i + 2]);
   geo.userData.crownRadius = radius;
@@ -229,13 +291,13 @@ export function createShellMesh(inst: CrownBatch, material: ShaderMaterial): Mes
  * Returns the chunk's crown triangles before frustum culling, for the debug readout.
  */
 export function updateCrownDetail(meshes: readonly Mesh[], eye: Vector3): number {
-  const near = vegShell().indices.length;
   const far = vegShell(0).indices.length;
   let triangles = 0;
   for (const mesh of meshes) {
     const g = mesh.geometry as InstancedBufferGeometry;
     const radius: number | undefined = g.userData.crownRadius;
     if (radius === undefined) continue; // trunk ribbon
+    const near: number = g.userData.crownNearIndices;
     if (near !== far && g.boundingBox) {
       const coarse = g.drawRange.start !== 0;
       const threshold = coarse ? Math.max(320, radius * 60) : Math.max(380, radius * 68);

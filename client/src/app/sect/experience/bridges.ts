@@ -194,7 +194,7 @@ class Stonework {
 
   /** The gate's grand stair (areas/gate.py). Follow the cheeks through all twelve flights,
    * leaving the original balustrades, banners and lanterns at 6.75, 9.5 and 8.5 m in place. */
-  approach() {
+  approach(detailed: boolean) {
     for (const side of [-1, 1]) {
       const path: number[][] = [];
       const edge = (y: number, z: number) => path.push([side * 978, y, z, side > 0 ? 0 : 180]);
@@ -206,26 +206,40 @@ class Stonework {
       this.wall(path, false, true);
     }
     for (let i = 0; i < 12; i++) {
-      this.medallion(i);
-      this.risers(i);
+      this.medallion(i, detailed);
+      this.risers(i, detailed);
     }
   }
 
-  /** Keep the baked horizontal treads and their cast shadows. Shade the risers at each joint,
-   * with a bevel projecting 35 mm beyond the original face. */
-  risers(flight: number) {
+  /** Keep the walkable part and its baked shadow. The nosing retreats along
+   * the two footpaths and turns over into the old tread. Heights are relative
+   * to the 180 mm riser of gate._stairway. */
+  risers(flight: number, detailed: boolean) {
     const p = { x: 0, y: 40 - 4.32 * flight, z: 46 + 7.48 * flight, nx: 1, nz: 0 };
+    const cuts = detailed ? [-1, -0.69, -0.32, 0, 0.32, 0.69, 1] : [-1, 1];
     for (let i = 0; i < 24; i++) {
       const h = -0.18 * i, z = (i + 1) * 0.22;
       for (const sign of [-1, 1]) {
-        const k = 0.93 + 0.08 * Math.sin(i * 37.651 + flight * 27.23 + sign * 2.1);
-        const start = this.positions.length / 3;
-        for (const x of (sign < 0 ? [-6.5, -2.4] : [2.4, 6.5])) {
-          this.vertex(p, x, h - 0.177, z + 0.024, limestone, 0.64 * k);
-          this.vertex(p, x, h - 0.068, z + 0.031, marble, 0.88 * k);
-          this.vertex(p, x, h - 0.008, z + 0.035, marble, 1.02 * k);
+        const phase = i * 37.651 + flight * 27.23 + sign * 2.1;
+        const repair = (flight === 0 && i === 7 && sign > 0) || (flight === 2 && i === 13 && sign < 0);
+        const light = repair ? 1.05 : 0.93 + 0.075 * Math.sin(phase);
+        for (const t of cuts) {
+          const path = t + 0.068 * Math.sin(phase * 0.51);
+          const wear = repair ? 0 : 0.86 * Math.exp(-2.5 * path * path) + 0.081 * Math.cos(phase + t * 7);
+          const x = 4.45 * sign + 2.05 * t;
+          const face = repair ? limestone : marble;
+          const k = light * (1 - 0.24 * Math.pow(t, 4));
+          const lip = 0.049 - 0.024 * wear;
+          this.vertex(p, x, h - 0.178, z + 0.021, limestone, k * 0.47);
+          this.vertex(p, x, h - 0.068, z + 0.025, face, k * 0.86);
+          this.vertex(p, x, h - 0.009 - 0.015 * wear, z + lip, face, k * (1.02 + 0.15 * wear));
+          // The adaptive ladder keeps the simpler bevel when detail is disabled.
+          if (detailed) this.vertex(p, x, h + 0.004, z - 0.014, face, k * (1.29 - 0.15 * wear));
+          if (t !== -1) {
+            const size = detailed ? 4 : 3;
+            this.join(this.positions.length / 3 - 2 * size, size, false);
+          }
         }
-        this.join(start, 3, false);
       }
     }
     // The broad strips under the lanterns follow the slope of gate._stairway's masonry.
@@ -253,7 +267,7 @@ class Stonework {
 
   /** The carved yubu slab in the middle of each flight. Parameters in metres on its sloping
    * surface. The highest part of the original low-relief panel rises 18 cm above the nosing. */
-  medallion(flight: number) {
+  medallion(flight: number, detailed: boolean) {
     const center = { x: 0, y: 40 - 4.32 * flight - 2.07, z: 48.75 + 7.48 * flight, nx: 1, nz: 0 };
     const len = Math.hypot(0.22, 0.18);
     const cut = (u: number, v: number, h: number, tint: Tint, k: number) => {
@@ -263,11 +277,11 @@ class Stonework {
     // shadow line under the gilding. Do not extend a single flat plane across the landing.
     const border: [number, number, Tint, number][] = [
       [0, -0.04, recess, 0.3],
-      [0.10, 0.26, limestone, 0.86],
-      [0.22, 0.28, limestone, 0.95],
-      [0.27, 0.29, bronze, 0.94],
-      [0.34, 0.23, granite, 0.78],
-      [0.44, 0.21, limestone, 0.84],
+      [0.10, 0.26, limestone, 0.91],
+      [0.22, 0.32, limestone, 0.96],
+      [0.28, 0.315, bronze, 1.2],
+      [0.34, 0.23, granite, 0.65],
+      [0.44, 0.21, limestone, 0.73],
     ];
     for (const [inset, h, tint, k] of border) {
       const x = 2.09 - inset, z = 3.27 - inset;
@@ -279,46 +293,63 @@ class Stonework {
       if (inset) this.join(start - 8, 8, true);
     }
     const end = this.positions.length / 3;
-    cut(0, 0, 0.21, limestone, 0.97);
+    cut(0, 0, 0.21, limestone, 0.63 + 0.08 * Math.cos(flight * 1.7));
     for (let i = 0; i < 8; i++) this.indices.push(end - 8 + i, end, end - 8 + ((i + 1) % 8));
 
-    // Rolling clouds in low relief on the lower flights. Reserve the bronze solar crest
-    // for the landing immediately before the mountain gate.
+    // Paired ruyi clouds enclosing the boss. The curve changes hand at
+    // each landing. Widths taper to a cut tip and broaden into the curl.
+    const turn = flight % 2 ? -1 : 1;
+    const cloud = [
+      [-1.54, 1.81, 0.022], [-1.33, 2.07, 0.101], [-1.06, 2.18, 0.144],
+      [-0.84, 2.12, 0.163], [-0.71, 1.86, 0.147], [-0.51, 1.65, 0.136],
+      [-0.21, 1.57, 0.173], [0.12, 1.71, 0.16], [0.28, 1.98, 0.138],
+      [0.17, 2.19, 0.111], [-0.07, 2.17, 0.091], [-0.164, 1.99, 0.025],
+    ];
     for (const sign of [-1, 1]) {
-      for (let j = 0; j <= 21; j++) {
-        const t = j / 21;
-        const a = t * Math.PI * 2.5 + 0.48 * flight;
-        const x = Math.cos(a) * sign, z = Math.sin(a);
+      const height = 0.96 + 0.04 * Math.sin(0.83 * flight + sign);
+      const paths = [cloud, [[-0.69, 2.39, 0.021], [-0.42, 2.55, 0.103], [-0.11, 2.61, 0.124],
+        [0.29, 2.49, 0.154], [0.51, 2.24, 0.146], [0.69, 1.87, 0.165], [0.94, 1.67, 0.134],
+        [1.23, 1.68, 0.131], [1.41, 1.93, 0.116], [1.31, 2.24, 0.105], [1.07, 2.27, 0.074],
+        [0.97, 2.06, 0.022]]];
+      for (const curve of paths) for (let j = 0; j < curve.length; j++) {
+        const [x, v, width] = curve[j];
+        const a = curve[Math.max(j - 1, 0)], b = curve[Math.min(j + 1, curve.length - 1)];
+        const dx = turn * (b[0] - a[0]), dz = b[1] - a[1];
+        const scale = width / Math.hypot(dx, dz);
         const start = this.positions.length / 3;
         for (const edge of [-1, 0, 1]) {
-          const r = 0.09 + 0.52 * t + edge * sign * 0.087;
-          const v = flight ? sign * 1.38 + 1.99 * r * z : sign * 2.06 + r * z;
-          cut(2.24 * r * x, v, edge ? 0.24 : 0.31, edge ? granite : limestone, 0.95 - 0.19 * x);
+          const u = sign * (turn * x + edge * dz * scale);
+          cut(u, sign * (height * v - edge * dx * scale), edge ? 0.204 : 0.228 + width * 0.74,
+            edge ? granite : marble, (edge ? 0.62 : 1.13) - 0.12 * u);
         }
         if (j) this.join(start - 3, 3, false);
       }
     }
-    if (flight) return;
-    const n = 32;
-    const moulding: [number, number, Tint, number][] = [
-      [1.36, 0.26, granite, 0.68],
-      [1.22, 0.37, bronze, 0.89],
-      [1.09, 0.31, granite, 0.58],
-      [0.88, 0.41, bronze, 0.95],
-      [0.58, 0.34, granite, 0.67],
-      [0.48, 0.43, bronze, 0.96],
+    // Pointed lotus petals and a turned, gilded solar disk. A different
+    // number of lobes and amount of surviving leaf on successive stones.
+    const n = detailed ? [24, 16, 20][flight % 3] : 16;
+    const sun = flight % 3 === 0;
+    const relief: [number, number, Tint, number, number][] = [
+      [1.32, 0.202, granite, 0.56, 0],
+      [1.23, 0.314, sun ? bronze : limestone, 1.1, 0],
+      [1.10, 0.267, granite, 0.67, 0],
+      [1.02, 0.351, sun ? gilt : marble, 0.99, sun ? 0.31 : 0.19],
+      [0.78, 0.41, sun ? bronze : limestone, 0.98, 0.26],
+      [0.48, 0.31, granite, 0.65, 0.064],
+      [0.391, 0.394, bronze, 1.15, 0],
     ];
-    for (const [radius, h, tint, k] of moulding) {
+    for (const [radius, h, tint, k, cutback] of relief) {
       const start = this.positions.length / 3;
       for (let j = 0; j < n; j++) {
-        const a = Math.PI * 2 * j / n, u = Math.cos(a);
-        const r = radius === 0.88 && j % 2 ? 0.65 : radius;
-        cut(r * u, r * Math.sin(a), h, tint, k * (0.86 - 0.46 * u));
+        const a = Math.PI * 2 * j / n + flight * 0.37, u = Math.cos(a);
+        const groove = cutback * (j % 2);
+        const r = radius - groove;
+        cut(r * u, r * Math.sin(a), h - groove * 0.25, tint, k * (0.95 - 0.34 * u - groove * 1.36));
       }
-      if (radius < 1.36) this.join(start - n, n, true);
+      if (radius < 1.32) this.join(start - n, n, true);
     }
     const hub = this.positions.length / 3;
-    cut(0, 0, 0.46, bronze, 1.32);
+    cut(0, 0, 0.49, sun ? gilt : limestone, 1.23);
     for (let i = 0; i < n; i++) this.indices.push(hub - n + i, hub, hub - n + ((i + 1) % n));
   }
 
@@ -345,7 +376,7 @@ class Stonework {
 
 /** The same stone scan the cliffs use. Derive the flat faces here instead of shipping normals,
  * with all derivative reads outside the distance fade. Paper lights keep their own colour. */
-function weatherStone(material: MeshBasicMaterial, detail: DetailUniforms) {
+export function weatherStone(material: MeshBasicMaterial, detail: DetailUniforms) {
   const base = material.onBeforeCompile;
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = function (shader, renderer) {
@@ -386,7 +417,7 @@ export function bridgeTrim(id: string, revision?: string, proxy = false, detail?
     if (!proxy || path.length > 2) stone.wall(path, proxy);
   }
   if (!proxy) for (const pier of section.piers) stone.pier(pier);
-  if (id === "gate" && !proxy) stone.approach();
+  if (id === "gate" && !proxy) stone.approach(!!detail);
   if (!stone.indices.length) return null;
   const geometry = new BufferGeometry();
   geometry.setIndex(stone.indices);

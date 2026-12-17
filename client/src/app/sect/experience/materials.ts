@@ -6,7 +6,7 @@
  * Only reachable through the dynamic import in sect-client.tsx, so three stays off other routes.
  */
 import {
-  AdditiveBlending,
+  OneFactor,
   BackSide,
   CustomBlending,
   type BufferAttribute,
@@ -108,8 +108,13 @@ import {
 } from "@/lib/sect/steam";
 import type { Vec3 } from "@/lib/sect/types";
 import type { WaterSurface } from "@/lib/sect/water";
+import { BANK, POND_FIELD } from "@/lib/sect/still-pond";
 import { fallGlsl, packWetFalls, selectWetFalls, SHEET, WET, wetArrays, wetRockGlsl, type WetFall } from "@/lib/sect/waterfall";
 import { REFLECT } from "./reflect/plan";
+import { PAGODA_SHADE } from "./pagoda-light";
+import { carvedSurface } from "./carving-light";
+import { disposeFinishMaps, finishScan } from "./finish-maps";
+import { FIRE_REFLECTION, GATE_APPLY, GATE_PARS, MOON_EDGE, SCAN_PARS, TERRACE } from "@/lib/sect/surface-response";
 
 let installedKey = "";
 
@@ -273,6 +278,18 @@ export function veilBlending<M extends Material>(material: M): M {
   material.blendDstAlpha = OneMinusSrcAlphaFactor;
   return material;
 }
+
+/** Add radiance without changing the mist transmission stored in alpha. */
+export const ADD_LIGHT = {
+  blending: CustomBlending,
+  blendSrc: SrcAlphaFactor,
+  blendDst: OneFactor,
+  blendSrcAlpha: ZeroFactor,
+  blendDstAlpha: OneFactor,
+} as const;
+
+/** Per-frame centre, elevation and effective radius from the moving artifact pick boxes. */
+export const FORGE_CASTERS = { value: Array.from({ length: 12 }, () => new Vector4(0, 0, 0, 0)) };
 
 /**
  * Scene depth for soft edges (clouds, mist, beams): the composer's depth texture once it exists.
@@ -507,7 +524,7 @@ export function isNearTreeMaterial(mat: Material): boolean {
   return /^trees\.(mesh|needle)\./i.test(mat.name);
 }
 
-/** Shared by baked near trees and instanced crowns, retained across quality changes. */
+/** Close foliage and needle tips, retained across quality changes. */
 let shoots: DataTexture | undefined;
 export function shootTexture(): DataTexture {
   if (!shoots) {
@@ -619,7 +636,8 @@ export function surfaceGlsl(kind: SectSurface, s: SectLook["surfaces"] = SECT_LO
     // Metal baked dark sits in shade or is dark iron: it sees (and shows) less of the sky.
     float sRough = clamp( ${f(m.rough)} - wear * 0.36, 0.07, 0.46 );
     vec3 sky = sectEnvSky( sR, sRough ) * sOcc * sOcc + sectEnvSun( sR, sRough ) * sLit;
-    outgoingLight = outgoingLight * ${f(m.diffuse)} + sF * sky * ( 1.0 + 0.8 * wear );`;
+    outgoingLight = outgoingLight * ${f(m.diffuse)} + sF * sky * ( 1.0 + 0.8 * wear );
+    ${FIRE_REFLECTION}`;
   } else if (kind === "iron") {
     const i = s.iron;
     body = /* glsl */ `${FORGE_FINISH}
@@ -790,6 +808,8 @@ const LIVE_SHEEN = liveSheenGlsl();
 const LANTERN_GLSL = { gate: lanternBounceGlsl("gate"), summit: lanternBounceGlsl("summit") };
 
 export interface PatchOptions {
+  /** Name of the physical object sharing the area atlas. */
+  subject?: string;
   /** Apply the AgX Punchy curve to a lit (MeshStandardMaterial) material. */
   lit: boolean;
   exposure: number;
@@ -900,16 +920,23 @@ uniform vec2 uReflectTexel;
 uniform vec2 uPondMin;
 uniform vec2 uPondMax;
 uniform float uWaterTime;
+${POND_FIELD}
 #define SECT_POND_MIRROR_F0 ${glslVec3(hexToLinear(SECT_LOOK.surfaces.mirror.f0))}
 #define SECT_POND_MIRROR_GLOW ${glslFloat(SECT_LOOK.surfaces.mirror.glow * 0.5)}
-// The pond's normal at wp: gentle ripples drifting with the clock wt (still on Low, whose clock is
-// never set), calmed out with the distance from the camera.
+// The same clock drives both reflection tiers, the falling petals and taps.
 vec3 sectPondNormal( vec2 wp, float wt, float dist ) {
   vec2 g = vec2( 0.94, 0.34 ) * cos( dot( wp, vec2( 0.94, 0.34 ) ) * 2.6 - wt * 1.1 );
   g += vec2( -0.42, 0.91 ) * cos( dot( wp, vec2( -0.42, 0.91 ) ) * 3.9 - wt * 1.4 ) * 0.7;
   g += vec2( 0.17, -0.98 ) * cos( dot( wp, vec2( 0.17, -0.98 ) ) * 6.1 - wt * 1.9 ) * 0.45;
   g += vec2( -0.83, -0.56 ) * cos( dot( wp, vec2( -0.83, -0.56 ) ) * 7.7 + wt * 1.6 ) * 0.35;
   g *= ${glslFloat(REFLECT.pond.look.slope)} * ( 1.0 - smoothstep( ${glslFloat(REFLECT.pond.look.calm[0])}, ${glslFloat(REFLECT.pond.look.calm[1])}, dist ) );
+  float age = pondAge( wt );
+  float gust = sectGust( vec3( wp.x, uWaterLevel, wp.y ), wt - 0.17 );
+  g *= 0.59 + 1.34 * gust;
+  vec2 pulse = pondImpact( wp - pondLanding( wt ), age, 0.0049 );
+  pulse += pondImpact( wp - uPondTap.xy, wt - uPondTap.z, 0.0078 );
+  g += pulse * ( 1.0 - smoothstep( 74.0, 118.0, dist ) );
+  g *= smoothstep( -0.08, 0.86, pondShore( wp ) );
   return normalize( vec3( - g.x, 1.0, - g.y ) );
 }
 `;
@@ -937,6 +964,11 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 sectDx = dFdx( vSectWorld );
     vec3 sectDy = dFdy( vSectWorld );
     vec3 sectN = normalize( cross( sectDx, sectDy ) );
+    float pondPixel = max( length( sectDx.xz ), length( sectDy.xz ) );
+    float pondMargin = pondShore( vSectWorld.xz );
+    float wetLip = ( 1.0 - smoothstep( 0.06, 0.41, abs( vSectWorld.y - uWaterLevel ) ) )
+      * ( 1.0 - smoothstep( 0.33, 1.33, abs( pondMargin ) ) );
+    outgoingLight *= 1.0 - 0.46 * wetLip;
     if ( uHasReflect > 0.5 ) {
       vec2 sectIn = step( uPondMin, vSectWorld.xz ) * step( vSectWorld.xz, uPondMax );
       float sectW = ( 1.0 - smoothstep( 0.008, 0.016, abs( vSectWorld.y - uWaterLevel ) ) )
@@ -949,13 +981,16 @@ const WATER_FRAGMENT = /* glsl */ `
         vec4 rp = uReflectMatrix * vec4( vSectWorld + rr * ${glslFloat(POND.reach)}, 1.0 );
         // Four bilinear taps on a rotated grid: a soft filter over the reduced-resolution image.
         vec2 ruv = rp.xy / rp.w;
-        vec2 rt = uReflectTexel * 0.6;
+        vec2 rt = uReflectTexel * 0.38;
         vec3 rc = 0.25 * (
           textureLod( tReflect, clamp( ruv + rt * vec2( 1.0, 0.33 ), uReflectClamp.xy, uReflectClamp.zw ), 0.0 ).rgb
           + textureLod( tReflect, clamp( ruv + rt * vec2( -0.33, 1.0 ), uReflectClamp.xy, uReflectClamp.zw ), 0.0 ).rgb
           + textureLod( tReflect, clamp( ruv - rt * vec2( 1.0, 0.33 ), uReflectClamp.xy, uReflectClamp.zw ), 0.0 ).rgb
           + textureLod( tReflect, clamp( ruv - rt * vec2( -0.33, 1.0 ), uReflectClamp.xy, uReflectClamp.zw ), 0.0 ).rgb );
-        vec3 deep = outgoingLight * ${glslVec3([...POND.deep])};
+        vec3 deep = pondBed( outgoingLight * ${glslVec3([...POND.deep])}, vSectWorld.xz, v, n, pondMargin, pondPixel );
+        // A dark contact strip and the shallow edge of the meniscus interrupt
+        // sky reflections right at the stones. The gold comes from the ring.
+        rc *= mix( 0.45, 1.0, smoothstep( -0.15, 0.55, pondMargin ) );
         outgoingLight = mix( outgoingLight, deep * ( 1.0 - F ) + rc * ( F * ${glslFloat(POND.gain)} ), sectW );
       }
     } else {
@@ -965,12 +1000,13 @@ const WATER_FRAGMENT = /* glsl */ `
       if ( sectW > 0.0 ) {
         vec3 v = normalize( vSectWorld - cameraPosition );
         float dist = length( vSectWorld - cameraPosition );
-        // The planar path's ripples (still here), so the reflection wavers as High's does: stretched
-        // up and down rather than torn sideways.
+        // Ray-meet instead of a second scene render on the analytic tier.
         vec3 r = reflect( v, sectPondNormal( vSectWorld.xz, uWaterTime, dist ) );
-        float F = 0.02 + 0.98 * pow( 1.0 - clamp( - v.y, 0.0, 1.0 ), 5.0 );
+        vec3 n = normalize( r - v + vec3( 0.0, 1e-6, 0.0 ) );
+        float F = 0.02 + 0.98 * pow( 1.0 - clamp( - dot( v, n ), 0.0, 1.0 ), 5.0 );
         vec3 refl = mix( sectEnvSky( r, 0.25 ), mix( uWaterSkyLow, uWaterSkyHigh, smoothstep( 0.0, 0.5, r.y ) ), 0.25 ) * 0.4;
-        vec3 water = mix( outgoingLight, refl, F );
+        vec3 deep = pondBed( outgoingLight * ${glslVec3([...POND.deep])}, vSectWorld.xz, v, n, pondMargin, pondPixel );
+        vec3 water = mix( deep, refl, F );
         float dn = dot( r, uDiscN );
         if ( uDiscR > 0.0 && abs( dn ) > 1e-4 ) {
           float t = dot( uDiscC - vSectWorld, uDiscN ) / dn;
@@ -991,8 +1027,8 @@ const WATER_FRAGMENT = /* glsl */ `
             float w = 0.5 * ang * ( dist + t ) / max( abs( dn ), 0.25 ) / scale + ${glslFloat(POND_MIRROR_SOFT)};
             vec4 mc = sectHeartMirror( q, w, dot( r, m.y ) / abs( dn ), m );
             // In the water as the planar path lays a reflection on it: Schlick's Fresnel, the gain.
-            float Fm = ${glslFloat(POND.f0)} + ${glslFloat(1 - POND.f0)} * pow( 1.0 - clamp( - v.y, 0.0, 1.0 ), 5.0 );
-            water = water * ( 1.0 - mc.a ) + outgoingLight * ( 1.0 - Fm ) * mc.a + mc.rgb * ( Fm * ${glslFloat(POND.gain)} );
+            float Fm = ${glslFloat(POND.f0)} + ${glslFloat(1 - POND.f0)} * pow( 1.0 - clamp( - dot( v, n ), 0.0, 1.0 ), 5.0 );
+            water = water * ( 1.0 - mc.a ) + deep * ( 1.0 - Fm ) * mc.a + mc.rgb * ( Fm * ${glslFloat(POND.gain)} );
           }
         }
         outgoingLight = mix( outgoingLight, water, sectW );
@@ -1100,6 +1136,16 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   // the paving. The new vertex-coloured fittings already have their own bake.
   const atlas = grade && !water && !range && mat.userData?.sectSway !== true && isLiveCandidate(mat) ? liveAtlasOf(mat.name) : null;
   const lamps = atlas === "gate_A0" && hl && surfaceClass === null ? "gate" : atlas === "summit_A0" ? "summit" : null;
+  const pagoda = grade && ((!!hl && mat.name === "baked.library_A0") || mat.name.startsWith("baked.library_A0.glow.lamplight"));
+  const gate = grade && opts.subject === "gate" && mat.name === "baked.gate_A0";
+  // Keep the same paving program across the consecutive daylight stops.
+  // The height and footprint tests in TERRACE bound the two local effects.
+  const terrace = grade && surfaceClass === "paving" && !sunsetPullChunk(mat.name);
+  const carving = grade ? carvedSurface(opts.subject, mat.name) : null;
+  // Keep the generic night ground and rock programs shared with the
+  // abode. A0 already has its own lantern variant and holds the bird,
+  // joinery, glazed tiles and fittings. The relief uses sandstone.ts.
+  const moonEdge = lamps === "summit" && surfaceClass !== "paving" && !mat.name.includes(".glow.");
   const key = `sect|${lit ? `agx${opts.exposure.toFixed(3)}` : "flat"}|${grade ? "grade" : ""}|${hl ? "hl" : ""}|${water ? "water" : ""}|${
     detail ? `detail-${detail.kind}-${detailProgramKey(detail.kind)}` : ""
   }${lamps ? `|silk-${LANTERN_KEY[lamps]}` : ""}${wet ? "|wet" : ""}${tree ? "|tree" : ""}${shade ? "|shade" : ""}${range ? `|range-${rock ? "rock" : ground ? "ground" : "foliage"}-${RANGE_KEY}` : ""}`;
@@ -1129,6 +1175,11 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     const weather = weatherNow();
     // The look's run-time haze and grades (the fog chunk and the grade read it; shared, not copied).
     Object.assign(shader.uniforms, SECT_LOOK_GPU);
+    if (terrace) shader.uniforms.uForgeCasters = FORGE_CASTERS;
+    if (gate) {
+      Object.assign(shader.uniforms, finishScan("joinery"));
+      shader.uniforms.uTerraceBounce = { value: typeof window !== "undefined" && /[?&]bounce=0\b/.test(window.location.search) ? 0 : 1 };
+    }
     if (hl) {
       shader.uniforms.uSectHighlight = hl;
       shader.uniforms.uSectHover = { value: hover };
@@ -1145,13 +1196,13 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     if (range) Object.assign(shader.uniforms, SECT_AREAS);
     if (canopy) shader.uniforms.tVegShoots = { value: shootTexture() };
     // A live material mirrors the sky too (its own sheen, or its reflective class's).
-    const env = !!water || !!surface || !!live;
+    const env = !!water || !!surface || !!live || carving?.key === "blades";
     if (env) Object.assign(shader.uniforms, SECT_ENV);
     if (metal) shader.uniforms.tSectForge = { value: getNoiseTexture() };
     if (surface === "mirror") Object.assign(shader.uniforms, SECT_MIRROR);
     if (live) Object.assign(shader.uniforms, SECT_LIVE, liveAtlasUniforms(live.atlas), liveClassUniforms(live.cls));
     if (pull) Object.assign(shader.uniforms, SECT_PULL, pullUniforms(pull));
-    const needWorld = !!water || !!hl || !!detail || wet || weather || !!surface || range || !!live || !!pull;
+    const needWorld = !!water || !!hl || !!detail || wet || weather || !!surface || range || !!live || !!pull || !!carving || pagoda;
     if (needWorld) {
       // Paving also passes its slab coordinates (uv1) on (detail.ts detailVertexGlsl; empty for rock and ground).
       const dv = detail ? detailVertexGlsl(detail.kind) : { pars: "", main: "" };
@@ -1171,7 +1222,8 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     }${weather ? WEATHER_GLSL : ""}${wet ? WET_GLSL : ""}${tree ? TREE_LIFT_GLSL : ""}${shade ? TREE_SHADE_GLSL : ""}${
       surface === "mirror" ? MIRROR_PARS : ""
     }${forgeVarying}${metal ? "uniform sampler2D tSectForge;\n" : ""}${live ? LIVE_PARS : ""}${pull ? PULL_GLSL : ""}${lamps ? LANTERN_GLSL[lamps] : ""}`;
-    fs = fs.replace("#include <common>", `#include <common>\n${header}${canopy ? nearLeavesGlsl(craftPines) : ""}`);
+    const local = gate ? SCAN_PARS + GATE_PARS : terrace ? "uniform vec4 uForgeCasters[12];\n" : "";
+    fs = fs.replace("#include <common>", `#include <common>\n${header}${canopy ? nearLeavesGlsl(craftPines) : ""}${local}`);
     if (env) fs = fs.replace("#include <fog_pars_fragment>", `#include <fog_pars_fragment>\n${ENV_GLSL}${water ? POND_MIRROR_GLSL : ""}`);
     if (lit) {
       fs = fs.replace(
@@ -1243,6 +1295,10 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     if (surface) fs = fs.replace("#include <opaque_fragment>", `${surfaceGlsl(surface, SECT_LOOK.surfaces, !!live)}\n#include <opaque_fragment>`);
     else if (live) fs = fs.replace("#include <opaque_fragment>", `${LIVE_SHEEN}\n#include <opaque_fragment>`);
     if (lamps) fs = fs.replace("#include <opaque_fragment>", "outgoingLight = sectLanternBounce( outgoingLight, vSectWorld );\n#include <opaque_fragment>");
+    if (pagoda) fs = fs.replace("#include <opaque_fragment>", `${PAGODA_SHADE}\n#include <opaque_fragment>`);
+    if (carving) fs = fs.replace("#include <opaque_fragment>", `${carving.glsl}\n#include <opaque_fragment>`);
+    const finish = gate ? GATE_APPLY : terrace ? TERRACE : moonEdge ? MOON_EDGE : "";
+    if (finish) fs = fs.replace("#include <opaque_fragment>", `${finish}\n#include <opaque_fragment>`);
     if (hl) {
       // Gold edge glow (Fresnel on the flat face normal) plus a faint warm lift: visible on white
       // marble, where an additive brighten was not.
@@ -1267,7 +1323,9 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     const surface = surfaceNow();
     const k = cardGradeNow() ? `${key}|cardgrade` : craftPines ? `${key}|craft-pines` : canopy ? `${key}|canopy` : key;
     const ks = surface ? `${k}|surface-${surface}` : weatherNow() ? `${k}|weather-${WEATHER_KEY}` : k;
-    const kl = liveNow() ? `${ks}|live-${LIVE_KEY}` : ks;
+    const kf = ks + (pagoda ? "|pagoda" : gate ? "|gate-coat" : terrace ? "|terrace" : moonEdge ? "|lunar" : "") +
+      (carving ? "|carving-" + carving.key : "");
+    const kl = liveNow() ? `${kf}|live-${LIVE_KEY}` : kf;
     return pullNow() ? `${kl}|pull-${PULL_KEY}` : kl;
   };
   mat.needsUpdate = true;
@@ -1331,6 +1389,9 @@ export function createWaterUniforms(w: WaterSurface): WaterUniforms {
     uPondMin: { value: new Vector2(...(w.bounds?.min ?? [-1e9, -1e9])) },
     uPondMax: { value: new Vector2(...(w.bounds?.max ?? [1e9, 1e9])) },
     uWaterTime: { value: 0 },
+    uPondTap: { value: new Vector3(0, 0, -100) },
+    uBankRadius: { value: new Float32Array(BANK.radii) },
+    tPondSoil: { value: getNoiseTexture() },
   };
 }
 
@@ -1485,14 +1546,15 @@ export function getClumpTexture(): DataTexture {
 
 /**
  * Lets the page's own textures go of a canvas that is going (scene.tsx, when the canvas unmounts):
- * the noise, ground-noise and clump textures, the moon map and the built mask. Each renderer that
+ * the noise fields, shoots, clouds, moon map and the built mask. Each renderer that
  * puts one on the GPU hangs a dispose listener on it that holds the renderer's whole state, and these
  * live for the page: every High-Low-High tier change kept two old renderers alive (about 330 MB).
  * Disposing them drops that canvas's GPU copies and its listeners; the textures keep their data
  * (none of them closes its image), so the next canvas uploads them again as it would anyway.
  */
 export function releasePageTextures(): void {
-  for (const t of [noiseTex, groundNoiseTex, clumpTex, MOON_MAP.tMoon.value, SECT_AREAS.tSectBuilt.value]) t?.dispose();
+  disposeFinishMaps();
+  for (const t of [noiseTex, groundNoiseTex, clumpTex, shoots, CUMULUS.tCumulus.value, MOON_MAP.tMoon.value, SECT_AREAS.tSectBuilt.value]) t?.dispose();
 }
 
 function linear(hex: string): Color {
@@ -1569,21 +1631,29 @@ vec4 cloudField(vec3 d) {
   float sweep = texture2D(tNoise, q).r;
   float fray = texture2D(tNoise, q*7.9 + .31).r;
   float curl = texture2D(tNoise, q*31.3 + uTime*.0021).r;
-  float strand = smoothstep(.48,.77,.53*sweep + .31*fray + .16*curl);
-  float wisps = strand * smoothstep(.032,.23,d.y);
+  float whorl = texture2D(tNoise, q*88.6 + vec2(.17,.31) + uTime*.0031).r;
+  // High ice cloud streams across the valley. The footprint changes with
+  // elevation, with much finer wisps perpendicular to the prevailing wind.
+  vec2 high = mat2(1.8,-1.3,.88,7.3) * q + vec2(.19,fray*.22);
+  float veil = texture2D(tNoise, high + curl*.042).r;
+  float filament = texture2D(tNoise, high*vec2(4.8,8.1)+whorl*.026).r;
+  float strand = smoothstep(.46,.77,.45*sweep + .23*fray + .23*veil + .09*filament);
+  float wisps = strand * smoothstep(.023,.24,d.y) * (.44 + veil + .42*filament);
   vec3 v = normalize(d + (cameraPosition-vec3(0.,20.,0.)) * max(0., d.y) * .00023);
   float az = atan(v.z, v.x);
   vec2 uv = vec2(.5 + az * .159154943 + .000091*uTime, asin(clamp(v.y,-1.,1.)) * .72756545);
-  uv += vec2(fray-.5,curl-.5)*vec2(.00155,.0034);
+  uv += vec2(fray-.5,curl-.5)*vec2(.0041,.0068);
   // Keep the azimuth seam out of the mip derivatives.
   vec2 gx = dFdx(uv), gy = dFdy(uv);
   gx.x -= floor(gx.x + .5);
   gy.x -= floor(gy.x + .5);
   vec3 field = textureGrad(tCumulus, uv, gx, gy).rgb;
   float cover = smoothstep(.048,.173,d.y) * (1. - smoothstep(.86,.975,v.y));
-  float opacity = clamp(field.g + (.23*fray+.13*curl-.18) * field.g*(1.-field.g)*3.,0.,1.);
+  float turbulent = .38*fray+.36*curl+.24*whorl+.12*filament-.55;
+  float opacity = clamp(field.g + turbulent * field.g*(1.-field.g)*5.5,0.,1.);
+  opacity *= smoothstep(.23,.62,sweep*.66+field.g*.29+.08*veil);
   opacity *= cover * uCumulus * min(1.,.26+1.26*uCoverage);
-  return vec4(clamp(field.rb/max(field.g,.08),0.,1.), opacity, wisps);
+  return vec4(clamp(field.rb/max(field.g,.08)+vec2(.31,.75)*turbulent,0.,1.), opacity, wisps);
 }`;
 
 /**
@@ -1699,7 +1769,7 @@ void main() {
   vec4 clouds = cloudField(d);
   float veil = clouds.z;
   vec3 lit = mix(uCloudLit, uCloudSunLit, smoothstep(.08,.89,sunSide));
-  col = mix(col, mix(haze,lit,.64), clouds.w * (.13+.4*uCoverage));
+  col = mix(col, mix(haze,lit,.83), clouds.w * (.14+.55*uCoverage));
   // Direct transmission from the western key, with diffuse light reflected
   // up into the lower surface of each cloud. Keep the lee side cool.
   float direct = smoothstep(.015,.83,clouds.y);
@@ -1881,7 +1951,7 @@ export function createGlowMaterial(color: string, strength: number): ShaderMater
     name: "sect.glow",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: { uColor: { value: linear(color) }, uStrength: { value: strength } },
     vertexShader: /* glsl */ `
@@ -2116,6 +2186,8 @@ export function createWaterfallSheetMaterial(
 #include <fog_pars_vertex>
 attribute vec4 aFall;
 attribute float aPour;
+uniform float uTime;
+${fallGlsl()}
 varying vec2 vUv;
 varying vec3 vSeed;
 varying vec4 vFall;
@@ -2131,6 +2203,15 @@ void main() {
   vFall = aFall;
   vPour = aPour;
   vec4 wp = modelMatrix * vec4( position, 1.0 );
+  if ( aPour > 0.5 && aFall.z > 0.0 ) {
+    // Flow crests advect down each layer at its ballistic speed. A narrow
+    // notch fixes the top. Near the pool the sheets separate and drift.
+    float t = sectFallSeconds( aFall.y ) - uTime;
+    float spread = smoothstep( 1.8, 36.0, aFall.y );
+    float side = sin( 2.1 * t + vSeed.x * 11.3 + 1.31 * aFall.x );
+    float curl = sin( 4.6 * t + vSeed.x * 5.1 - aFall.x * 2.12 );
+    wp.xz += spread * ( vec2( 0.26, 0.21 ) * side + vec2( -0.13, 0.16 ) * curl ) * ( 0.7 + vSeed.z );
+  }
   vView = wp.xyz - cameraPosition;
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
@@ -2232,6 +2313,24 @@ void main() {
   float threads = smoothstep( cut - ${f(SHEET.pourEdge)}, cut + ${f(SHEET.pourEdge)}, thread * 0.6 + ste * 0.4 ) * mix( ${f(SHEET.pourFaint)}, 1.0, thin ) * smoothstep( 0.0, 0.04, 2.0 * e / W );
   float pour = vPour * ( 1.0 - stream );
   side = mix( side, threads, pour );
+  // The cleft feeds a broad chute, a narrower neighbour and a stray thread.
+  // Keeping the flow profile in lip coordinates means each divides naturally
+  // as the mesh fans out. Travel time, not height, carries the turbulent
+  // fronts. Mask all three layers so their overlaps cannot fill every gap.
+  // Keep the two main channels distinct on the approach from the Formation.
+  // The fine strand textures have already softened by that distance.
+  float jet = pour * ( 1.0 - 0.15 * far ) * smoothstep( 0.7, 8.6, below );
+  float ride = tau - uTime;
+  float drift = 0.021 * sin( ride * 1.74 + 1.1 ) + ( soft - 0.5 ) * 0.19;
+  float u = vUv.x + drift * ( 0.46 + q ) + ( nAe - 0.5 ) * 0.087;
+  vec3 lanes = ( vec3( u ) - vec3( 0.34, 0.627, 0.812 ) ) / vec3( 0.109, 0.071, 0.026 );
+  vec3 flow = exp( -lanes * lanes );
+  float flux = dot( flow, vec3( 1.0, 0.77, 0.42 ) );
+  float density = smoothstep( 0.04, 0.92, flux + ( st - 0.46 ) * 0.84 + ( thread - 0.49 ) * 0.63 );
+  float spindrift = smoothstep( 0.48, 0.78, ste * 0.6 + thread * 0.4 );
+  side *= mix( 1.0, 0.055 + density * 1.14 + spindrift * 0.42, jet );
+  side = mix( side, max( side, spindrift * 0.60 * smoothstep( 0.0, 0.13, across ) ), jet );
+  white = mix( white, clamp( 0.05 + density * 0.61 + spindrift * 0.58 + ( nA - 0.5 ) * 0.74, 0.0, 1.0 ), jet );
   // A crisp lip (0.4 m), its line a little uneven; the water reaches the pool. A stream fades out at
   // its foot (its lower end) only: its smallest metres along the flow may be on a crest mid-strip.
   // A pour starts on a clean line (the water's level in its notch).
@@ -2245,6 +2344,8 @@ void main() {
   white = max( white, step( a, haze ) * step( 0.001, haze ) );
   a = max( a, haze );
   vec3 col = mix( mix( uGlass, uColor, 0.55 ), uFoam, white );
+  // Deep folds transmit the shaded rock. Outer jets see the open sky.
+  col *= mix( 1.0, 0.58 + 0.36 * white + 0.23 * spindrift + 0.09 * u, jet );
   col = mix( col, uGlass * ( 0.75 + 0.6 * ridge ), lip * ( 1.0 - veil ) );
   // The lip's bright bend and shimmer, sparkles in the white water, and the glow toward the sun.
   float bend = smoothstep( 0.05, 0.25, below ) * ( 1.0 - smoothstep( 0.35, max( 0.9, H * 0.015 ), below ) ) * ( 1.0 - stream );
@@ -2661,7 +2762,7 @@ export function createBeamMaterial(fog: FogConstants, fogColor: string, time: IU
     name: "sect.beam",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: {
       uTime: time,
@@ -2749,7 +2850,7 @@ export function createShaftMaterial(fog: FogConstants, time: IUniform<number>, m
     name: "sect.shaft",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: {
       uTime: time,
@@ -2861,7 +2962,7 @@ export function createDomeMaterial(fog: FogConstants, color: string, time: IUnif
     name: "sect.dome",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     side: DoubleSide,
     fog: false,
     uniforms: {

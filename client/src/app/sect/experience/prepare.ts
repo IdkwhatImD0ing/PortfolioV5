@@ -939,7 +939,7 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
         if (surface) copy.userData.sectSurface = surface;
         // patchMaterial only applies the tone curve to lit (standard) materials. The copy keeps
         // its rock / ground detail (userData is copied with it).
-        patchMaterial(copy, { lit: true, exposure: opts.exposure, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail) });
+        patchMaterial(copy, { lit: true, exposure: opts.exposure, subject: hs.id, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail) });
         // A tree card's copy (a click-target tree's sprites or needles) gets the card patch back,
         // which patchMaterial replaced, and joins the cards setCardCoverage switches.
         const card = copy as MeshBasicMaterial;

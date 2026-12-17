@@ -30,6 +30,9 @@
 //   --ladder N          step the quality ladder down N times first (the page's own debug hook,
 //                       window.__sectLadder.down()): what a slow machine ends up drawing
 //   --headed            show the window
+//   --clean             hide the metrics overlay for matched comparison plates
+//   --settle            wait for pending live lighting and the neighbouring first bridge area
+//   --still             use the reduced-motion pose at the requested camera frame
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -91,6 +94,7 @@ await context.addInitScript(() => {
     localStorage.setItem("sect.music.muted", "1");
   } catch {}
 });
+await context.routeWebSocket?.(/^(?!wss?:\/\/(?:localhost|127\.0\.0\.1)[:/])/, (socket) => socket.close());
 let blocked = 0;
 await context.route("**/*", async (route) => {
   const u = new URL(route.request().url());
@@ -140,7 +144,24 @@ function readInfo() {
   const i = s.info();
   const ctx = s.gl.getContext();
   const dbg = ctx.getExtension("WEBGL_debug_renderer_info");
+  const units = new Set([ctx.SAMPLER_2D, ctx.SAMPLER_2D_SHADOW, ctx.SAMPLER_3D, ctx.SAMPLER_CUBE,
+    ctx.SAMPLER_CUBE_SHADOW, ctx.SAMPLER_2D_ARRAY, ctx.SAMPLER_2D_ARRAY_SHADOW, ctx.INT_SAMPLER_2D, ctx.UNSIGNED_INT_SAMPLER_2D]);
+  const active = s.gl.info.programs.map(({ program }) => {
+    if (!program || !ctx.isProgram(program) || !ctx.getProgramParameter(program, ctx.LINK_STATUS)) return 0;
+    let used = 0;
+    const count = ctx.getProgramParameter(program, ctx.ACTIVE_UNIFORMS);
+    for (let j = 0; j < count; j++) {
+      const u = ctx.getActiveUniform(program, j);
+      if (u && units.has(u.type)) used += u.size;
+    }
+    return used;
+  });
   return {
+    maxActiveSamplers: Math.max(0, ...active),
+    samplerLimit: ctx.getParameter(ctx.MAX_TEXTURE_IMAGE_UNITS),
+    camera: s.camera.matrixWorld.toArray(),
+    livePending: s.store.report?.live,
+    motionTime: s.ctx?.waterfallMaterial?.uniforms?.uTime?.value,
     renderer: String(dbg ? ctx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : ctx.getParameter(ctx.RENDERER)),
     userAgent: navigator.userAgent,
     calls: i.calls,
@@ -177,7 +198,7 @@ function readBuffers() {
     const err = ctx.getError();
     ctx.bindFramebuffer(ctx.READ_FRAMEBUFFER, prev);
     let nan = 0, inf = 0, neg = 0, zero = 0, aLow = 0, aHigh = 0, aNot1 = 0, max = 0;
-    const where = [];
+    const where = [], alphaWhere = [];
     let x0 = w, y0 = h, x1 = -1, y1 = -1;
     for (let i = 0; i < px.length; i += 4) {
       const r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3];
@@ -185,26 +206,30 @@ function readBuffers() {
       const big = !bad && !(Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) && Number.isFinite(a));
       if (bad) nan++;
       if (big) inf++;
-      if (bad || big) {
+      if (bad || big || r < -1e-3 || g < -1e-3 || b < -1e-3) {
         const p = i / 4;
         const x = p % w;
         const y = h - 1 - Math.floor(p / w);
-        if (where.length < 40) where.push([x, y]);
+        if (where.length < 40) where.push([x, y, r, g, b]);
         x0 = Math.min(x0, x);
         y0 = Math.min(y0, y);
         x1 = Math.max(x1, x);
         y1 = Math.max(y1, y);
-        continue;
+        if (bad || big) continue;
       }
       if (r < -1e-3 || g < -1e-3 || b < -1e-3) neg++;
       if (r === 0 && g === 0 && b === 0) zero++;
       if (a < -1e-3) aLow++;
       if (a > 1.001) aHigh++;
+      if ((a < -1e-3 || a > 1.001) && alphaWhere.length < 8) {
+        const p = i / 4;
+        alphaWhere.push([p % w, h - 1 - Math.floor(p / w), a]);
+      }
       if (Math.abs(a - 1) > 1e-3) aNot1++;
       const m = Math.max(r, g, b);
       if (m > max) max = m;
     }
-    list.push({ w, h, samples: rt.samples, readError: err, nan, inf, neg, zero, aLow, aHigh, aNot1, max, box: x1 >= 0 ? [x0, y0, x1, y1] : null, where });
+    list.push({ w, h, samples: rt.samples, readError: err, nan, inf, neg, zero, aLow, aHigh, aNot1, max, box: x1 >= 0 ? [x0, y0, x1, y1] : null, where, alphaWhere });
   }
   return list;
 }
@@ -281,7 +306,28 @@ for (const frame of frames) {
     await page.waitForSelector("body[data-sect-ready]", { state: "attached", timeout: readyMs });
     await page.waitForFunction(() => !!window.__sect?.gl, null, { timeout: 60000 });
     await page.evaluate(watchTargets);
+    if (process.argv.includes("--still")) await page.evaluate(() => {
+      window.__sect.store.reducedMotion = true;
+      window.__sect.store.wakeUntil = performance.now() + 10000;
+    });
     await page.waitForTimeout(waitMs);
+    if (process.argv.includes("--settle") && frame >= 93 && frame <= 217) {
+      await page.waitForFunction(() => ["gate", "mirror"].every(id =>
+        window.__sect.info().stream?.resident?.some(s => s.id === id && s.ready)
+      ), null, { timeout: 20000 });
+      await page.waitForTimeout(750);
+    }
+    if (process.argv.includes("--settle")) {
+      // report.live means a handover is pending, including the shadow
+      // renders and the fade from the baked image. Keep a still view awake
+      // so a reduced-motion capture doesn't stop midway through the fade.
+      await page.waitForFunction(() => {
+        const { store } = window.__sect;
+        store.wakeUntil = performance.now() + 1500;
+        return !store.report?.live;
+      }, null, { timeout: 30000 });
+      await page.waitForTimeout(400);
+    }
     for (let i = 0; i < ladder; i++) {
       await page.evaluate(() => window.__sectLadder?.down());
       await page.waitForTimeout(1500);
@@ -297,7 +343,10 @@ for (const frame of frames) {
     r.buffers = await page.evaluate(readBuffers);
     r.canvas = await page.evaluate(readCanvas);
     r.shot = `${label}-f${frame}.png`;
-    await page.screenshot({ path: path.join(out, r.shot) });
+    await page.screenshot({
+      path: path.join(out, r.shot),
+      style: process.argv.includes("--clean") ? "[data-sect-hud],nextjs-portal{display:none!important}" : undefined,
+    });
     failedInARow = 0;
   } catch (e) {
     failedInARow++;

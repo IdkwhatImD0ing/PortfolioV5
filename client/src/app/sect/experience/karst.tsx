@@ -4,7 +4,7 @@ import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
   MeshBasicMaterial, Sphere, type Texture, Vector3,
 } from "three";
-import { karstRelief, type Crag } from "@/lib/sect/karst";
+import { jointRelief, karstRelief, type Crag } from "@/lib/sect/karst";
 import { seededRandom } from "@/lib/sect/travel";
 import { sandstone } from "./sandstone";
 import { getNoiseTexture, type DetailUniforms, patchMaterial, SECT_PULL } from "./materials";
@@ -18,7 +18,7 @@ const BEDS = [
   [0.62, 0.95], [0.66, 1.1], [0.84, 1.16], [1, 1.32],
 ] as const;
 
-function rockShape(sides: number) {
+function rockShape(sides: number, pendant = false) {
   const random = seededRandom(517);
   const points: number[] = [0, 0, 0];
   const tint: number[] = [0.13, 0.16, 0.075];
@@ -33,9 +33,11 @@ function rockShape(sides: number) {
     for (let i = 0; i < sides; i++) {
       const a = (2 * Math.PI * i) / sides;
       const k = faults[i];
-      const w = radius * (0.63 + k * 0.58 + (random() - 0.5) * 0.26);
+      const edge = pendant ? Math.max(.07, 1.1 - t * (.94 + k*.21))
+        : 1 - Math.max(0, t-.66) ** 2 * 5.5;
+      const w = edge * radius * (0.63 + k * 0.58 + (random() - 0.5) * 0.26);
       points.push(Math.cos(a) * w, -t - 0.027 * (1 - k) - Math.sin(a * 2) * 0.013, Math.sin(a) * w);
-      const ao = (0.52 + k * 0.56) * band * (seam ? 0.54 : 1) * (1 - t * 0.38);
+      const ao = (0.52 + k * 0.56) * band * (seam ? 0.54 : 1) * (1 - t * (pendant ? .69 : .38));
       const moss = Math.max(0, 1 - t * 14) * (0.38 + 0.6 * k);
       tint.push(ao * (0.33 - moss * 0.16), ao * (0.29 - moss * 0.08), ao * (0.26 - moss * 0.19));
       const u = 1 + r * sides + i;
@@ -71,16 +73,18 @@ function ledges(crags: readonly Crag[]) {
   const random = seededRandom(35167);
   const p: number[] = [], uv: number[] = [], index: number[] = [];
   for (const c of crags) {
-    const count = 1 + Math.floor(c.width * random() * 1.1);
+    const count = 2 + Math.floor(c.width * (.56 + random() * 1.27));
+    const shoulder = c.lip && !c.pendant;
     for (let j = 0; j < count; j++) {
-      const pine = j === 0 && c.pine;
-      const h = pine ? 5 + random() * 5 : 1.6 + random() * 2.6;
-      const radius = pine ? h * 0.5 : h * 0.63;
-      const lip = c.depth * (pine ? 0.19 : 0.12 + random() * 0.49);
+      const pine = (j === 0 && c.pine) || (shoulder && j === 2 && c.width > 3);
+      const h = Math.min(c.width * 2.3, pine ? 4.1 + random() * 4.8
+        : 1.15 + random() * (shoulder ? 4.5 : c.pendant ? 1.1 : 2.75));
+      const radius = pine ? h * 0.65 : h * 0.73;
+      const lip = c.depth * (pine ? 0.19 : 0.12 + random() * 0.54);
       const along = (random() - 0.5) * c.width * 0.88;
       const x = c.x + Math.cos(c.angle) * lip - Math.sin(c.angle) * along;
       const z = c.z + Math.sin(c.angle) * lip + Math.cos(c.angle) * along;
-      const y = c.y - 0.019 * c.height - h * 0.11;
+      const y = c.y - .019 * c.height - h * .11;
       const start = random() * Math.PI;
       const cell = pine ? 321 + 3 * Math.floor(random() * 24) : 129 + 3 * Math.floor(random() * 26);
       for (let k = 0; k < 2; k++) {
@@ -107,26 +111,27 @@ export function makeKarst(sun: Vector3, detail: DetailUniforms | null, atlas: Te
   const group = new Group();
   group.name = "sect.karst";
   const rocks = rockShape(detail ? 15 : 9);
+  const hanging = rockShape(detail ? 12 : 8, true);
   const mat = stone(detail, sun);
-  const leaves = new MeshBasicMaterial({ map: atlas, color: 0xb9c5bc, side: DoubleSide, alphaTest: 0.38 });
+  const leaves = new MeshBasicMaterial({ map: atlas, color: 0x91a5a2, side: DoubleSide, alphaTest: 0.33 });
   leaves.name = "trees.cards.karst";
   patchMaterial(leaves, { lit: false, exposure: 1 });
   const matrix = new Matrix4();
   const color = new Color();
   const batches = new Map<number, Crag[]>();
-  for (const c of karstRelief()) {
-    const sector = Math.floor((c.z + 96) / 350);
+  for (const c of [...karstRelief(), ...jointRelief()]) {
+    const sector = c.pendant ? (c.z < -600 ? 2 : 1) : Math.floor((c.z + 96) / 350);
     if (!batches.has(sector)) batches.set(sector, []);
     batches.get(sector)!.push(c);
   }
   for (const batch of batches.values()) {
-    const mesh = new InstancedMesh(rocks, mat, batch.length);
+    const mesh = new InstancedMesh(batch[0].pendant ? hanging : rocks, mat, batch.length);
     batch.forEach((c, i) => {
       const x = Math.cos(c.angle), z = Math.sin(c.angle);
       // Local -Y travels down and out. Turn the faults around the vertical
       // between adjacent outcrops, keeping the foot embedded in the slope.
       const a = c.angle + Math.sin(i * 2.4) * 0.43 + (i % 2) * Math.PI;
-      const lean = Math.cos(i * 3.6) * c.width * 0.76;
+      const lean = Math.cos(i * 3.6) * c.width * (c.lip ? .43 : .76);
       const s = Math.sin(a), t = Math.cos(a);
       matrix.set(
         t * c.depth, -x * c.spread + z * lean, -s * c.width, c.x,
@@ -151,6 +156,7 @@ export function makeKarst(sun: Vector3, detail: DetailUniforms | null, atlas: Te
         else if (m instanceof Mesh) m.geometry.dispose();
       }
       rocks.dispose();
+      hanging.dispose();
       mat.dispose();
       leaves.dispose();
     },

@@ -10,7 +10,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import {
-  AdditiveBlending,
+
   Box3,
   Color,
   DoubleSide,
@@ -31,7 +31,7 @@ import { breathe } from "@/lib/sect/idle";
 import { SECT_LOOK } from "@/lib/sect/look";
 import type { SectMeta, Vec3 } from "@/lib/sect/types";
 import type { LoadedSet } from "./assets";
-import { SECT_LOOK_GPU, sharedHazeColor } from "./materials";
+import { ADD_LIGHT, SECT_LOOK_GPU, sharedHazeColor } from "./materials";
 import { keepShaderProgramsBeforeFree, materialsOf, primePrograms, programsReady } from "./program-prime";
 import type { SectStore } from "./store";
 
@@ -348,7 +348,7 @@ export function fireMaterial(shape: FireShape = FORGE_FIRE, glow: { value: numbe
     name: "sect.forgefire",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: {
       uTime: { value: 0 },

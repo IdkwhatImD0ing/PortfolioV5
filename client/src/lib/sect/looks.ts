@@ -190,12 +190,12 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
     note: "Golden hour: gold light, teal shadows, an orange-to-teal sky, warm haze in bands, sun shafts.",
     patch: {
       sect: {
-        "haze.color": "#e9a788",
-        "haze.sunColor": "#ffcd84",
-        "haze.densityScale": 1.6,
-        "haze.coolColor": "#6f9fae",
+        "haze.color": "#b3a9a7",
+        "haze.sunColor": "#ffca8c",
+        "haze.densityScale": 1.36,
+        "haze.coolColor": "#8fa4bb",
         "haze.coolMix": 0.85,
-        "haze.extinction": [0.6, 1.0, 1.7],
+        "haze.extinction": [0.92, 1.0, 1.09],
         "haze.desaturate": 0.45,
         "haze.aerialDepth": 0.22,
         "haze.clear": 60,
@@ -203,16 +203,16 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "mist.falloff": 55,
         "mist.start": 120,
         "sky.zenith": "#214661",
-        "sky.mid": "#62899d",
-        "sky.horizon": "#ff9d65",
+        "sky.mid": "#7496b4",
+        "sky.horizon": "#fad0a6",
         "sky.sunHorizon": "#ffda8a",
         "sky.gradeMix": 1,
         "sky.haze": 0.6,
         "skyClouds.sunLit": "#ffbf76",
-        "skyClouds.lit": "#eb9b83",
+        "skyClouds.lit": "#ffc7a3",
         "skyClouds.shade": "#525e7d",
         "skyClouds.rim": "#fff2c4",
-        "skyClouds.coverage": 0.48,
+        "skyClouds.coverage": 0.37,
         "puffs.lit": "#ffcf94",
         "puffs.shade": "#8a98a6",
         "puffs.rim": "#ffd37e",
@@ -231,7 +231,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "water.skyLow": "#e7a77c",
         "water.skyHigh": "#3f7f93",
         "sunHaze.color": "#ffa24a",
-        "sunHaze.strength": 0.75,
+        "sunHaze.strength": 0.57,
         "trees.rim": "#ffb766",
         "trees.rimStrength": 0.6,
         "surfaces.mountains": "#86929e",
@@ -242,7 +242,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
           mid: "#6f9196",
           horizon: "#f59a5c",
           sunHorizon: "#ffc061",
-          haze: "#c98d74",
+          haze: "#be9988",
           cloudSea: "#e3a47c",
           cloudSunLit: "#ffb35e",
           cloudLit: "#e8896a",
@@ -251,22 +251,22 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
           coverage: 0.45,
         }),
       },
-      live: { sunGain: 1.22, keyGain: 1.15, ambientGain: 0.94, saturation: 0.91 },
+      live: { sunGain: 1.34, keyGain: 1.12, ambientGain: 0.79, saturation: 0.91 },
       lux: {
-        "shafts.color": "#ffae5a",
-        "shafts.gain": 4,
-        "shafts.air": 5,
+        "shafts.color": "#ffbd7b",
+        "shafts.gain": 3.35,
+        "shafts.air": 4.15,
         "shafts.dim": 1.3,
-        "shafts.shade": 0.45,
+        "shafts.shade": 0.59,
         "shafts.dimMax": 0.45,
         "ao.tint": [1.0, 1.02, 1.12],
       },
-      atmos: { "bloom.intensity": 1.35, "cloudShadow.strength": 0.22 },
+      atmos: { "bloom.intensity": 0.92, "cloudShadow.strength": 0.34 },
       range: hazeHolds(1.45),
       frame: {
         "grade.amount": 1,
         "grade.exposure": 0.94,
-        "grade.balance": "#fff1e2",
+        "grade.balance": "#fff9f2",
         "grade.contrast": 1.17,
         "grade.lift": 0.012,
         "grade.liftColor": "#456579",
@@ -274,7 +274,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "grade.splitPivot": 0.62,
         "grade.splitWidth": 0.22,
         "grade.shadowTint": "#447989",
-        "grade.shadowAmount": 0.4,
+        "grade.shadowAmount": 0.29,
         "grade.highlightTint": "#ffb469",
         "grade.highlightAmount": 0.2,
         // Under 1: the per-channel curve and the teal split already add colour, and at 1 the abode's
@@ -286,7 +286,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "grade.glowGain": 1.2,
         cloudSeaShade: "#6d8698",
       },
-      meta: { "sun.color": "#ff9c42", vignette: 0.32 },
+      meta: { "sun.color": "#ff9c42", vignette: 0.16 },
     },
   },
   /**
@@ -330,7 +330,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         // brightest pool (the abode's moon gate) under the frame grade's glow line (0.85).
         "grade.exposure": 1.2,
         "grade.contrast": 0.85,
-        "grade.shadowTint": "#5a80c0",
+        "grade.shadowTint": "#7894ab",
         "grade.highlightTint": "#ffffff",
         "grade.split": 0.45,
         "grade.splitShadow": 0.7,
@@ -346,8 +346,8 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "trees.rimStrength": 0.25,
         "surfaces.mountains": "#3a4a72",
         "surfaces.ground": "#1c2236",
-        "moonHalo.day": 0.75,
-        "moonHalo.twilight": 0.85,
+        "moonHalo.day": 0.45,
+        "moonHalo.twilight": 0.56,
         ...twilight({
           zenith: "#040818",
           mid: "#0d1734",
@@ -368,26 +368,26 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
       // No sun shafts or cloud shade at night: both march along the scene's sunset sun, and the
       // summit's light comes from the moon's side (were shafts 1.2, dim 1.0, cloud shade 0.1).
       lux: { "shafts.color": "#9fb8ff", "shafts.gain": 0, "shafts.dim": 0, "shafts.shade": 0, "finish.grain": 2.2, "ao.tint": [1.0, 0.98, 0.9] },
-      atmos: { "bloom.intensity": 2, "cloudShadow.strength": 0 },
+      atmos: { "bloom.intensity": 1.24, "cloudShadow.strength": 0 },
       range: hazeHolds(1.1),
       frame: {
         "grade.amount": 1,
         "grade.exposure": 0.62,
-        "grade.balance": "#a6c6ff",
+        "grade.balance": "#cae2ff",
         "grade.contrast": 1.08,
         "grade.pivot": 0.42,
-        "grade.shadowTint": "#27508f",
-        "grade.shadowAmount": 0.55,
+        "grade.shadowTint": "#3d6898",
+        "grade.shadowAmount": 0.29,
         "grade.highlightTint": "#d0e4ff",
         "grade.highlightAmount": 0.3,
-        "grade.saturation": 0.62,
+        "grade.saturation": 0.54,
         "grade.redSaturation": 0.7,
         // Enough that eaves and corners keep a little navy detail instead of going black.
         "grade.lift": 0.018,
         "grade.liftColor": "#1d2c5c",
         "grade.glowFrom": 0.85,
         "grade.glowTo": 1.2,
-        "grade.glowGain": 2.6,
+        "grade.glowGain": 1.65,
         // Lantern light keeps its amber against the blue (looks.ts warmWeight): the grade above would
         // turn it pink or beige and darken it under the moonlit stone.
         "grade.warmKeep": 1,
@@ -398,7 +398,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         // The abode and the summit show the night light they were baked under (night-bake.ts).
         nightBake: 1,
       },
-      meta: { "sun.color": "#b9cdf5", "moon.color": "#f3f6ff", vignette: 0.34 },
+      meta: { "sun.color": "#b9cdf5", "moon.color": "#f3f6ff", vignette: 0.18 },
     },
   },
   /**
@@ -481,7 +481,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "grade.contrast": 1.08,
         "grade.pivot": 0.5,
         "grade.shadowTint": "#30404f",
-        "grade.shadowAmount": 0.4,
+        "grade.shadowAmount": 0.29,
         "grade.highlightTint": "#f6f0e2",
         "grade.highlightAmount": 0.3,
         "grade.saturation": 0.32,
@@ -503,7 +503,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
     note: "Clear day: a blue sky pale at the horizon, white clouds, neutral sun, fresh greens, far peaks going blue.",
     patch: {
       sect: {
-        "haze.color": "#b8d0e6",
+        "haze.color": "#bbccdb",
         "haze.sunColor": "#eef2e6",
         "haze.densityScale": 0.95,
         "haze.coolColor": "#9dc0e6",
@@ -514,7 +514,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "haze.desaturate": 0.7,
         "haze.aerialDepth": 0.2,
         "haze.clear": 90,
-        "mist.density": 0.0008,
+        "mist.density": 0.0013,
         "mist.falloff": 45,
         "mist.start": 160,
         "sky.zenith": "#3c78cc",
@@ -532,7 +532,7 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
         "puffs.shade": "#b9c6d6",
         "puffs.rim": "#ffffff",
         // 1.5 left the mission hall's marble plaza near white at noon.
-        "grade.exposure": 1.46,
+        "grade.exposure": 1.31,
         "grade.contrast": 1.16,
         "grade.shadowTint": "#9fb4d8",
         // Cool: the bake's sun is orange, and this takes the sunlit faces back toward neutral.
@@ -569,9 +569,9 @@ export const LOOKS: Readonly<Record<LookId, Look>> = {
           coverage: 0.4,
         }),
       },
-      live: { sunGain: 1.08, keyGain: 1, ambientGain: 1.05, saturation: 0.94 },
+      live: { sunGain: 1.16, keyGain: 1.02, ambientGain: 0.87, saturation: 0.94 },
       lux: { "shafts.color": "#fff6e4", "shafts.gain": 0.5, "shafts.dim": 0.6, "ao.tint": [1.03, 1.0, 0.97] },
-      atmos: { "bloom.intensity": 0.75, "cloudShadow.strength": 0.24 },
+      atmos: { "bloom.intensity": 0.61, "cloudShadow.strength": 0.35 },
       range: hazeHolds(0.85),
       frame: {
         "grade.amount": 1,
@@ -820,7 +820,8 @@ float sectStars( vec3 d ) {
   vec3 at = 0.2 + 0.6 * vec3( sectHash12( id.yz + 3.1 ), sectHash12( id.zx + 5.7 ), sectHash12( id.xy + 9.3 ) );
   float w = max( length( fwidth( p ) ), 1e-4 );
   float r = length( f - at );
-  float mag = 0.45 + 3.2 * pow( fract( h * 613.7 ), 4.0 );
+  // Full visibility at night. Calibrate stellar radiance independently of that transition.
+  float mag = 0.234 + 1.664 * pow( fract( h * 613.7 ), 4.0 );
   return mag * ( 1.0 - smoothstep( 0.0, 0.9 * w + 0.02, r ) ) * ${typeof amount === "number" ? glslFloat(amount) : amount};
 }
 `;

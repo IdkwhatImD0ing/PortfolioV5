@@ -118,7 +118,8 @@ import {
   type LiveBinding,
 } from "./materials";
 import { lookNow } from "./look-now";
-import { wake, type SectStore } from "./store";
+import { framesToGo, wake, type SectStore } from "./store";
+import { UPLOAD_FAST_FRAMES } from "@/lib/sect/background-work";
 
 /** How long the live light takes to fade in over the bake (ms). */
 export const LIVE_RAMP_MS = 1200;
@@ -997,6 +998,14 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
           if (!(await uploadEach(gl, view ? [view, ...textures] : textures, alive, START_PRIORITY))) return undo();
         }
         if (!view) return giveUp("the view table failed to load: nothing");
+        // A fast wheel sweep can leave a stop before its light has even
+        // ramped in. Keep the maps queued as usual but defer both depth
+        // renders and the live programs until the camera is catching up.
+        // Covered jumps, deliberate flights and a fixed view warm as usual.
+        while (!store.veiled && !store.inked && !store.flight && framesToGo(store) > 2 * UPLOAD_FAST_FRAMES) {
+          await nextFrame();
+          if (!alive()) return undo();
+        }
         SECT_LIVE.tSectLiveView.value = view;
         const look = kit.look;
         shadow = new LiveShadowMap(look.shadow.size, look.shadow.coarse);
@@ -1007,7 +1016,16 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
         shadow.setCasters(casters);
         sunShadow.setCasters(casters);
         // Their depth programs, ready before the first draw (made once for the page: later stops find them).
-        await compileShadows(gl, shadow, sunShadow);
+        // setRenderTarget allocates a full depth attachment on first use.
+        // Avoid paying for both allocations in one visible frame.
+        if (store.veiled || store.inked) {
+          await compileShadows(gl, shadow, sunShadow);
+        } else {
+          await compileShadows(gl, shadow);
+          await nextFrame();
+          if (!alive()) return undo();
+          await compileShadows(gl, sunShadow);
+        }
         if (!alive()) return undo();
         shadow.render(gl, matrix.key);
         await nextFrame();

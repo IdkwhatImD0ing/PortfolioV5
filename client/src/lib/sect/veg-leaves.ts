@@ -15,6 +15,8 @@ export const SHOOT_SIZE = 128;
 const CRAFT_MASK = /* glsl */ `
   vec2 hue = ( texel.gg - texel.rb ) / max( texel.g, 1e-4 );
   float foliage = smoothstep( 0.04, 0.29, hue.x ) * smoothstep( 0.13, 0.39, hue.y );
+  float upperPine = smoothstep(22., 27., p.z) * smoothstep(17., 24., abs(p.x)) * smoothstep(28., 40., p.y);
+  foliage = max(foliage, upperPine * smoothstep(-.02, .12, hue.x) * smoothstep(.0, .19, hue.y));
   if ( abs( p.x ) < 20.0 && abs( p.z - 12.0 ) < 5.0 && p.y >= 40.0 ) foliage = 0.0;
 `;
 
@@ -24,12 +26,40 @@ const CRAFT_EDGE = /* glsl */ `
   vec3 n = cross( dFdx( p ), dFdy( p ) );
   float facing = abs( dot( n, normalize( cameraPosition - p ) ) ) * inversesqrt( max( dot( n, n ), 1e-18 ) );
   float edge = 1.0 - smoothstep( 0.05, 0.65, facing );
-  float close = 1.0 - smoothstep( 74.0, 178.0, length( cameraPosition - p ) );
-  if ( spray.g < foliage * ( 0.41 + 0.14 * edge + close * ( 0.205 + 0.04 * edge ) ) ) discard;
+  float close = 1.0 - smoothstep( 93.0, 206.0, length( cameraPosition - p ) );
+  // The gate pines carry separate shoots in addition to the closed tufts.
+  // Let the shoots carry the silhouette. Open spaces between the larger
+  // sprays without cutting the brown bark or the protected gate fittings.
+  float farBank = smoothstep(-68., -60., p.z) * (1. - smoothstep(-12., -8., p.z)) * smoothstep(28., 33., abs(p.x));
+  float outerTips = max(smoothstep(20., 25., p.z), farBank) * close;
+  vec2 twigUv = ( p.xy + p.z * vec2( -0.78, 0.32 ) ) / mix(3.14, 2.19, upperPine);
+  // Stretch the same tile along the trunk, reserving the finely divided
+  // shoots for green areas. No additional texture fetch on the fittings.
+  float bark = smoothstep(24., 29., p.z) * smoothstep(.02, .21, -hue.x);
+  vec2 grooves = vec2((p.x + .62 * p.z + .34 * p.y) * .56, p.y * .153 - p.x * .064);
+  twigUv = mix(twigUv, grooves, step(.01, bark));
+  vec4 twig = texture2D( tVegShoots, twigUv );
+  c *= mix(vec3(1.), vec3(.96, .93, .89) * (.53 + 1.13 * twig.r), bark);
+  float canopy = foliage * outerTips;
+  spray.g = mix( spray.g, min( spray.g, twig.g + 0.036 ), 0.62 * canopy );
+  spray.r = mix( spray.r, twig.r, 0.59 * canopy );
+  if ( spray.g < foliage * ( 0.41 + 0.14 * edge + close * ( 0.205 + 0.04 * edge + .08 * upperPine ) + 0.112 * outerTips ) ) discard;
   // The two sides of a thin needle fan share light. Compress the sunniest
   // faces and return a little skylight to the quantized green shadows.
-  vec3 through = c * vec3( 0.84, 0.92, 1.0 ) / ( 1.0 + 2.3 * texel.g ) + vec3( 0.003, 0.006, 0.005 );
+  vec3 through = c * vec3( 0.86, 0.94, 1.0 ) / ( 1.0 + 2.3 * texel.g ) + vec3( 0.004, 0.008, 0.006 );
+  through += vec3( 0.014, 0.016, 0.004 ) * edge * canopy * twig.r;
   c = mix( c, through, foliage );
+`;
+
+// The sun-facing sides of the library's reddish stems were almost as
+// bright as the red lacquer. Retain warm notes between the bark fissures.
+const PINE_BARK = /* glsl */ `
+  if (abs(p.z + 765.) < 48. && abs(p.x - 125.) < 48.) {
+    float warm = smoothstep(.09, .38, (texel.r - texel.g) / max(texel.r, 1e-4))
+      * smoothstep(.0, .26, (texel.g - texel.b) / max(texel.g, 1e-4));
+    float furrow = smoothstep(.21, .63, spray.r);
+    c = mix(c, c * vec3(.27, .51, .63) * (.51 + .68 * furrow), warm);
+  }
 `;
 
 export function nearLeavesGlsl(craft: boolean): string {
@@ -40,7 +70,7 @@ vec3 sectNearLeaves( vec3 c, vec3 texel, vec3 p ) {
   vec2 a = ( p.xz + p.y * vec2( 0.36, 1.03 ) ) / ${craft ? "10.5" : "6.2"};
   vec2 b = ( p.zy + p.x * vec2( -0.42, 0.74 ) ) / ${craft ? "7.25" : "4.3"};
   vec4 spray = mix( texture2D( tVegShoots, a, -0.65 ), texture2D( tVegShoots, b, -0.65 ), 0.30 );
-  ${craft ? CRAFT_EDGE : ""}
+  ${craft ? CRAFT_EDGE : PINE_BARK}
   float fold = dot( spray.ba - 0.5, vec2( 0.39, -0.24 ) );
   float light = clamp( 1.0 + ${craft ? "3.24" : "2.14"} * ( spray.r - 0.389 ) + fold, ${craft ? "0.30" : "0.54"}, 1.84 );
   vec3 tips = mix( vec3( 0.91, 0.98, 1.10 ), vec3( 1.12, 1.035, 0.86 ), smoothstep( 0.65, 1.45, light ) );

@@ -1,5 +1,67 @@
 # Blender detail and lighting along the flight
 
+## Terrace remesh, 2026-12-17
+
+The current pack keeps Blender's props, gate pine sockets and juniper. The final
+rock batch for **each of the eleven stops** now comes from
+`client/scripts/escarpments.mjs`. Its inputs are the shipping terrain extracted by
+`craft-reference.mjs`, the camera path, area anchors and the measured bridge
+parapets. It reads no master file and writes separate output under
+`blender/xianxia-sect/out/escarpments/`. The earlier nine Blender rock shells
+described below are intermediate results. After a Blender rebuild, run the
+following from the repository root to restore the current cliff pass.
+
+```powershell
+$pack = 'client/public/sect/full'
+$ids = (Get-Content -Raw "$pack/meta.json" | ConvertFrom-Json).areas.id
+node client/scripts/craft-reference.mjs
+if ($LASTEXITCODE) { throw 'Reference extraction failed' }
+node client/scripts/bridge-paths.mjs
+if ($LASTEXITCODE) { throw 'Bridge extraction failed' }
+node client/scripts/escarpments.mjs
+if ($LASTEXITCODE) { throw 'Cliff generation failed' }
+foreach ($id in $ids) {
+    $file = "blender/xianxia-sect/out/escarpments/$id.rock.bin"
+    node client/scripts/install-craft.mjs --target $pack --chunk $id --rock $file
+    if ($LASTEXITCODE) { throw "Install failed for $id" }
+}
+node client/scripts/bridge-paths.mjs
+```
+
+The generator traces radial intersections against the shipped cliff, cuts
+faults through multiple dipping beds and scatters rooted pines, fragmented
+caps, exposed roots and hanging growth. It reserves the gate's stair cut
+and adds separate ledges beside the abode waterfall and summit bird.
+On the approach to Heart-Mirror Terrace, two sloping breaks interrupt
+the joints. Larger projecting beds each carry leaning fragments with
+matching dip, with pines growing from the edges of exposed ledges.
+Direct visibility and diffuse occlusion are traced offline against the
+rock and its additions, then stored as vertex colours. Nearby architecture
+and the older tree batches do not cast into this approximation. The runtime
+stone shader still applies relief and the night transition. Distant shrine
+peaks get instanced buttresses in `lib/sect/karst.ts`. Gate pine shoots
+fork on High and Medium and share the travelling gust in `lib/sect/wind.ts`.
+
+| Measured across the eleven area packs | Previous | Remeshed |
+| --- | ---: | ---: |
+| Rock triangles in the additive pass | 93,792 | 521,930 |
+| All area triangles | 18,241,800 | 18,669,938 |
+| High bytes | 118,452,491 | 120,367,137 |
+| Low bytes | 93,968,586 | 95,883,376 |
+
+These are stored counts before culling. The gate's High pack grew by
+177,614 bytes. Rock adds a batch at the arena and summit and reuses the
+existing batch elsewhere. The gate's 5,068 sockets generate 30,408
+runtime triangles on High and Medium and 5,068 on Low. The installation
+updates both tiers. Regenerating bridge paths last refreshes their revisions.
+
+Visual references for the fractured shoulders and open crowns were
+[Tianzi sandstone pillars](https://commons.wikimedia.org/wiki/File:Piliers_de_gr%C3%A8s_des_monts_Tianzi,_Zhangjiajie_%282026%29.jpg)
+by ICOLEF / visualtravelguide.com ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+and [a lone pine on Huangshan](https://commons.wikimedia.org/wiki/File:HuangShanClifftopLoneTree.JPG)
+by Arne Hückelheim ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)).
+The generated geometry contains no photographic pixels.
+
 ## What is editable
 
 The sources are `bake_craft.py` and the six `craft_*.py` files in
@@ -103,7 +165,7 @@ sequence after a full upstream scene replacement. Recheck the gate planting, sta
 lamps and fittings whenever the reference moves. Refresh the [loading posters](../sect/lux.md#loading-posters)
 after changing the approach.
 
-## Browser cost and checks
+## Browser cost and checks before the terrace remesh
 
 The new meshes total 508,824 triangles spread over eleven areas. Each GLB adds at most
 two batches. Positions are 16-bit, colours are 8-bit linear RGBA, and meshoptimizer

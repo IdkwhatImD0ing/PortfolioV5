@@ -15,7 +15,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import {
-  AdditiveBlending,
+
   Color,
   DoubleSide,
   Frustum,
@@ -42,7 +42,7 @@ import {
 import { SECT_LOOK } from "@/lib/sect/look";
 import type { Quality } from "@/lib/sect/runtime";
 import type { SectMeta } from "@/lib/sect/types";
-import { SECT_LOOK_GPU, sharedHazeColor } from "./materials";
+import { ADD_LIGHT, SECT_LOOK_GPU, sharedHazeColor } from "./materials";
 import type { SectStore } from "./store";
 
 const f = glslFloat;
@@ -193,7 +193,7 @@ export function moteMaterial(fog: FogConstants): ShaderMaterial {
     name: "sect.life.motes",
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    ...ADD_LIGHT,
     fog: false,
     uniforms: {
       uTime: { value: 0 },

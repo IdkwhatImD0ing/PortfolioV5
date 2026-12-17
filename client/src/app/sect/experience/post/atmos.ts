@@ -66,6 +66,13 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   if ( lit <= 0.0 ) return;
   vec4 v = uProjInv * vec4( uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0 );
   vec3 wp = ( uViewInv * vec4( v.xyz / v.w, 1.0 ) ).xyz;
+  // With the key only seven degrees up, a metre of height spans eight
+  // metres of cloud. On the far range the single-deck approximation put
+  // zebra stripes across the entire valley. At that distance the ridge
+  // shader already integrates the haze and the mean skylight.
+  float local = (1. - smoothstep(360., 1020., distance(wp,uCamPos))) *
+                (1. - smoothstep(CS_DECK_Y-120., CS_DECK_Y, wp.y));
+  if (local <= 0.) return;
   // The stop's subject stays in the light (a film's key light on its hero): no shade within
   // uKeep.w metres of it, eased back in over the next uKeep.w.
   float keepFade = smoothstep( uKeep.w, 2.0 * uKeep.w, distance( wp, uKeep.xyz ) );
@@ -74,7 +81,7 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   vec2 q = wp.xz + SECT_SUN_DIR.xz * ( ( CS_DECK_Y - wp.y ) / max( SECT_SUN_DIR.y, 0.02 ) );
   float shade = smoothstep( CS_COVER_LO, CS_COVER_HI, csClouds( q / CS_SCALE + uDrift ) );
   if ( shade <= 0.0 ) return;
-  shade *= keepFade;
+  shade *= keepFade * local;
   // The haze between the camera and the surface is lit air, not the surface: only what still shows
   // through it darkens.
   vec3 rd = wp - uCamPos;

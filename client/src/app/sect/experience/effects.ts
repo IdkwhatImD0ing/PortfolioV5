@@ -287,6 +287,7 @@ export function createPipeline(
   o: PipelineOptions,
   onDepth: (t: Texture | null) => void,
 ): Pipeline {
+  const clean = typeof window !== "undefined" && /[?&]proof=clean\b/.test(window.location.search);
   const composer = new EffectComposer(gl, { frameBufferType: HalfFloatType, multisampling: o.msaa });
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(new OverlayPass(overlay, camera, onDepth));
@@ -318,16 +319,17 @@ export function createPipeline(
   }
   // A look's grade of the frame as drawn, before the bloom adds its halos (a lantern's halo keeps
   // its colour under a night grade) and the sun's haze and the lens.
-  if (o.grade) effects.push(new FrameGradeEffect());
-  const bloom = o.bloom ? new SectBloomEffect({ mipmapBlur: true, radius: ATMOS.bloom.radius, ...BLOOM }) : null;
+  if (o.grade && !clean) effects.push(new FrameGradeEffect());
+  const bloom = o.bloom && !clean ? new SectBloomEffect({ mipmapBlur: true, radius: ATMOS.bloom.radius, ...BLOOM }) : null;
   if (bloom) {
     glowPrefilter(bloom);
     effects.push(bloom);
   }
   const vignette = new VignetteEffect({ offset: 0.3, darkness: Math.min(0.9, o.vignette * 2.3) });
-  effects.push(sunHaze, vignette);
+  if (clean) effects.push(sunHaze);
+  else effects.push(sunHaze, vignette);
   // The finish (toe, sharpening on the tier with MSAA, grain) before the hue clip takes the glows.
-  const finish = lux.finish ? new FinishEffect({ sharpen: o.msaa > 0 }) : null;
+  const finish = lux.finish && !clean ? new FinishEffect({ sharpen: o.msaa > 0 }) : null;
   if (finish) effects.push(finish);
   effects.push(new HueClipEffect());
   const dither = o.dither ?? SECT_LOOK.dither;

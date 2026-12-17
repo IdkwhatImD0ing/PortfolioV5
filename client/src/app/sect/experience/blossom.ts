@@ -25,10 +25,14 @@ function blossomMap() {
     }
   }
   dot(9, 119, 16, 255);
-  for (let i = 0; i < 96; i++) {
-    const a = 2 * Math.PI * random(), r = Math.sqrt(random());
-    const x = 64 + 37 * r * Math.cos(a), y = 40 + 30 * r * Math.sin(a);
-    const size = 2 + 4 * random(), value = 115 + 140 * random();
+  // Buds on a fan of secondary stems. Leave the dark pockets between
+  // sprays open so the silhouette survives a side view of the crown.
+  for (let i = 0; i < 92; i++) {
+    const stem = i % 5 - 2;
+    const a = random() * Math.PI * 2, along = Math.sqrt(random());
+    const x = 64 + 17 * stem * along + 8 * Math.cos(a);
+    const y = 12 + (58 - 13 * Math.abs(stem)) * along + 6 * Math.sin(a);
+    const size = 1.2 + 3.7 * random(), value = 120 + 135 * random();
     for (let j = 0; j < 5; j++) {
       const b = a + j * Math.PI * 0.4;
       dot(x + size * Math.cos(b), y + size * Math.sin(b), 0.84 * size, value);
@@ -83,18 +87,19 @@ export function gatePlums(low: boolean) {
       const dx = Math.sin(a) * r, dz = Math.cos(a) * r;
       const dy = (bloom() - 0.48) * (1 - 0.38 * r) - 0.35 * r * r;
       const x = p.x + size * dx, y = p.y + size * dy, z = p.z + size * dz;
-      const w = size * (0.26 + bloom() * 0.32) * (low ? 1.5 : 1) * (1 - r * 0.4);
+      const w = size * (0.20 + bloom() * 0.31) * (low ? 1.55 : 1) * (1 - r * 0.32);
       const az = bloom() * tau;
       const sx = Math.sin(az) * w, sz = Math.cos(az) * w;
       const light = Math.min(1, exposure * (0.42 + bloom() * 0.5 + 0.7 * dy - 0.27 * dx + dz * 0.16));
-      const warm = Math.max(0, light);
+      const warm = Math.max(0,light);
       const v = xyz.length / 3;
       const tilt = 1.1 * (bloom() - 0.5) * w;
       xyz.push(x - sx, y - w * 0.54 + tilt, z - sz, x + sx, y - w * 0.42 - tilt, z + sz, x + sz * 0.8, y + w, z - sx * 0.8);
       uv.push(0, 0, 1, 0, 0.5, 1);
       for (const b of [0.6, 0.88, 1.13]) {
         const k = Math.min(1, warm * b);
-        rgb.push(43 + 212 * k, 6 + 115 * k * k, 13 + 100 * k * k);
+        // Overcast sky in the bush, transmitted light at the outer tips.
+        rgb.push(24 + 225 * k, 6 + 114 * k * k, 10 + 108 * k * k);
       }
       indices.push(v, v + 1, v + 2);
     }
@@ -108,21 +113,21 @@ export function gatePlums(low: boolean) {
     for (let i = 0; i < 7; i++) {
       const origin = i < 2 ? joint : crown;
       const angle = i * 2.4 + lean;
-      const reach = s * (1.9 - i * 0.16);
-      const elbow = origin.clone().add(new Vector3(Math.cos(angle) * reach, (0.68 + i * 0.22) * s, Math.sin(angle) * reach));
+      const reach = s * (1.94 - i * 0.16);
+      const elbow = origin.clone().add(new Vector3(Math.cos(angle) * reach, (0.36 + i * 0.34) * s, Math.sin(angle) * reach));
       branch(origin, elbow, 0.21 * s, 0.55);
       for (let j = -1; j <= 1; j++) {
         const a = angle + j * 0.79 + 0.32 * random();
-        const run = s * (1.3 + 0.82 * random());
+        const run = s * (1.03 + 1.22 * random());
         const fork = elbow.clone().add(new Vector3(Math.cos(a) * run, s * (0.25 + random() * 1.7), Math.sin(a) * run));
         branch(elbow, fork, s * 0.092, 0.49);
-        const light = 0.53 + 0.36 * random() + i * 0.049;
+        const light = (0.48 + .24 * random() + i * .062) * (1.-.35*Math.cos(a));
         for (let k = 0; k < 4; k++) {
           const b = a + (k - 1.5) * 1.04;
           const run = s * (0.51 + 0.94 * random());
-          const tip = fork.clone().add(new Vector3(Math.cos(b) * run, s * (random() * 1.21 - 0.33), Math.sin(b) * run));
+          const tip = fork.clone().add(new Vector3(Math.cos(b) * run, s * (random() * 1.58 - 0.51), Math.sin(b) * run));
           branch(fork, tip, s * 0.04, 0.23);
-          spray(tip, s * (0.67 + 0.56 * random()), light);
+          spray(tip, s * (0.55 + 0.61 * random()), light);
         }
       }
     }
