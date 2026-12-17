@@ -1,6 +1,6 @@
 /**
  * Far places in full. Where the page holds every area (experience/streaming.ts
- * STREAM_BUDGETS.everything), a loaded area outside its need range is drawn with its own meshes in
+ * STREAM_BUDGETS.everything), a loaded area outside its need range but within 600 m can show its meshes in
  * place of the backdrop's stand-in (runtime.ts Quality.farFull, High only, the quality ladder's
  * first step down). scene.tsx World runs applyShow over the loaded chunks every rendered frame.
  *
@@ -8,14 +8,14 @@
  * idle motion, picking, the pond's and the mirror's passes, the ladder's settle) stays with the
  * areas whose need range holds the frame. A far area shows its carved flames, as a fire out of view.
  *
- * three uploads a mesh's buffers the first time it is drawn, so an area's first show costs a long
- * frame. An area that has never been on screen in this page view first shows as far only while
- * nobody sees that frame (the loading screen or fast travel's ink covers the scene, or the camera
+ * Even with geometry primed, first visibility can force a light or reflection pass to redraw.
+ * An area that has never been on screen in this page view first shows as far only while
+ * the scene is calm (the loading screen or fast travel's ink covers the scene, or the camera
  * rests), and at most one a frame. One that has been on screen turns far at once when the frame
- * leaves its range, moving or not, so nothing swaps back to a stand-in on the way out. When the
+ * leaves its range, moving or not, until it recedes past 690 m. When the
  * ladder takes the step, every far area goes back to its stand-in at once.
  *
- * Measured at the gate on an RTX 5080 (1600 by 900), seven areas far: 550 to 1,076 draw calls,
+ * Before distance culling, measured at the gate on an RTX 5080 (1600 by 900), seven areas far: 550 to 1,076 draw calls,
  * 8.9 M to 22.0 M triangles, 2.4 to 3.4 ms of GPU time a frame. With those areas drawn as near
  * ones (their grass and fires too) it was 5.5 ms. Facing forward from the library on, the far areas
  * are behind the camera and cost nothing. docs/sect/background-fill.md has the table.
@@ -52,6 +52,23 @@ export interface FarFrame {
   farFull: boolean;
   /** Nobody would see a long frame: the loading screen or fast travel's ink covers the scene, or the camera rests. */
   calm: boolean;
+  /** Omit to explicitly show all distant sets (?far=1). */
+  range?: {
+    eye: { x: number; y: number; z: number };
+    anchors: ReadonlyMap<string, readonly number[]>;
+  };
+}
+
+// A terrace is about 100 m wide. At 600 m even a metre of carved detail
+// spans only two pixels at 768p. Keep the coarse, still textured mesh beyond
+// that, with a return band so a change of scroll direction cannot flicker.
+export function farInRange(id: string, visible: boolean, range: FarFrame["range"]): boolean {
+  if (!range) return true;
+  const p = range.anchors.get(id);
+  if (!p) return true;
+  const { x, y, z } = range.eye;
+  const limit = visible ? 690 : 600;
+  return (p[0] - x) ** 2 + (p[1] - y) ** 2 + (p[2] - z) ** 2 <= limit * limit;
 }
 
 /**
@@ -91,7 +108,8 @@ export function applyShow<S extends ShowSet>(
   for (let i = 0; i < sets.length; i++) {
     const s = sets[i];
     const was = seen.has(s);
-    const st = setShow(s, ok(s), was, f, firstFree);
+    let st = setShow(s, ok(s), was, f, firstFree);
+    if (st === "far" && !farInRange(s.id, s.drawn || s.far, f.range)) st = "proxy";
     const drawn = st === "near";
     const far = st === "far";
     if (!was && (drawn || far)) {

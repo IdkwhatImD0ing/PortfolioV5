@@ -1,6 +1,6 @@
 /**
- * The crown shells' three.js side (lib/sect/veg.ts holds the maths and the GLSL): the material, one
- * instanced draw per chunk, the trunks under the crowns (one more instanced draw per chunk), and the
+ * The crown shells' three.js side (lib/sect/veg.ts holds the maths and the GLSL): the material,
+ * spatially batched crowns, the trunks under the crowns (one instanced draw per chunk), and the
  * baked far-tree cards a chunk's shells stand in for.
  */
 import {
@@ -32,7 +32,7 @@ import {
   type ShellInstances,
   type TrunkInstances,
 } from "@/lib/sect/veg";
-import { enableFogEncodeOnce, isTreeCardMaterial, SECT_LOOK_GPU } from "./materials";
+import { enableFogEncodeOnce, isTreeCardMaterial, SECT_LOOK_GPU, shootTexture } from "./materials";
 import { proxyOf } from "./prepare";
 
 /** Uniforms every chunk's shell material shares. */
@@ -70,12 +70,12 @@ export function setCardFarCut(meshes: readonly Mesh[], from: number, to: number)
 let shaders: { vertex: string; fragment: string } | null = null;
 const shells = new Map<number, ShellGeometry>();
 
-/** The unit crown at VEG_LOOK.detail (made once). */
-export function vegShell(): ShellGeometry {
-  let s = shells.get(VEG_LOOK.detail);
+/** Each unit crown is made once. */
+export function vegShell(detail: 0 | 1 = VEG_LOOK.detail): ShellGeometry {
+  let s = shells.get(detail);
   if (!s) {
-    s = shellGeometry(VEG_LOOK.detail);
-    shells.set(VEG_LOOK.detail, s);
+    s = shellGeometry(detail);
+    shells.set(detail, s);
   }
   return s;
 }
@@ -91,7 +91,7 @@ export function createVegMaterial(uniforms: VegUniforms, name: string, alphaToCo
   const material = new ShaderMaterial({
     name,
     // Not through UniformsUtils.merge: that would clone the shared sun direction and bough strength.
-    uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms, ...SECT_LOOK_GPU },
+    uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms, ...SECT_LOOK_GPU, tVegShoots: { value: shootTexture() } },
     vertexShader: shaders.vertex,
     fragmentShader: shaders.fragment,
     fog: true,
@@ -102,17 +102,105 @@ export function createVegMaterial(uniforms: VegUniforms, name: string, alphaToCo
   return material;
 }
 
+export type CrownBatch = Pick<ShellInstances, "count" | "center" | "shape" | "params" | "depth" | "bounds">;
+
 /**
- * One instanced draw of a chunk's shells, culled as a whole by a sphere round every crown (instance
+ * A whole island's sphere can intersect the camera even when every crown is behind it. Divide
+ * large forests along their longer horizontal axis, once at load. Three culls the resulting
+ * draws independently in the flight, pond and mirror cameras. Depth was computed across the
+ * whole forest before this split, so a boundary has no effect on the colour of a crown.
+ *
+ * On the shipped forests a target of 1,200 crowns roughly halves the triangles submitted at the
+ * eleven stops on average, adding about twenty draws. Keep dense small groves together and cap
+ * the depth for highly uneven exports.
+ */
+export function crownBatches(inst: CrownBatch): CrownBatch[] {
+  const steps = crownBatchSteps(inst);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Pause between partitions, on the same slice budget as the depth search. */
+export function* crownBatchSteps(inst: CrownBatch): Generator<void, CrownBatch[], void> {
+  const target = 1200;
+  if (inst.count <= target) return [inst];
+  const batches: CrownBatch[] = [];
+  const point = new Vector3();
+  const reach = (i: number) =>
+    Math.max(inst.shape[i * 4], inst.shape[i * 4 + 1], inst.shape[i * 4 + 2]) * (1 + VEG_LOOK.displace.amount);
+  const gather = (ids: number[], values: Float32Array, stride: number) => {
+    const out = new Float32Array(ids.length * stride);
+    let at = 0;
+    for (const i of ids) for (let j = 0; j < stride; j++) out[at++] = values[i * stride + j];
+    return out;
+  };
+  function* split(ids: number[], level: number): Generator<void, void, void> {
+    yield;
+    const box = new Box3();
+    for (const i of ids) {
+      const r = reach(i);
+      box.expandByPoint(point.fromArray(inst.center, i * 3).addScalar(-r));
+      box.expandByPoint(point.fromArray(inst.center, i * 3).addScalar(r));
+    }
+    const c = box.getCenter(new Vector3());
+    const size = box.getSize(new Vector3());
+    if (ids.length > target && level < 6 && Math.max(size.x, size.z) > 120) {
+      const axis = size.x > size.z ? 0 : 2;
+      const mid = c.getComponent(axis);
+      const left: number[] = [];
+      const right: number[] = [];
+      for (const i of ids) (inst.center[i * 3 + axis] < mid ? left : right).push(i);
+      if (left.length && right.length) {
+        yield* split(left, level + 1);
+        yield* split(right, level + 1);
+        return;
+      }
+    }
+    let radius = 0;
+    for (const i of ids) radius = Math.max(radius, c.distanceTo(point.fromArray(inst.center, i * 3)) + reach(i));
+    batches.push({
+      count: ids.length,
+      center: gather(ids, inst.center, 3),
+      shape: gather(ids, inst.shape, 4),
+      params: gather(ids, inst.params, 4),
+      depth: gather(ids, inst.depth, 1),
+      bounds: { center: c.toArray(), radius, min: box.min.toArray(), max: box.max.toArray() },
+    });
+  }
+  const ids = new Array<number>(inst.count);
+  for (let i = 0; i < ids.length; i++) ids[i] = i;
+  yield* split(ids, 0);
+  return batches;
+}
+
+/**
+ * One instanced draw of a batch of shells, culled by a sphere round every crown (instance
  * positions are world positions: the mesh goes under a set's root, which sits at the origin).
- * Every chunk gets its own copy of the unit shell: disposing a geometry deletes the GL buffers of
+ * Every batch gets its own copy of the unit shell: disposing a geometry deletes the GL buffers of
  * every attribute it holds.
  */
-export function createShellMesh(inst: ShellInstances, material: ShaderMaterial): Mesh {
+export function createShellMesh(inst: CrownBatch, material: ShaderMaterial): Mesh {
   const shell = vegShell();
+  const far = VEG_LOOK.detail === 1 ? vegShell(0) : null;
   const geo = new InstancedBufferGeometry();
-  geo.setIndex(new BufferAttribute(shell.indices.slice(), 1));
-  geo.setAttribute("position", new BufferAttribute(shell.positions.slice(), 3));
+  // Both shells live in the same vertex and index buffers. Switching drawRange below
+  // leaves the VAO, shader, instance attributes and culling bounds untouched.
+  const positions = new Float32Array(shell.positions.length + (far?.positions.length ?? 0));
+  const indices = new Uint16Array(shell.indices.length + (far?.indices.length ?? 0));
+  positions.set(shell.positions);
+  indices.set(shell.indices);
+  if (far) {
+    positions.set(far.positions, shell.positions.length);
+    for (let i = 0; i < far.indices.length; i++) indices[shell.indices.length + i] = far.indices[i] + shell.positions.length / 3;
+  }
+  geo.setIndex(new BufferAttribute(indices, 1));
+  geo.setAttribute("position", new BufferAttribute(positions, 3));
+  geo.setDrawRange(0, shell.indices.length);
+  let radius = 0;
+  for (let i = 0; i < inst.shape.length; i += 4) radius = Math.max(radius, inst.shape[i], inst.shape[i + 1], inst.shape[i + 2]);
+  geo.userData.crownRadius = radius;
   geo.setAttribute("iCenter", new InstancedBufferAttribute(inst.center, 3));
   geo.setAttribute("iShape", new InstancedBufferAttribute(inst.shape, 4));
   geo.setAttribute("iParams", new InstancedBufferAttribute(inst.params, 4));
@@ -131,6 +219,32 @@ export function createShellMesh(inst: ShellInstances, material: ShaderMaterial):
   mesh.raycast = () => {};
   mesh.userData.sectVeg = true;
   return mesh;
+}
+
+/**
+ * One decision for the whole batch, from the main flight camera. The nearest point of
+ * the displaced box must be beyond the card handoff. Also keep the larger groves detailed
+ * until even their biggest crown's radius subtends less than a degree. On return, restore
+ * the detailed shell sooner than the card handoff, with a band against scroll jitter.
+ * Returns the chunk's crown triangles before frustum culling, for the debug readout.
+ */
+export function updateCrownDetail(meshes: readonly Mesh[], eye: Vector3): number {
+  const near = vegShell().indices.length;
+  const far = vegShell(0).indices.length;
+  let triangles = 0;
+  for (const mesh of meshes) {
+    const g = mesh.geometry as InstancedBufferGeometry;
+    const radius: number | undefined = g.userData.crownRadius;
+    if (radius === undefined) continue; // trunk ribbon
+    if (near !== far && g.boundingBox) {
+      const coarse = g.drawRange.start !== 0;
+      const threshold = coarse ? Math.max(320, radius * 60) : Math.max(380, radius * 68);
+      const distant = g.boundingBox.distanceToPoint(eye) > threshold;
+      if (distant !== coarse) g.setDrawRange(distant ? near : 0, distant ? far : near);
+    }
+    triangles += g.instanceCount * (g.drawRange.count / 3);
+  }
+  return triangles;
 }
 
 let trunkShaders: { vertex: string; fragment: string } | null = null;
@@ -196,11 +310,15 @@ export function createTrunkMesh(trunks: TrunkInstances, material: ShaderMaterial
 /** The trunks' triangles per tree. */
 export const TRUNK_TRIANGLES = TRUNK_QUAD.indices.length / 3;
 
-/** Frees a shell (or trunk) mesh's buffers and material and takes it off its parent. */
-export function disposeShellMesh(mesh: Mesh): void {
-  mesh.removeFromParent();
-  mesh.geometry.dispose();
-  (mesh.material as Material).dispose();
+/** Frees every batch's buffers and the chunk's shared shell material and trunk material once. */
+export function disposeShellMeshes(meshes: readonly Mesh[]): void {
+  const materials = new Set<Material>();
+  for (const mesh of meshes) {
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    materials.add(mesh.material as Material);
+  }
+  for (const material of materials) material.dispose();
 }
 
 /**

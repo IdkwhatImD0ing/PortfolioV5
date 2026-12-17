@@ -183,18 +183,19 @@ export const DETAIL_LOOK = {
    * the tones went up by half and the stones, stains, dust and cracks came in.
    */
   paving: {
-    gain: 1.2,
-    fadeNear: 12,
-    fadeFar: 60,
+    gain: 1.45,
+    fadeNear: 18,
+    fadeFar: 85,
     slabM: [1.2, 0.8] as const,
     offset: 0.5,
     jointM: 0.012,
     // (Darker, or drawn out to 130 m, the far joints broke into dotted lines.)
     joint: { dark: 0.5, fadeNear: 35, fadeFar: 100 },
-    grime: { widthM: 0.06, dark: 0.22 },
-    slab: { value: 0.09, warm: 0.04, fadeFar: 320 },
+    grime: { widthM: 0.075, dark: 0.32 },
+    slab: { value: 0.12, warm: 0.055, fadeFar: 320 },
     moss: { scaleM: 7, lo: 0.58, hi: 0.82, amount: 0.8, tint: [0.6, 0.78, 0.4] as const },
-    wear: { scaleM: 18, lo: 0.55, hi: 0.8, amount: 0.6, lift: 0.07 },
+    wear: { scaleM: 12, lo: 0.45, hi: 0.82, amount: 0.45, lift: 0.04 },
+    polish: { strength: 0.3, dark: 0.14 },
     up: [0.55, 0.8] as const,
     odd: { share: 0.05, value: 0.07, grey: 0.25 },
     // Warm and mild: a cool grey stain read as a shadow, a tan one 14 to 37 percent darker as camouflage.
@@ -213,7 +214,8 @@ export const DETAIL_LOOK = {
    * material). Each axis fades to the mean from fade[0] to fade[1] courses (laps) per pixel.
    */
   tiles: {
-    crest: { width: 0.14, lift: 0.3 },
+    crest: { width: 0.14, lift: 0.44 },
+    kiln: 0.17,
     crease: [0.17, 0.215, 0.24, 0.38] as const,
     lip: [0.8, 0.985] as const,
     dark: 0.42,
@@ -341,8 +343,9 @@ export const DETAIL_LOOK = {
   /**
    * The backdrop's far set (spires and ridges 0.5 to 3 km off, drawn with SECT_FAR_SET): the far rock layer read
    * again at the size of a spire, with no distance fade. `scale` multiplies the world position (0.28: the layer's
-   * 14 and 45 m noise becomes 50 and 160 m, its strata 39 m apart); `flute` reads it once more squeezed along the
-   * height (`fluteY`), which gives vertical flutes; gains in stops.
+   * 14 and 45 m noise becomes 50 and 160 m, its strata 39 m apart). `flute` reads it once more squeezed along the
+   * height (`fluteY`), which gives vertical flutes. Two upright projections of the mountain scan add fissures
+   * and weathered rock faces at this scale. Gains in stops.
    */
   rockFarSet: {
     scale: 0.28,
@@ -350,13 +353,9 @@ export const DETAIL_LOOK = {
     flute: 0.55,
     fluteY: 0.08,
     fluteGain: 1.1,
-    /** The layer once more at its own size (14 and 45 m, strata 11 m apart), with no fade: gain in stops. */
-    fine: 1.0,
-    /** Stops added, so the layers do not darken the rock on average. */
-    bias: 0.3,
-    /** Level ledges `ledgeM` metres apart, warped by the layer, each a dark line `ledge` stops deep. */
-    ledge: 0.55,
-    ledgeM: 13,
+    scan: { widthM: 94, heightM: 147, fine: 3.1, body: 4.1 },
+    /** Keep the mean level close to the bake after the contrast increase. */
+    bias: -0.09,
     /**
      * Which faces of an area's far stand-in count as rock (linear baked colour): green over red from
      * `greenOverRed` (under it: lacquer red), saturation from `sat` (under it: grey), luminance under `white`
@@ -405,21 +404,24 @@ export const DETAIL_LOOK = {
    *   `tint`; they come and go with the coarse patches, show `pale` as much on near-white stone,
    *   and are gone by streak.fadeFar. (Hard-edged and full height they were piano keys on a white
    *   parapet.)
-   * - grain: a fine tooth sizeM across, +-amount, close up only (the atlas is a blur there).
+   * - grain: R and B from the same stone scan as the cliffs. On timber, stretch the grain
+   *   vertically. On pale masonry, recess the joints between dressed stones.
    * - paint: strongly coloured surfaces (lacquer) take this share of it; pale stone takes all.
    * - darkFloor: so do texels in deep shade.
    * World-fixed, so it is not put on hotspot pieces (some of them move) or on cloth that sways.
    */
   weather: {
     patchM: [3.1, 0.7] as const,
-    patch: 0.1,
+    patch: 0.16,
     paint: 0.85,
-    darkFloor: 0.5,
+    darkFloor: 0.68,
     fadeNear: 500,
     fadeFar: 900,
     fineFade: [120, 300] as const,
     streak: { widthM: 0.5, lengthM: 7, lo: 0.66, hi: 0.94, tint: [0.84, 0.8, 0.72] as const, pale: 0.25, fadeNear: 60, fadeFar: 160 },
-    grain: { sizeM: 0.09, amount: 0.05, fadeNear: 6, fadeFar: 25 },
+    grain: { tileM: 6, stretch: 4.5, amount: 0.43, fadeNear: 45, fadeFar: 155 },
+    masonry: { widthM: 1.72, heightM: 0.61, bevelM: 0.038, shade: 0.33 },
+    lacquer: { gloss: 0.18, edge: 0.24 },
   },
 };
 
@@ -493,7 +495,7 @@ export function tileMeans(look = DETAIL_LOOK): { crest: number; crease: number; 
 }
 
 /**
- * Mirror of sectTiles: the factor on a roof texel at tile UV (u, v), on a texel of linear luminance
+ * The course and lap relief in sectTiles, before per-tile tint. At UV (u, v), on a texel of linear luminance
  * `lum` (before the grade), with a pixel footprint of wu courses and wv laps. Its mean over a
  * course and a lap is 1 (the bake already holds the average).
  */
@@ -774,15 +776,20 @@ function vec2(v: readonly [number, number]): string {
  * vec3 p )`, the linear colour `col` at world position p (three, Y up) under the patches. Two reads,
  * no time and no clumps; usable in a vertex shader (there the reads take the top mip level).
  */
-export function groundTintGlsl(look = DETAIL_LOOK): string {
+export function groundTintGlsl(look = DETAIL_LOOK, rock = false): string {
   const m = look.macro;
   const cells = DETAIL_NOISE.ground.cells;
-  const read = (i: 0 | 1) =>
-    `texture2D( tSectGroundNoise, ${rotation(m.angles[i])} * p.xz * ${glslFloat(1 / (m.scalesM[i] * cells))} + ${vec2(m.offsets[i])} ).ba`;
+  const read = (i: 0 | 1) => {
+    const coord = (v: string) => `${rotation(m.angles[i])} * ${v} * ${glslFloat(1 / (m.scalesM[i] * cells))}`;
+    const uv = `${coord("p.xz")} + ${vec2(m.offsets[i])}`;
+    return rock
+      ? `textureGrad( tSectGroundNoise, ${uv}, ${coord("dx")}, ${coord("dy")} ).ba`
+      : `texture2D( tSectGroundNoise, ${uv} ).ba`;
+  };
   const sp = glslFloat(m.spread);
   return /* glsl */ `
 uniform sampler2D tSectGroundNoise;
-vec3 sectGroundTint( vec3 col, vec3 p ) {
+vec3 sectGroundTint( vec3 col, vec3 p${rock ? ", vec2 dx, vec2 dy" : ""} ) {
   vec2 sectTa = ${read(0)};
   vec2 sectTb = ${read(1)};
   vec2 sectTn = clamp( ( sectTa * ${glslFloat(m.weights[0])} + sectTb * ${glslFloat(m.weights[1])} - 0.5 ) * ${sp}, -1.0, 1.0 );
@@ -834,7 +841,7 @@ float sectClump( vec3 p, float w, vec4 ga, vec4 gb ) {
  * GLSL: `vec3 sectGroundLayers( vec3 col, vec3 p, vec3 v, float dist )` (patches and clumps) and
  * `float sectSheen( vec3 p, vec3 v, float dist, float ds )` (the wind sheen's factor, ground only).
  */
-function groundLayersGlsl(look: DetailLook): string {
+function groundLayersGlsl(look: DetailLook, rock: boolean): string {
   const c = look.clump;
   const s = look.sheen;
   const w = Math.hypot(s.wind[0], s.wind[1]);
@@ -842,20 +849,33 @@ function groundLayersGlsl(look: DetailLook): string {
   const wz = glslFloat(s.wind[1] / w);
   const inv = glslFloat(1 / (s.scaleM * DETAIL_NOISE.ground.cells));
   const cc = clumpCoords(c);
+  const patchScale = glslFloat(1 / (c.patchyM * DETAIL_NOISE.ground.cells));
+  const patch = `p.xz * ${patchScale} + vec2( 0.35, 0.91 )`;
+  // On bare cliffs there is no grass. Move all implicit derivatives above the test so
+  // these fragments can skip the colour transforms and all five ground texture reads.
+  const tint = rock
+    ? `vec2 dx = dFdx( p.xz );
+  vec2 dy = dFdy( p.xz );
+  if ( moss <= 0.0 || uSectGroundLayers <= 0.0 ) return col;
+  col = mix( col, sectGroundTint( col, p, dx, dy ), uSectGroundLayers );`
+    : "col = mix( col, sectGroundTint( col, p ), uSectGroundLayers );";
+  const patchRead = rock
+    ? `textureGrad( tSectGroundNoise, ${patch}, dx * ${patchScale}, dy * ${patchScale} )`
+    : `texture2D( tSectGroundNoise, ${patch} )`;
   return /* glsl */ `
 // The patches and clumps on colour col at p, seen along v (unit, camera to p) from dist metres.
 // The clumps' factor is exactly 1 once they have faded out, so that layer is skipped there; its
 // reads name their mip level from derivatives taken before the branch (the same levels as ever).
 // The caller must reach this in uniform control flow.
-vec3 sectGroundLayers( vec3 col, vec3 p, vec3 v, float dist ) {
-  col = mix( col, sectGroundTint( col, p ), uSectGroundLayers );
-  float sectW = mix( ${glslFloat(c.grazingKeep)}, 1.0, smoothstep( ${glslFloat(c.grazing[0])}, ${glslFloat(c.grazing[1])}, abs( v.y ) ) );
+vec3 sectGroundLayers( vec3 col, vec3 p, vec3 v, float dist${rock ? ", float moss" : ""} ) {
   vec2 sectQa = ${cc.a};
   vec2 sectQb = ${cc.b};
   vec4 sectGa = vec4( dFdx( sectQa ), dFdy( sectQa ) );
   vec4 sectGb = vec4( dFdx( sectQb ), dFdy( sectQb ) );
+  ${tint}
+  float sectW = mix( ${glslFloat(c.grazingKeep)}, 1.0, smoothstep( ${glslFloat(c.grazing[0])}, ${glslFloat(c.grazing[1])}, abs( v.y ) ) );
   float sectCf = ( 1.0 - smoothstep( ${glslFloat(c.fadeNear)}, ${glslFloat(c.fadeFar)}, dist ) ) * uSectGroundLayers
-    * mix( ${glslFloat(c.patchy[0])}, ${glslFloat(c.patchy[1])}, texture2D( tSectGroundNoise, p.xz * ${glslFloat(1 / (c.patchyM * DETAIL_NOISE.ground.cells))} + vec2( 0.35, 0.91 ) ).a );
+    * mix( ${glslFloat(c.patchy[0])}, ${glslFloat(c.patchy[1])}, ${patchRead}.a );
   if ( sectCf > 0.0 ) col *= mix( 1.0, sectClump( p, sectW, sectGa, sectGb ), sectCf );
   return col;
 }
@@ -877,12 +897,35 @@ float sectSheen( vec3 p, vec3 v, float dist, float ds ) {
 }
 
 /**
+ * The blue band of the cliff scan records the larger changes in rock tone, with the deep
+ * joints dark. Use that as a shallow height field. Two taps straddling the point in the
+ * light direction give the slope and the average height together. The probes stay a fixed
+ * distance apart on the stone as the camera moves. The mip level does the antialiasing.
+ * Shared by the older terrain, the new vertex bakes and the distant instanced crags.
+ */
+export const STONE_RELIEF_GLSL = /* glsl */ `
+vec3 sectStonePair( sampler2D scan, vec2 uv, vec2 light, float level ) {
+  vec2 stepUv = light * 0.008;
+  vec2 highSide = textureLod( scan, uv + stepUv, level ).rb;
+  vec2 lowSide = textureLod( scan, uv - stepUv, level ).rb;
+  return vec3( 0.5 * ( lowSide + highSide ) - 0.5, lowSide.y - highSide.y );
+}
+// Saturate steep lips smoothly. Deep joints gather less reflected light.
+float sectStoneCut( vec3 scan ) {
+  float rise = scan.z * inversesqrt( scan.z * scan.z + 0.013 );
+  float joint = smoothstep( 0.082, 0.264, -scan.y );
+  return 0.79 * rise - 0.35 * joint;
+}
+`;
+
+/**
  * GLSL: `float sectRockFar( vec3 p )`, the far rock layer's signed value (0 = none) at p, and
  * `float sectRockStreak( vec3 p )` (the range's water streaks).
  */
 function rockFarGlsl(look: DetailLook, range: RangeLook): string {
   const r = look.rockFar;
   const n = DETAIL_NOISE.ground;
+  const scan = look.rockFarSet.scan;
   return /* glsl */ `
 // 3D value noise from one read: R and G of the ground noise are two slices (G = R moved by the
 // slice offset), the lattice's y picking the pair. The top mip level, filtered (no derivatives).
@@ -902,6 +945,41 @@ float sectRockFar( vec3 p ) {
   float band = sin( ( p.y + ( ( a - 0.5 ) * 0.4 + ( b - 0.5 ) ) * ${glslFloat(r.band.warpM)} ) * ${glslFloat((2 * Math.PI) / r.band.periodM)} );
   return ( a - 0.5 ) * ${glslFloat(r.weights[0])} + ( b - 0.5 ) * ${glslFloat(r.weights[1])} + band * ${glslFloat(r.band.weight)};
 }
+${STONE_RELIEF_GLSL}
+#ifdef SECT_FAR_SET
+// A town's supporting cliff is much smaller than a peak at the skyline.
+// A shorter repeat here keeps its strata comparable to the incoming model.
+#ifdef SECT_STANDIN
+const vec2 sectSpireScale = vec2( 1.89, 2.21 );
+#else
+const vec2 sectSpireScale = vec2( 1.0 );
+#endif
+// The distant spires have vertex colours alone. Use both frequencies of the same cliff
+// scan as the foreground, stretching it up the rock at two different scales. An explicit
+// footprint keeps the long, thin triangles from taking a string of anisotropic samples.
+float sectSpireScan( vec3 p ) {
+  vec3 dx = dFdx( p );
+  vec3 dy = dFdy( p );
+  vec3 face = cross( dx, dy );
+  vec2 k = face.xz * face.xz;
+  float side = k.x / max( k.x + k.y, 1e-18 );
+  vec2 scale = vec2( ${glslFloat(1 / scan.widthM)}, ${glslFloat(1 / scan.heightM)} ) * sectSpireScale;
+  float footprint = max( length( face ), 0.16 * max( dot( dx, dx ), dot( dy, dy ) ) );
+  float texels = float( textureSize( tSectDetail, 0 ).x ) * scale.x;
+  float level = 0.5 * log2( max( 1.0, footprint * texels * texels ) );
+  vec3 n = face * inversesqrt( max( dot( face, face ), 1e-24 ) );
+  vec3 sky = uSectSun * 0.86 + vec3( 0., 0.78, 0. );
+  vec3 light = sky - n * dot( sky, n );
+  vec3 q = p * vec3( scale.x, -scale.y, scale.x );
+  // Broad folds vary the dip of the strata. Offset the two projections to
+  // avoid a repeating horizontal feature across neighbouring mountain tops.
+  vec2 slip = 0.053 * sin( q.zx * 1.81 + q.y * vec2( 0.73, 1.14 ) );
+  vec3 a = sectStonePair( tSectDetail, q.xy + slip, vec2( light.x, -light.y ), level );
+  vec3 b = sectStonePair( tSectDetail, q.zy * 0.73 + vec2( 0.35, 0.6 ) - slip, vec2( light.z, -light.y ), level );
+  vec3 stone = mix( a, b, mix( 0.12, 0.88, side ) );
+  return clamp( dot( stone.xy, vec2( ${glslFloat(scan.fine)}, ${glslFloat(scan.body)} ) ) + 1.22 * sectStoneCut( stone ), -1.73, 1.33 );
+}
+#endif
 ${rockStreakGlsl(range)}${rockBedsGlsl(look)}`;
 }
 
@@ -915,6 +993,8 @@ function rockBedsGlsl(look: DetailLook): string {
   const ws = 1 / b.warpScaleM;
   return /* glsl */ `
 float sectRockBeds( vec3 p, float fy ) {
+  float fw = fy * ${inv};
+  if ( fw >= 0.4 ) return 1.0;
   float warp = sectNoise3( p * vec3( ${glslFloat(ws)}, ${glslFloat(ws * 0.4)}, ${glslFloat(ws)} ) + vec3( 2.3, 9.1, 6.7 ) ) - 0.5;
   float ripple = sectNoise3( p * vec3( 0.23, 0.11, 0.23 ) + vec3( 8.1, 3.3, 1.7 ) ) - 0.5;
   float t = ( p.y + warp * ${glslFloat(2 * b.warpM)} + ripple * ${glslFloat(2 * b.rippleM)} ) * ${inv};
@@ -925,10 +1005,24 @@ float sectRockBeds( vec3 p, float fy ) {
   // Each bed's own tone (the noise at a lattice row and layer of its own), eased into the next bed's.
   float toneA = sectNoise3( vec3( i * 7.31, 0.0, 3.0 ) );
   float toneB = sectNoise3( vec3( ( i + 1.0 ) * 7.31, 0.0, 3.0 ) );
-  float fw = fy * ${inv};
   float tone = mix( toneA, toneB, smoothstep( 1.0 - ${glslFloat(b.soft)} - fw, 1.0, f ) ) - 0.5;
   // The tones fade once a bed is a pixel or two.
   return exp2( tone * ${glslFloat(b.gain)} * ( 1.0 - smoothstep( 0.12, 0.4, fw ) ) );
+}
+
+// The atlas already contains fine chips at the original scale. At the next
+// scale, bring out the steps between the bedding planes in grazing light.
+float sectStoneFace( vec3 p, vec3 n, float footprint ) {
+  vec3 key = uSectSun * 0.78 + vec3( 0.0, 0.93, 0.0 );
+  vec3 tangent = key - n * dot( n, key );
+  float level = max( 1.5, log2( max( footprint * float( textureSize( tSectDetail, 0 ).x ) / 18.0, 1.0 ) ) );
+  float side = n.x * n.x / max( dot( n.xz, n.xz ), 1e-12 );
+  vec2 tilt = vec2( dot( p.xz, vec2( 0.078, -0.051 ) ), dot( p.xz, vec2( -0.06, 0.113 ) ) );
+  vec2 slip = sin( p.zx * 0.18 + p.y * 0.09 ) * 0.65;
+  vec3 a = sectStonePair( tSectDetail, vec2( p.x + slip.x, -p.y + tilt.x + slip.y ) / vec2( 25.4, 18.2 ), vec2( tangent.x, -tangent.y ), level );
+  vec3 b = sectStonePair( tSectDetail, vec2( -p.z + slip.y, -p.y + tilt.y - slip.x ) / vec2( 30.8, 21.7 ), -tangent.zy, level );
+  vec3 stone = mix( a, b, side );
+  return 0.69 * sectStoneCut( stone ) + 0.68 * stone.y;
 }
 `;
 }
@@ -953,28 +1047,26 @@ float sectRockStreak( vec3 p ) {
  * GLSL of the weathering (DETAIL_LOOK.weather): the ground noise texture, a switch, and
  * `vec3 sectWeather( vec3 col, vec3 p, float dist )` on the graded colour col at world position p,
  * dist metres from the eye. For materials with no detail class (those declare the texture and a 3D
- * noise of their own). Seven reads of the top mip level (six of the smooth fields, one of the
- * lattice for the grain); the face normal comes from screen derivatives, so the caller must reach
- * it in uniform control flow.
+ * noise of their own). At most six reads of the smooth fields and one mip-filtered scan. The
+ * face normal and projection gradients come from screen derivatives in uniform control flow.
  */
 export function weatherGlsl(look = DETAIL_LOOK): string {
   const w = look.weather;
   const n = DETAIL_NOISE.ground;
   const st = w.streak;
+  const f = glslFloat;
   return /* glsl */ `
 uniform sampler2D tSectGroundNoise;
+uniform sampler2D tSectDetail;
+uniform float uSectDetailOn;
+uniform vec3 uSectSun;
+uniform vec3 uSectPolishSky;
 uniform float uSectWeather;
-// 3D value noise from one read (as detail's sectNoise3): R and G are two slices of the lattice.
-float sectWnoise( vec3 x ) {
-  vec3 i = floor( x );
-  vec3 f = fract( x );
-  f = f * f * ( 3.0 - 2.0 * f );
-  vec2 s = mod( i.xz + ${vec2(n.offset)} * i.y, ${glslFloat(n.size)} ) + f.xz + 0.5;
-  vec2 rg = textureLod( tSectGroundNoise, s * ${glslFloat(1 / n.size)}, 0.0 ).rg;
-  return mix( rg.x, rg.y, f.y );
-}
 vec3 sectWeather( vec3 col, vec3 p, float dist ) {
-  vec3 n = cross( dFdx( p ), dFdy( p ) );
+  vec3 dx = dFdx( p );
+  vec3 dy = dFdy( p );
+  if ( dist >= ${f(w.fadeFar)} || uSectWeather <= 0.0 ) return col;
+  vec3 n = cross( dx, dy );
   n *= inversesqrt( max( dot( n, n ), 1e-30 ) );
   float lum = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
   float mx = max( col.r, max( col.g, col.b ) );
@@ -987,22 +1079,66 @@ vec3 sectWeather( vec3 col, vec3 p, float dist ) {
   float wall = 1.0 - smoothstep( 0.35, 0.7, abs( n.y ) );
   vec3 k = n * n;
   k *= k;
-  k /= k.x + k.y + k.z;
+  k /= max( k.x + k.y + k.z, 1e-6 );
   vec2 a = ( textureLod( tSectGroundNoise, p.xz * ${glslFloat(1 / (w.patchM[0] * n.cells))} + vec2( 0.13, 0.71 ), 0.0 ).ba * k.y
     + textureLod( tSectGroundNoise, p.zy * ${glslFloat(1 / (w.patchM[0] * n.cells))} + vec2( 0.43, 0.19 ), 0.0 ).ba * k.x
     + textureLod( tSectGroundNoise, p.xy * ${glslFloat(1 / (w.patchM[0] * n.cells))} + vec2( 0.81, 0.47 ), 0.0 ).ba * k.z );
   // The fine octave from the one view the face looks along most (it is too faint for a seam to show).
   vec2 q = k.y > max( k.x, k.z ) ? p.xz : k.x > k.z ? p.zy : p.xy;
-  float b = textureLod( tSectGroundNoise, q * ${glslFloat(1 / (w.patchM[1] * n.cells))} + vec2( 0.57, 0.29 ), 0.0 ).a;
+  float b = 0.5;
+  if ( dist < ${f(w.fineFade[1])} ) b = textureLod( tSectGroundNoise, q * ${glslFloat(1 / (w.patchM[1] * n.cells))} + vec2( 0.57, 0.29 ), 0.0 ).a;
   col *= 1.0 + ( ( a.x - 0.5 ) * 1.3 * ( 1.0 - smoothstep( ${glslFloat(w.fadeNear)}, ${glslFloat(w.fadeFar)}, dist ) ) + ( b - 0.5 ) * 0.7 * ( 1.0 - smoothstep( ${glslFloat(w.fineFade[0])}, ${glslFloat(w.fineFade[1])}, dist ) ) ) * ${glslFloat(w.patch)} * show;
+  if ( dist >= ${f(Math.max(st.fadeFar, w.grain.fadeFar))} ) return col;
   // Rain streaks down steep faces: the field stretched along the height, where the coarse patches let them.
   vec2 sk = vec2( ${glslFloat(1 / (st.widthM * n.cells))}, ${glslFloat(1 / (st.lengthM * n.cells))} );
   float s = ( textureLod( tSectGroundNoise, p.zy * sk + vec2( 0.31, 0.07 ), 0.0 ).b * k.x + textureLod( tSectGroundNoise, p.xy * sk + vec2( 0.67, 0.53 ), 0.0 ).b * k.z ) / max( k.x + k.z, 1e-4 );
   float streak = smoothstep( ${glslFloat(st.lo)}, ${glslFloat(st.hi)}, s ) * smoothstep( 0.3, 0.7, a.y ) * wall * show
     * mix( 1.0, ${glslFloat(st.pale)}, smoothstep( 0.45, 0.8, lum ) ) * ( 1.0 - smoothstep( ${glslFloat(st.fadeNear)}, ${glslFloat(st.fadeFar)}, dist ) );
   col = mix( col, col * ${glslVec3([st.tint[0], st.tint[1], st.tint[2]])}, streak );
-  float g = ( sectWnoise( p * ${glslFloat(1 / w.grain.sizeM)} + vec3( 11.0, 5.0, 23.0 ) ) - 0.5 ) * ( 1.0 - smoothstep( ${glslFloat(w.grain.fadeNear)}, ${glslFloat(w.grain.fadeFar)}, dist ) );
-  return col * ( 1.0 + g * ${glslFloat(2 * w.grain.amount)} * show );
+
+  // One projection also gives the pixel's width in metres, even on a wall seen edge-on.
+  bool top = k.y > max( k.x, k.z );
+  vec2 qx = top ? dx.xz : k.x > k.z ? dx.zy : dx.xy;
+  vec2 qy = top ? dy.xz : k.x > k.z ? dy.zy : dy.xy;
+  vec2 pixel = abs( qx ) + abs( qy );
+  float nearW = ( 1.0 - smoothstep( ${f(w.grain.fadeNear)}, ${f(w.grain.fadeFar)}, dist ) ) * show;
+  float painted = smoothstep( 0.48, 0.8, sat ) * ( 1.0 - smoothstep( 0.25, 0.55, lum ) ) * wall;
+  vec2 grain = vec2( 0.0 );
+  if ( uSectDetailOn > 0.0 ) {
+    // Use two fixed scales and fade the grain across a change of material. Scaling world
+    // coordinates by the paint's saturation would slide the fibres with each highlight.
+    vec2 scale = vec2( 1.0, painted > 0.5 ? ${f(1 / w.grain.stretch)} : 1.0 ) * ${f(1 / w.grain.tileM)};
+    grain = ( textureGrad( tSectDetail, q * scale + a * 0.015, qx * scale, qy * scale ).rb - 0.5 ) * uSectDetailOn;
+    grain *= smoothstep( 0.0, 0.22, abs( painted - 0.5 ) );
+  }
+  float g = clamp( dot( grain, vec2( 1.65, 0.72 ) ), -0.75, 0.75 );
+  col *= 1.0 + g * ${f(w.grain.amount)} * nearW;
+  // The links between mountains and terrace plinths are carved pale stone. Lay the blocks
+  // in staggered courses. Filter the recessed seam by coverage before it becomes subpixel.
+  float stone = ( 1.0 - smoothstep( 0.06, 0.24, abs( n.y ) ) ) * smoothstep( 0.16, 0.44, lum )
+    * ( 1.0 - smoothstep( 0.43, 0.75, sat ) );
+  if ( stone > 0.0 ) {
+    vec2 size = vec2( ${f(w.masonry.widthM)}, ${f(w.masonry.heightM)} );
+    vec2 block = q / size;
+    block.x += mod( floor( block.y ), 2.0 ) * 0.5;
+    vec2 edge = ( 0.5 - abs( fract( block ) - 0.5 ) ) * size;
+    vec2 bevel = vec2( ${f(w.masonry.bevelM)} ) * ( 1.0 - grain.y );
+    vec2 band = ( 1.0 - smoothstep( vec2( 0.0 ), bevel + 0.5 * pixel, edge ) ) * bevel / ( bevel + 0.5 * pixel );
+    float seam = max( band.x, band.y ) * ( 1.0 - smoothstep( 0.25, 0.6, max( pixel.x, pixel.y ) ) );
+    col *= 1.0 - stone * nearW * ( 0.12 + ${f(w.masonry.shade)} * seam );
+  }
+  // Lacquer catches the sky on a grazing view and throws a soft, broken reflection of
+  // the key along a curved column. Recesses keep the occlusion baked into the timber.
+  if ( painted > 0.0 ) {
+    vec3 view = ( cameraPosition - p ) / max( dist, 1e-4 );
+    float nv = min( 1.0, abs( dot( n, view ) ) );
+    float edge = pow( 1.0 - nv, 3.0 ) * ${f(w.lacquer.edge)};
+    float gloss = pow( clamp( dot( reflect( -view, n ), uSectSun ), 0.0, 1.0 ), 26.0 ) * ${f(w.lacquer.gloss)};
+    float openSky = smoothstep( 0.003, 0.036, lum );
+    float coat = ( edge + gloss ) * painted * nearW * openSky * ( 0.88 + g * 0.62 - 0.36 * streak );
+    col = mix( col, uSectPolishSky, clamp( coat, 0.0, 0.33 ) );
+  }
+  return col;
 }
 `;
 }
@@ -1053,7 +1189,14 @@ vec3 sectTiles( vec3 col, vec3 texel ) {
   float b = ( 1.0 - ${glslFloat(d * t.lipK)} * k * lip ) / ( 1.0 - ${glslFloat(d * t.lipK * m.lip)} * k );
   a = mix( a, 1.0, smoothstep( ${glslFloat(t.fade[0])}, ${glslFloat(t.fade[1])}, w.x ) );
   b = mix( b, 1.0, smoothstep( ${glslFloat(t.fade[0])}, ${glslFloat(t.fade[1])}, w.y ) );
-  return col * a * b;
+  // Subtle differences in the firing of the glaze. Each cap has its own tint, held
+  // across its whole curved profile and faded before a pixel spans adjacent caps.
+  vec2 tile = floor( q + vec2( 0.5, 0.0 ) );
+  vec3 seed = fract( tile.xyx * vec3( 0.1031, 0.1030, 0.0973 ) );
+  seed += dot( seed, seed.yxz + 33.33 );
+  float kiln = ( fract( ( seed.x + seed.y ) * seed.z ) - 0.5 ) * ${glslFloat(2 * t.kiln)}
+    * ( 1.0 - smoothstep( 0.18, 0.48, max( w.x, w.y ) ) );
+  return col * a * b * ( 1.0 + kiln * vec3( 0.6, 0.92, 1.0 ) );
 }
 `;
 }
@@ -1076,6 +1219,8 @@ function pavingGlsl(look: DetailLook): string {
 uniform sampler2D tSectDetail;
 uniform float uSectDetailOn;
 uniform sampler2D tSectGroundNoise;
+uniform vec3 uSectSun;
+uniform vec3 uSectPolishSky;
 varying vec2 vSectUv1;
 vec3 sectHash3( vec2 p ) {
   vec3 q = fract( p.xyx * vec3( 0.1031, 0.1030, 0.0973 ) );
@@ -1103,9 +1248,9 @@ float sectDetail( vec3 p ) {
   vec2 gx = dFdx( c );
   vec2 gy = dFdy( c );
   mat2 r = ${rotation(l2.angle)};
-  float a = textureGrad( tSectDetail, q, gx, gy ).r;
+  vec2 a = textureGrad( tSectDetail, q, gx, gy ).rb;
   float b = textureGrad( tSectDetail, r * q * ${glslFloat(l2.scale)} + ${vec2(l2.offset)}, r * gx * ${glslFloat(l2.scale)}, r * gy * ${glslFloat(l2.scale)} ).r;
-  return 0.5 + ( a - 0.5 ) * ${glslFloat(look.layer1)} + ( b - 0.5 ) * ${glslFloat(l2.weight)};
+  return 0.5 + ( a.x - 0.5 ) * ${glslFloat(look.layer1)} + ( b - 0.5 ) * ${glslFloat(l2.weight)} + ( a.y - 0.5 ) * 0.65;
 }
 vec3 sectPaving( vec3 col, vec3 p, vec3 n, float dist, float ds ) {
   vec2 e;
@@ -1150,7 +1295,15 @@ vec3 sectPaving( vec3 col, vec3 p, vec3 n, float dist, float ds ) {
   col *= 1.0 - ${glslFloat(pv.grime.dark)} * gr;
   col = mix( col, col * vec3( ${glslFloat(t[0])}, ${glslFloat(t[1])}, ${glslFloat(t[2])} ), clamp( damp * ${glslFloat(pv.moss.amount)} * max( joint * jf, 0.35 * gr ) * ( 1.25 - 0.5 * ds ), 0.0, 1.0 ) );
   col = mix( col, col * ${glslFloat(pv.joint.dark)}, joint * jf * keep );
-  return col * ( 1.0 + ${glslFloat(pv.wear.lift)} * wear * sf );
+  // Damp marble darkens in the body of the stone. The polished tops catch more of
+  // the horizon at a grazing angle, with no reflection in the recessed grout.
+  col *= 1.0 + ( ${glslFloat(pv.wear.lift)} * wear - ${glslFloat(pv.polish.dark)} * damp ) * sf;
+  vec3 view = ( p - cameraPosition ) / max( dist, 1e-4 );
+  float edge = pow( 1.0 - min( abs( dot( n, view ) ), 1.0 ), 4.0 );
+  float reflection = pow( clamp( dot( reflect( view, n ), uSectSun ), 0.0, 1.0 ), 36.0 );
+  float polish = ( wear * 0.46 + damp * 0.54 ) * ( 1.0 - max( joint, gr ) ) * jf;
+  float light = ( edge + reflection * 1.5 ) * polish * ds * ${glslFloat(pv.polish.strength)};
+  return mix( col, uSectPolishSky, clamp( light, 0.0, 0.45 ) );
 }
 `;
 }
@@ -1165,6 +1318,7 @@ vec3 sectPaving( vec3 col, vec3 p, vec3 n, float dist, float ds ) {
  * the bake's exponent), and `float sectRockPatch( vec3 p, bool on )`, where the band comes and goes
  * (3 reads of the ground noise). Then the layers: both classes get sectGroundTint and sectClump through
  * sectGroundLayers (4 reads), ground sectSheen (1 read), rock sectRockFar (1 read, 2 on high).
+ * Steep bare faces and backdrop peaks each get two pairs of filtered taps for grazing light.
  * Paving: pavingGlsl (the rock scan per slab, 2 reads; the slab layer, 2 reads).
  */
 export function detailGlsl(kind: DetailClass, look = DETAIL_LOOK, range: RangeLook = RANGE_LOOK): string {
@@ -1183,7 +1337,7 @@ uniform sampler2D tSectClump;
 uniform float uSectGroundLayers;
 uniform float uSectTime;
 uniform vec3 uSectSun;
-${groundTintGlsl(look)}${clumpGlsl(look)}${groundLayersGlsl(look)}`;
+${groundTintGlsl(look, kind === "rock")}${clumpGlsl(look)}${groundLayersGlsl(look, kind === "rock")}`;
   if (kind === "ground") {
     return /* glsl */ `${shared}
 // \`on\` false (the detail has faded out): its factor is exactly 1 whatever this returns, so the reads
@@ -1285,8 +1439,7 @@ float sectRockPatch( vec3 p, bool on ) {
 /**
  * GLSL that applies the detail and the layers to `diffuseColor` (after the grade, before fog),
  * needing vSectWorld, sectTexel (the texel colour before the grade) and the uniforms from
- * detailGlsl. No branch: the texture reads use screen derivatives (the far rock layer's one test
- * is on a uniform, and its reads name their mip level).
+ * detailGlsl. Only reads with explicit mip levels or gradients run inside a branch.
  */
 export function detailApplyGlsl(kind: DetailClass, look = DETAIL_LOOK, range: RangeLook = RANGE_LOOK): string {
   if (kind === "tiles") return "  diffuseColor.rgb = sectTiles( diffuseColor.rgb, sectTexel );";
@@ -1366,23 +1519,32 @@ export function detailApplyGlsl(kind: DetailClass, look = DETAIL_LOOK, range: Ra
     `      * ( 1.0 - smoothstep( ${glslFloat(m.mossHue[0])}, ${glslFloat(m.mossHue[1])}, sectGh ) * sectGs ) * smoothstep( ${glslFloat(m.texelM[0])}, ${glslFloat(m.texelM[1])}, sectTm ) * sectRockPatch( vSectWorld, sectDm != 0.0 );`,
     "    vec2 sectRd = sectRockDetail( vSectWorld, sectDf > 0.0, sectDm != 0.0 );",
     `    diffuseColor.rgb *= exp2( ( sectRd.x - 0.5 ) * ${glslFloat(k.gain)} * sectDf * sectDs + ( sectRd.y - 0.5 ) * sectDb );`,
-    "    diffuseColor.rgb = mix( diffuseColor.rgb, sectGroundLayers( diffuseColor.rgb, vSectWorld, sectDv / sectDd, sectDd ), sectGr );",
+    "    diffuseColor.rgb = mix( diffuseColor.rgb, sectGroundLayers( diffuseColor.rgb, vSectWorld, sectDv / sectDd, sectDd, sectGr ), sectGr );",
     `    float sectRf = smoothstep( ${glslFloat(r.fadeNear * 0.5)}, ${glslFloat(r.fadeNear)}, sectDd ) * ( 1.0 - smoothstep( ${glslFloat(r.fadeFar * 0.6)}, ${glslFloat(r.fadeFar)}, sectDd ) ) * uSectRockFar;`,
-    `    diffuseColor.rgb *= exp2( sectRockFar( vSectWorld ) * ${glslFloat(r.gain)} * sectRf * mix( ${glslFloat(r.darkFloor)}, 1.0, smoothstep( ${glslFloat(d.lo)}, ${glslFloat(d.hi)}, sectDl ) ) );`,
+    // Both functions use explicit mip levels. Past the fade, skip the range and streak samples.
+    "    if ( sectRf > 0.0 ) {",
+    `      diffuseColor.rgb *= exp2( sectRockFar( vSectWorld ) * ${glslFloat(r.gain)} * sectRf * mix( ${glslFloat(r.darkFloor)}, 1.0, smoothstep( ${glslFloat(d.lo)}, ${glslFloat(d.hi)}, sectDl ) ) );`,
     // The range's dark water streaks (range-look.ts RANGE_LOOK.rock.streaks; sectRw from materials.ts).
-    `    diffuseColor.rgb *= 1.0 - ${glslFloat(range.rock.streaks.dark)} * sectRockStreak( vSectWorld ) * sectRf * sectRw;`,
+    `      diffuseColor.rgb *= 1.0 - ${glslFloat(range.rock.streaks.dark)} * sectRockStreak( vSectWorld ) * sectRf * sectRw;`,
+    "    }",
     // Level beds on steep faces (not the far set, which has ledges of its own; less on mossy rock).
     "#ifndef SECT_FAR_SET",
     "    {",
     "      vec3 sectBn = cross( dFdx( vSectWorld ), dFdy( vSectWorld ) );",
     "      sectBn *= inversesqrt( max( dot( sectBn, sectBn ), 1e-30 ) );",
     `      float sectBk = ( 1.0 - smoothstep( ${glslFloat(look.rockBeds.steep[0])}, ${glslFloat(look.rockBeds.steep[1])}, abs( sectBn.y ) ) ) * ( 1.0 - sectGr ) * uSectRockFar;`,
-    "      diffuseColor.rgb *= mix( 1.0, sectRockBeds( vSectWorld, fwidth( vSectWorld.y ) ), sectBk );",
+    "      float sectBedPixel = fwidth( vSectWorld.y );",
+    "      float sectPixel = max( length( dFdx( vSectWorld ) ), length( dFdy( vSectWorld ) ) );",
+    "      if ( sectBk > 0.0 ) diffuseColor.rgb *= mix( 1.0, sectRockBeds( vSectWorld, sectBedPixel ), sectBk );",
+    "      float sectRake = sectBk * ( 1.0 - smoothstep( 0.24, 0.72, sectPixel ) ) * uSectDetailOn;",
+    "      if ( sectRake > 0.0 ) diffuseColor.rgb *= exp2( sectRake * sectStoneFace( vSectWorld, sectBn, sectPixel ) );",
     "    }",
     "#endif",
-    // The backdrop's far spires: strata and flutes at the spire's own size, at any distance (not on canopy).
+    // Two projected pairs give the far set both scanned colour and the slope at each fissure.
     "#ifdef SECT_FAR_SET",
-    `    diffuseColor.rgb *= exp2( ( ${glslFloat(fs.bias)} + sectRockFar( vSectWorld * ${glslFloat(fs.scale)} ) * ${glslFloat(fs.gain)} + sectRockFar( vSectWorld * vec3( ${glslFloat(fs.flute)}, ${glslFloat(fs.flute * fs.fluteY)}, ${glslFloat(fs.flute)} ) + 17.0 ) * ${glslFloat(fs.fluteGain)} + sectRockFar( vSectWorld + 41.0 ) * ${glslFloat(fs.fine)} - ${glslFloat(fs.ledge)} * smoothstep( 0.62, 0.96, 0.5 + 0.5 * sin( vSectWorld.y * ${glslFloat((2 * Math.PI) / fs.ledgeM)} + sectRockFar( vSectWorld * 0.2 ) * 6.0 ) ) ) * ( 1.0 - sectGr ) * uSectDetailOn );`,
+    `    float spire = ${glslFloat(fs.bias)} + sectRockFar( vSectWorld * ${glslFloat(fs.scale)} ) * ${glslFloat(fs.gain)} + sectSpireScan( vSectWorld );`,
+    `    spire += sectRockFar( vSectWorld * vec3( ${glslFloat(fs.flute)}, ${glslFloat(fs.flute * fs.fluteY)}, ${glslFloat(fs.flute)} ) + 17.0 ) * ${glslFloat(fs.fluteGain)};`,
+    "    diffuseColor.rgb *= exp2( spire * ( 1.0 - sectGr ) * uSectDetailOn );",
     "#endif",
     // An area's far stand-in (SECT_STANDIN): every layer above only where the face is rock by its colour. Warm
     // rock has red ahead of green ahead of blue, is not lacquer red and not marble white; rock in shade is grey,
@@ -1397,6 +1559,10 @@ export function detailApplyGlsl(kind: DetailClass, look = DETAIL_LOOK, range: Ra
     `      float sectWarm = step( sectOrig.b, sectOrig.g ) * step( sectOrig.g, sectOrig.r ) * smoothstep( ${glslFloat(sg.greenOverRed[0])}, ${glslFloat(sg.greenOverRed[1])}, sectOrig.g / max( sectOrig.r, 1e-4 ) )`,
     `        * smoothstep( ${glslFloat(sg.sat[0])}, ${glslFloat(sg.sat[1])}, sectSs ) * ( 1.0 - smoothstep( ${glslFloat(sg.white[0])}, ${glslFloat(sg.white[1])}, sectSl ) ) * ( 1.0 - smoothstep( ${glslFloat(sg.flat[0])}, ${glslFloat(sg.flat[1])}, abs( sectSn.y ) ) );`,
     `      float sectGrey = ( 1.0 - smoothstep( ${glslFloat(sg.sat[0])}, ${glslFloat(sg.sat[1])}, sectSs ) ) * ( 1.0 - smoothstep( ${glslFloat(sg.shade[0])}, ${glslFloat(sg.shade[1])}, sectSl ) ) * ( 1.0 - smoothstep( ${glslFloat(sg.steep[0])}, ${glslFloat(sg.steep[1])}, abs( sectSn.y ) ) );`,
+    // Muted blue stone in the evening can fail both colour tests. Pick out
+    // the sloping buttresses while excluding level paving, roofs and plumb walls.
+    "      float sectSlope = smoothstep( 0.045, 0.12, abs( sectSn.y ) ) * ( 1.0 - smoothstep( 0.4, 0.58, abs( sectSn.y ) ) );",
+    "      sectGrey = max( sectGrey, sectSlope * ( 1.0 - smoothstep( 0.53, 0.72, sectSs ) ) * ( 1.0 - smoothstep( 0.23, 0.42, sectSl ) ) );",
     "      diffuseColor.rgb = mix( sectOrig, diffuseColor.rgb, max( sectWarm, sectGrey ) );",
     "    }",
     "#endif",

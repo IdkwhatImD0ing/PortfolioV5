@@ -1361,6 +1361,68 @@ shoulder's shadow). No water runs down the head.
 
 ---
 
+### 2026-12-16 · Shape the terrain and bridges along the flight, and limit the distance of full scenery
+
+**Decided.** Keep the Blender light bake, route, eleven stops and portfolio interactions. Build
+the gate's plum trees, bronze fittings, stone stair treads, railings and lamp posts in the client.
+Fit the stairways to the shipped curves with `node scripts/bridge-paths.mjs` from `client/` after
+repacking. The gate planting, collars, cliff shoulders and backdrop tree atlas use the present
+geometry and atlas layout. Check them visually if a new bake moves those features.
+
+Layer ridgelines behind the islands, break up the terrace walls with instanced sandstone and
+carry the same moving clouds across the sky and moon. The ground, tile, lacquer and metal
+shading use the existing scans and world lighting. Low uses fewer stone strata and blossoms
+and leaves out the cliff scan. The opening stills come from the live desktop and touch views.
+
+**Why.** The white stair slabs were losing their detail at sunrise. Smooth sloping walls and
+a flat horizon also made it hard to judge distance. The new geometry gives the camera successive
+edges to fly over. Previously High could also draw seven fully detailed areas beyond the four
+immediately around the camera. The flight now uses the lighter Blender models beyond 600 m,
+keeping an already visible area out to 690 m to avoid flicker. Near ranges always win.
+`?far=1` still requests the old all-distance behaviour on High.
+
+**Checked.** At frame 144 in Chrome on an RTX 4070 Laptop GPU, 1366 × 768, High, all eleven
+areas resident, calls went from 944 to 459 and triangles from 19,885,901 to 7,135,570.
+These are renderer counts for one view. Timing varies with uploads, camera direction and GPU
+clocks. [Tree preparation and culling](../sect/veg-shells.md) were measured separately. The
+lighting and vegetation exporters now update content hashes for the immutable asset URLs too.
+
+---
+
+### 2026-12-16 · Model the close scenery and bake its light in Blender
+
+The client-built terrace shoulders and gate planting from the previous pass gave way
+to nine fitted Blender cliffs, juniper ledges and eight windswept pines. The plum trees,
+stairs, rails and distant outcrops still use the client. The gate, sword and summit now
+have new ornamental meshes. Cycles lights the new pieces against the original set,
+including local lanterns, a twilight key at the abode and a moon key at the summit.
+
+The original master and texture library were unavailable here. Using each installed set
+as a shadow caster preserves placement and lets the page keep its existing atlases. The
+new meshes add 1.70 MB across all eleven High area packs. A second level of detail for
+distant crowns reduces triangle work without additional batches. See the
+[Blender sources, rebake instructions and measurements](../scene/craft.md).
+
+---
+
+### 2026-12-16 · Refine the trees, rock and airborne light and spread out geometry uploads
+
+The approach now has fuller branching pines and a single draw for the wind-driven
+tips. The lighting comes from the local pine bake. Terrace sandstone and distant
+cliffs share the scale and direction of weathering. The sky uses a precomputed
+cloud volume, while shadows in the air and on surfaces share a moving weather field.
+
+The browser trace showed simultaneous vertex uploads during the first visible frame
+of a new area. The existing upload queue now also primes geometry in small groups.
+Tree preparation uses a spatial index and yields between batches. A worker handles
+the grass scatter, and the mirror keeps the distant scenery stable between captures.
+The stop panels stay on composited layers. Inactive panels are transparent and
+inert so they cannot intercept keyboard focus or taps.
+The portfolio keeps its navigation and eleven stops. See [the asset workflow
+and performance measurements](../scene/craft.md) and [the sky bake](../sect/lux.md).
+
+---
+
 ## Longer write-ups
 
 | Date | Change | Write-up |

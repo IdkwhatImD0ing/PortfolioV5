@@ -22,6 +22,7 @@ import {
 import { fogConstantsFromMeta, glslFloat } from "@/lib/sect/glsl";
 import { LUX, shaftScale } from "@/lib/sect/lux";
 import type { SectMeta } from "@/lib/sect/types";
+import { CloudShadowEffect } from "./atmos";
 import { castsShafts, SHAFT_LAYER, SHAFTS_FRAGMENT, SHAFTS_SOFT_FRAGMENT, SHAFTS_WIDE_FRAGMENT, SunShaftsEffect } from "./shafts";
 
 const meta = {
@@ -140,6 +141,17 @@ describe("castsShafts", () => {
 });
 
 describe("SunShaftsEffect shader", () => {
+  it("keeps the air and the surfaces on the same weather drift, including after a pause", () => {
+    const camera = new PerspectiveCamera();
+    const cloud = new CloudShadowEffect(camera, fog);
+    const shafts = new SunShaftsEffect(new Scene(), camera, fog, cloud.drift);
+    cloud.drift.set(0.14, 0.06);
+    expect(marchOf(shafts).uWeatherDrift.value).toBe(cloud.drift);
+    expect(marchOf(shafts).tWeather.value).toBe(cloud.uniforms.get("tCloudWeather")!.value);
+    shafts.dispose();
+    cloud.dispose();
+  });
+
   it("reads depth and leaves at its first test while off, before any texture fetch", () => {
     const e = new SunShaftsEffect(new Scene(), new PerspectiveCamera(), fog);
     const fs = e.getFragmentShader();
@@ -166,7 +178,7 @@ describe("SunShaftsEffect shader", () => {
 
   it("tests the sun's map only inside it, with the bias along the sun's ray", () => {
     expect(SHAFTS_FRAGMENT).toContain("if ( s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z < 1.0 ) {");
-    expect(SHAFTS_FRAGMENT).toContain("vis = step( s.z - uBias, texture2D( tShadow, s.xy ).r );");
+    expect(SHAFTS_FRAGMENT).toContain("vis = step( s.z - uBias, textureLod( tShadow, s.xy, 0.0 ).r );");
     // The march fades out over its last 30 %.
     expect(SHAFTS_FRAGMENT).toContain("1.0 - smoothstep( 0.7 * reach, reach, t )");
   });

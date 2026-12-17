@@ -103,7 +103,9 @@ export const LUX = {
      * metres past the centre.
      */
     box: 640,
-    map: 4096,
+    // 62.5 cm texels. The scattered light has a much broader footprint
+    // than the separate contact shadows on the architecture.
+    map: 2048,
     reach: 5200,
     back: 1400,
     /** The map is drawn again once the camera is this far (metres) from its centre, or the drawn world changed. */
@@ -166,8 +168,8 @@ export const LUX = {
      * back times this, never more than `sharpenMax` of linear light. The bake's texels are several
      * centimetres wide; this gives their edges back some bite.
      */
-    sharpen: 0.4,
-    sharpenMax: 0.06,
+    sharpen: 0.27,
+    sharpenMax: 0.032,
     /** Film grain in 8-bit steps at mid grey, fading out toward white and black. 0 = off. */
     grain: 1.6,
   },

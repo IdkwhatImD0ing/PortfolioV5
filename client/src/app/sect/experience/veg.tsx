@@ -6,14 +6,14 @@
  * baked.
  *
  * Per loaded set, public/sect/full/veg/<chunk>.veg (the global set's is backdrop.veg) is fetched once
- * and turned into one instanced draw, which goes under the set's own root: it is shown and hidden
+ * and turned into instanced batches under the set's own root. The forest is shown and hidden
  * with the set (the stand-in step and reflections included) and freed with it. Once it is there,
  * the set's far-tree card meshes are hidden (not freed: they are the fallback, and come back when
  * the shells go). A missing or unreadable file, or one with no card plant, leaves the cards exactly
  * as they were. The backdrop's per-area stand-ins (extras.proxyOf) are left alone: the World
  * component shows them while their area is not drawn, as cards.
  *
- * Each set's trunks (one ribbon a tree under its crowns, lib/sect/veg.ts plantTrunk) are a second
+ * Each set's trunks (one ribbon a tree under its crowns, lib/sect/veg.ts plantTrunk) are one
  * instanced draw made, compiled, shown and freed with its shells: no crowns, no trunks.
  */
 import { useFrame, useThree } from "@react-three/fiber";
@@ -23,19 +23,23 @@ import { CARD_LOOK } from "@/lib/sect/card-shading";
 import { fetchUrl } from "@/lib/sect/parse";
 import type { Quality } from "@/lib/sect/runtime";
 import type { Vec3 } from "@/lib/sect/types";
-import { parseVeg, parseVegIndex, parseVegParam, shellInstances, vegBoughUniform, vegChunkId, vegShellsOn, type ShellInstances, type VegIndex } from "@/lib/sect/veg";
+import { parseVeg, parseVegIndex, parseVegParam, shellInstanceSteps, vegBoughUniform, vegChunkId, vegShellsOn, type ShellInstances, type VegIndex } from "@/lib/sect/veg";
 import type { LoadedSet, WorldContext } from "./assets";
+import { sliceBudget, yieldToBrowser } from "./prepare";
 import { wake, type SectStore } from "./store";
 import {
   createShellMesh,
   createTrunkMesh,
   createVegMaterial,
   createVegTrunkMaterial,
-  disposeShellMesh,
+  crownBatchSteps,
+  disposeShellMeshes,
   farCardMeshes,
   setCardFarCut,
   TRUNK_TRIANGLES,
+  updateCrownDetail,
   vegShell,
+  type CrownBatch,
   type VegUniforms,
 } from "./veg-mesh";
 
@@ -50,6 +54,7 @@ export interface VegStats {
       plants: number;
       cards: number;
       instances: number;
+      batches: number;
       triangles: number;
       /** Trunks under the crowns (every crown plant but shrubs), and their triangles. */
       trunks: number;
@@ -61,8 +66,19 @@ export interface VegStats {
   >;
 }
 
+interface Forest extends Pick<ShellInstances, "count" | "cards" | "plants" | "skipped" | "trunks"> {
+  batches: CrownBatch[];
+}
+
+function* prepareForest(buffer: ArrayBuffer, families: readonly string[], sun: Vec3): Generator<void, Forest, void> {
+  const forest = yield* shellInstanceSteps(parseVeg(buffer), families, { sun });
+  const { count, cards, plants, skipped, trunks } = forest;
+  const batches = yield* crownBatchSteps(forest);
+  return { count, cards, plants, skipped, trunks, batches };
+}
+
 interface Loaded {
-  inst: ShellInstances | null;
+  inst: Forest | null;
   status: string;
 }
 
@@ -89,7 +105,7 @@ function loadIndex(base: string, rev?: Readonly<Record<string, string>>): Promis
 }
 
 /** `sun`: the direction toward the scene's sun, for each crown's depth among the others (vegDepth). */
-function loadShells(base: string, rev: Readonly<Record<string, string>> | undefined, chunk: string, sun: Vec3): Promise<Loaded> {
+function loadShells(base: string, rev: Readonly<Record<string, string>> | undefined, chunk: string, sun: Vec3, sliceMs?: () => number): Promise<Loaded> {
   const key = `${base}|${chunk}`;
   let p = loaded.get(key);
   if (!p) {
@@ -101,7 +117,20 @@ function loadShells(base: string, rev: Readonly<Record<string, string>> | undefi
       const file = `veg/${entry.file}`;
       const res = await fetch(fetchUrl(base, file, rev), fetchOpts(file, rev));
       if (!res.ok) return { inst: null, status: `HTTP ${res.status}` };
-      const inst = shellInstances(parseVeg(await res.arrayBuffer()), index.families, { sun });
+      // Keep the baked sprites drawing while the crowns are packed. Read the
+      // scene's time budget again after each frame, as prepareSceneSliced does.
+      const budget = sliceBudget(sliceMs);
+      const steps = prepareForest(await res.arrayBuffer(), index.families, sun);
+      let deadline = performance.now() + budget();
+      let step = steps.next();
+      while (!step.done) {
+        if (performance.now() >= deadline) {
+          await yieldToBrowser();
+          deadline = performance.now() + budget();
+        }
+        step = steps.next();
+      }
+      const inst = step.value;
       return { inst, status: inst.count > 0 ? "shells" : "no card plants" };
     })().catch((e: unknown) => ({ inst: null, status: e instanceof Error ? e.message : String(e) }));
     loaded.set(key, p);
@@ -111,19 +140,16 @@ function loadShells(base: string, rev: Readonly<Record<string, string>> | undefi
 
 interface Built {
   set: LoadedSet;
-  mesh: Mesh | null;
-  /** The trunks under its crowns (null: none, or no crowns). */
-  trunks: Mesh | null;
+  /** Every crown batch and, where present, the trunk ribbons. */
+  meshes: Mesh[];
   hidden: Mesh[];
 }
 
 /** Takes a set's shells and trunks away (freed) and, unless the set is going too, shows its cards again. */
 function unbuild(b: Built): void {
-  if (b.mesh) disposeShellMesh(b.mesh);
-  if (b.trunks) disposeShellMesh(b.trunks);
+  disposeShellMeshes(b.meshes);
   if (!b.set.dropped) setCardFarCut(b.hidden, 0, 0);
-  b.mesh = null;
-  b.trunks = null;
+  b.meshes = [];
   b.hidden = [];
 }
 
@@ -184,10 +210,17 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
     };
   }, [kit]);
 
-  // A pixel's size in metres for the trunks' ribbons (as Grass and the birds read it).
+  // After World has chosen the visible sets, before the reflections and the main pass.
   useFrame((state) => {
-    if (live.current.on) kit.uniforms.uVegViewH.value = state.size.height * state.viewport.dpr;
-  });
+    if (!live.current.on) return;
+    kit.uniforms.uVegViewH.value = state.size.height * state.viewport.dpr;
+    for (const { set, meshes } of kit.built.values()) {
+      if ((!set.drawn && !set.far) || !meshes.length) continue;
+      const triangles = updateCrownDetail(meshes, state.camera.position);
+      const stats = kit.stats.chunks[vegChunkId(set.id)];
+      if (stats) stats.triangles = triangles;
+    }
+  }, -2);
 
   // Build the shells of each set that has none, and take them off sets that went (or all, when off).
   useEffect(() => {
@@ -231,7 +264,7 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
     };
     const build = async (set: LoadedSet) => {
       const id = vegChunkId(set.id);
-      const got = await loadShells(ctx.data.base, ctx.data.manifest.rev, id, [ctx.sunDir.x, ctx.sunDir.y, ctx.sunDir.z]);
+      const got = await loadShells(ctx.data.base, ctx.data.manifest.rev, id, [ctx.sunDir.x, ctx.sunDir.y, ctx.sunDir.z], ctx.sliceMs);
       if (!alive(set)) return;
       const inst = got.inst;
       const root = set.scenes[0];
@@ -241,32 +274,34 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
           plants: 0,
           cards: inst?.cards ?? 0,
           instances: 0,
+          batches: 0,
           triangles: 0,
           trunks: 0,
           trunkTriangles: 0,
           hidden: 0,
           skipped: inst?.skipped ?? null,
         };
-        kit.built.set(set, { set, mesh: null, trunks: null, hidden: [] });
+        kit.built.set(set, { set, meshes: [], hidden: [] });
         return;
       }
       const material = createVegMaterial(kit.uniforms, `sect.veg.${id}`, live.current.coverage);
-      const mesh = createShellMesh(inst, material);
+      const made = inst.batches.map((batch) => createShellMesh(batch, material));
       const trunks = inst.trunks.count > 0 ? createTrunkMesh(inst.trunks, createVegTrunkMaterial(kit.uniforms, `sect.veg.${id}.trunks`, live.current.coverage)) : null;
-      const made = trunks ? [mesh, trunks] : [mesh];
-      // The programs not compiled yet, both in one go.
-      const cold = made.filter((m) => (m === mesh ? !kit.warmed : !kit.trunksWarmed));
+      // One representative per cold program. All crown batches in this chunk share a material.
+      const cold = kit.warmed ? [] : [made[0]];
+      if (trunks) {
+        made.push(trunks);
+        if (!kit.trunksWarmed) cold.push(trunks);
+      }
       if (cold.length > 0) {
         await warm(cold);
         if (!alive(set)) {
-          for (const m of made) disposeShellMesh(m);
+          disposeShellMeshes(made);
           return;
         }
         // Set only when these stay: ones thrown away may have taken the warmed programs with them.
-        for (const m of cold) {
-          if (m === mesh) kit.warmed = true;
-          else kit.trunksWarmed = true;
-        }
+        kit.warmed = true;
+        if (trunks) kit.trunksWarmed = true;
       }
       // MSAA may have changed while they compiled.
       for (const m of made) {
@@ -282,12 +317,13 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
       }
       const hidden = farCardMeshes(set.scenes, set.hotspotMeshes);
       setCardFarCut(hidden, CARD_LOOK.farCut.from, CARD_LOOK.farCut.to);
-      kit.built.set(set, { set, mesh, trunks, hidden });
+      kit.built.set(set, { set, meshes: made, hidden });
       kit.stats.chunks[id] = {
         status: got.status,
         plants: inst.plants,
         cards: inst.cards,
         instances: inst.count,
+        batches: inst.batches.length,
         triangles: inst.count * vegShell().triangles,
         trunks: trunks ? inst.trunks.count : 0,
         trunkTriangles: trunks ? inst.trunks.count * TRUNK_TRIANGLES : 0,
@@ -303,7 +339,7 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
       build(s)
         .catch((e: unknown) => {
           console.warn(`[sect] crown shells for ${s.id} failed; its baked cards stay`, e);
-          if (alive(s) && !kit.built.has(s)) kit.built.set(s, { set: s, mesh: null, trunks: null, hidden: [] });
+          if (alive(s) && !kit.built.has(s)) kit.built.set(s, { set: s, meshes: [], hidden: [] });
         })
         .finally(() => kit.pending.delete(s));
     }
@@ -312,9 +348,9 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
   // Alpha to coverage follows MSAA (the ladder can take it off and give it back), on the shells and the trunks.
   useEffect(() => {
     for (const b of kit.built.values()) {
-      for (const mesh of [b.mesh, b.trunks]) {
-        const m = mesh?.material as ShaderMaterial | undefined;
-        if (!m || m.alphaToCoverage === coverage) continue;
+      for (const mesh of b.meshes) {
+        const m = mesh.material as ShaderMaterial;
+        if (m.alphaToCoverage === coverage) continue;
         m.alphaToCoverage = coverage;
         m.needsUpdate = true;
       }

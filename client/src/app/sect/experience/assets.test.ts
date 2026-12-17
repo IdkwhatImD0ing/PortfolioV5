@@ -7,6 +7,7 @@ import {
   drawable,
   FILE_RETRY_MS,
   loadCardAlpha,
+  loadSet,
   overlayDecor,
   prepareSetScenes,
   retireSet,
@@ -255,6 +256,38 @@ function tick(): () => number {
   let t = 0;
   return () => (t += 1);
 }
+
+describe("streaming a scene with progress", () => {
+  it.each(["exact", "short", "long", "unknown", "encoded"])("preserves all parts with %s length", async (kind) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({
+      asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "summit" }],
+    }));
+    const n = bytes.length;
+    const headers = new Headers();
+    if (kind !== "unknown") headers.set("Content-Length", String(kind === "short" ? n - 3 : kind === "long" ? n + 3 : n));
+    if (kind === "encoded") headers.set("Content-Encoding", "gzip");
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 17));
+        controller.enqueue(bytes.slice(17));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { headers }));
+    const ctx = prepCtx(false);
+    ctx.data = { base: "/test", meta: { waterfalls: [] }, manifest: {} } as unknown as WorldContext["data"];
+    const progress = vi.fn();
+    try {
+      const set = await loadSet(ctx, "global", null, ["test.glb"], { retries: [], onBytes: () => progress });
+      expect(set.bytes).toBe(n);
+      expect(set.scenes[0].getObjectByName("summit")).toBeTruthy();
+      expect(progress).toHaveBeenLastCalledWith(n, Number(headers.get("Content-Length")), true);
+      disposeSet(ctx, set);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("prepareSetScenes", () => {
   it("prepares each file's scene in slices, letting the browser in between", async () => {

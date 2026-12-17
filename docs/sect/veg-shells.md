@@ -224,6 +224,72 @@ Checked in a browser against the build before (production builds, 1600 by 900, H
 Not checked: High with MSAA off, where a far trunk cuts out once it is under 0.7 pixels wide. In a
 reflection the least width is counted in the main view's pixels, so it is a little thin there.
 
+## Forest preparation and culling (2026-12-16)
+
+On every tier, `experience/prepare.ts` now writes each packed near-tree instance into the final
+buffers for its cell. Positions are still 32-bit floats. UVs keep their original format, including
+the floating-point coordinates on some needle cards. The trunk primitive no longer copies the
+unused second UV set it shares with the needles in Blender. Other input layouts keep the general
+merge path.
+
+The High tier also groups far crowns into smaller instanced draws. `crownBatches` in
+`experience/veg-mesh.ts` splits large forests along the longer horizontal axis after computing
+each crown's shade from its neighbours. Each batch has a sphere large enough for its displaced
+crowns. Three can skip a grove outside the current camera's view, including in a reflection.
+All batches of a chunk share one material. The trunk ribbons remain a single draw per chunk.
+With `?debug=1`, `window.__sectVeg.chunks.gate.batches` gives the gate's batch count.
+
+The vegetation and live-light exporters now refresh the asset fingerprints in
+`public/sect/full/manifest.json` through `blender/xianxia-sect/tools/sect_revs.py`.
+The existing loader uses the same versioned URLs for preloads and on-screen textures.
+The browser can reuse unchanged maps and forests across page loads without asking the host
+to revalidate each file. A changed map or forest gets a new URL.
+
+| Local check | Before | After |
+| --- | ---: | ---: |
+| Merged near-tree vertex and index buffers across all eleven areas | 269.61 MB | 201.43 MB |
+| Median CPU time in `prepareScene` across the eleven tree files | 1,139 ms | 705 ms |
+| Mean far-crown triangles submitted per stop, High with all areas resident | 3,228,051 | 1,606,749 |
+| Mean far-crown draws per stop under the same conditions | 10 | 30 |
+
+The CPU comparison used seven runs of each version in alternating order on the same machine
+with Node 26 and GLTFLoader. It timed synchronous preparation after meshopt decoding, with
+stubbed image decoding. Both versions produced 217 merged cells with 5,040,444 triangles.
+The checksums matched for positions, indices, decoded UVs used by the materials, and bounds.
+The crown comparison used Three's camera frustum against the 49,414 crowns at the eleven
+1600 × 900 stops. These counts describe geometry submission. Frame time also depends on the GPU,
+draw overhead, overdraw and later rendering passes.
+
+### High tier distant crown detail
+
+Every grove starts with the 80-triangle shell. The flight camera selects the 32-triangle
+shell only when the nearest point of the grove's bounding box exceeds both 380 m and
+68 times its largest crown radius. Some tree crowns span 24 m, so a distance limit alone
+can change a large silhouette. On the return trip the thresholds fall to 320 m and 60
+radii to prevent flicker. The box includes displacement. The trunk ribbons keep their
+original two triangles.
+
+Both shells occupy a single vertex and index buffer per grove. The smaller one adds 408
+bytes per batch, or 29,376 bytes across all 72 batches. Changing the index range leaves
+the instance data, draw count and shaders untouched. The main camera sets the range
+before the reflection passes. The debug triangle count reflects the selected ranges,
+before frustum culling.
+
+The following Three.js simulation traced all 1,729 camera samples in order, including
+the stop framing offsets, at 1600 × 900. It used the High tier's area distance limits
+with all sets ready. Counts cover crowns in the main camera frustum.
+
+| Crown triangles | Fixed detail | Distance selection |
+| --- | ---: | ---: |
+| Mean over the full forward flight | 1,133,402 | 1,079,136 |
+| Gate hold | 1,505,440 | 1,298,896 |
+| Mean over the eleven stops | 1,103,076 | 1,054,500 |
+| Mean over the same stops with all distant sets enabled (`?far=1`) | 1,606,749 | 1,337,823 |
+
+Eight changes of detail intersected the camera frustum during the default flight.
+The median projected diameter of crowns in view at those changes was four pixels,
+estimated using the longest axis before displacement. The 95th percentile was 14 pixels.
+
 ## Not done
 
 - Near trees are still the baked models. From close up some read as low-polygon lumps.
@@ -238,5 +304,3 @@ reflection the least width is counted in the main view's pixels, so it is a litt
   the next one.
 - Each plant's sun value is for the 7 degree sun. The key light reaches more of them, so the shader
   gives every crown a floor of light (`VEG_LOOK.light.floor`).
-- The `.veg` files are not in the manifest's revision list. The page fetches them with
-  `cache: "no-cache"`.

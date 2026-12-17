@@ -433,10 +433,15 @@ the state after the first round.
   its lit side, it stays soft there.
 - A live rock or ground material uses 15 of the 16 texture units many GPUs allow. One more map
   on those classes would not link there.
-- The table file and the maps are not in the manifest's revision list. The page fetches them with
-  `cache: "no-cache"`.
 - If a map or the table fails to load once, that stop stays baked until the page is reloaded.
 - The bake's soft shadow is one number for both lamps. Where one lamp is shaded from far off and
   the other from close by, the split between them is a guess.
 - `tools/sect_view_lut.py` needs `pip install opencolorio` and Blender's `config.ocio` on disk. The
   table only changes if Blender's colour config or the bake's view settings do.
+
+## Reusing unchanged maps (2026-12-16)
+
+The maps, their indexes and the view table use the manifest's content fingerprints. The live-map
+and table exporters refresh them automatically using `tools/sect_revs.py`. The page requests each
+file with its fingerprint, so the browser can reuse it on the next visit. See
+[Forest preparation and culling](veg-shells.md#forest-preparation-and-culling-2026-12-16).

@@ -311,7 +311,7 @@ export function createPipeline(
   const cloudShadow = o.atmos?.features.cloudShadows ? new CloudShadowEffect(camera, o.atmos.fog) : null;
   if (cloudShadow) effects.push(cloudShadow);
   // The sun's shafts after the surfaces' shade and before bloom: light in the air, under the lens.
-  const shafts = lux.shafts && o.atmos ? new SunShaftsEffect(scene, camera, o.atmos.fog) : null;
+  const shafts = lux.shafts && o.atmos ? new SunShaftsEffect(scene, camera, o.atmos.fog, cloudShadow?.drift) : null;
   if (shafts) {
     shafts.debug = o.lux?.debug === "shafts";
     effects.push(shafts);

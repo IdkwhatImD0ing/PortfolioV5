@@ -43,8 +43,8 @@ export const REFLECT = {
     size: { high: 512, mid: 256 } as Record<ReflectTier, number>,
     near: 0.2,
     far: 9000,
-    /** What a capture draws: everything on High; on Medium no grass and the other areas' stand-ins. */
-    view: { high: { grass: true, standIns: false }, mid: { grass: false, standIns: true } } as Record<ReflectTier, { grass: boolean; standIns: boolean }>,
+    /** The terrace in full, other areas as distant silhouettes. High also draws the grass. */
+    view: { high: { grass: true, standIns: true }, mid: { grass: false, standIns: true } } as Record<ReflectTier, { grass: boolean; standIns: boolean }>,
     /** The capture point sits this far in front of the face's centre (m). */
     front: 0.3,
     /**

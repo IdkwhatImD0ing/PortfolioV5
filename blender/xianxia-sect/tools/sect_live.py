@@ -31,6 +31,7 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageFilter
+from sect_revs import refresh_revs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -196,6 +197,7 @@ def main():
     with open(stops, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"version": 1, "chunks": chunks}, f)
         f.write("\n")
+    refresh_revs(os.path.dirname(DST))
     print("stops with maps:", ", ".join(chunks))
 
 

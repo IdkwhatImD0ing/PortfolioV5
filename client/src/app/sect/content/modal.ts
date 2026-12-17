@@ -133,10 +133,9 @@ export function useModalLifecycle(
  * the area panel on screen, else the rail's current place, else the Map button.
  */
 export function flightFocusFallback(): HTMLElement | null {
-  const visible = (el: HTMLElement) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-  const panelBtn = Array.from(document.querySelectorAll<HTMLElement>(".sc-panel [data-sect-open]")).find(visible);
+  const panelBtn = Array.from(document.querySelectorAll<HTMLElement>(".sc-panel [data-sect-open]")).find(usable);
   if (panelBtn) return panelBtn;
-  const rail = Array.from(document.querySelectorAll<HTMLElement>('nav [aria-current="location"]')).find(visible);
+  const rail = Array.from(document.querySelectorAll<HTMLElement>('nav [aria-current="location"]')).find(usable);
   if (rail) return rail;
   return document.querySelector<HTMLElement>("[data-sect-places]");
 }

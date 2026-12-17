@@ -44,18 +44,27 @@ and darkens the pixel by how much is blocked.
 
 ## Sun shafts (`post/shafts.ts`)
 
-1. A shadow map of the world from the sun: 4096 texels across a 1280 m square centred on the camera,
+1. A shadow map of the world from the sun spans 2048 texels across a 1280 m square centred on the camera,
    looking 5.2 km toward the sun for whatever stands in the light's way. The world is static, so the
    map is only drawn again when the camera has moved 110 m or a chunk has streamed in.
 2. A march of every pixel's view ray through the haze, 32 steps, at half size. Each step is in light
-   or in shade by the map.
+   or in shade by the map. The moving cloud shadow and the light shafts share
+   the same weather texture, projected coordinates and wind offset. The march
+   stops when the night look turns the shafts off.
 3. Each ray's lit share is compared with the same share averaged over the frame around it. A ray with
    more light than its surroundings is a shaft and gains a little gold. One with less lies in a shadow
    and loses a little. Air that is in shade all around (a gorge floor) takes a mild broad shade.
 
-Step 3 is the part that took three tries. Adding light for all lit air washed the picture out toward
-the sun. Comparing each ray with a fixed share still lifted open sky. Comparing with its own
-surroundings changes nothing in open air, lit or shaded, and only shows where light and shade meet.
+Step 3 gives the strongest highlights where light and shade meet. Open, sunlit air
+gets a softer scattering term above a 54% lit fraction. Shadows stay cooler.
+
+The sky uses a separate 768 × 768 × 61 cloud volume computed offline. Rebuild it
+from the repository root with `node client/scripts/cloud-light.mjs`. The script
+integrates skylight, opacity and sunlight through the volume and stores the three
+channels in `client/public/sect/fx/cumulus.webp` (4096 × 896, 477,510 bytes).
+The sky and moon sample the same field. Camera parallax, wind and wisps run on
+the GPU. The weather field below approximates cloud cover independently, so
+individual shadows on the terraces do not trace specific billows in the sky.
 
 The shade is kept off the cloud sea. An island's shadow in the air above it read as a dark stripe
 drawn on the cloud.
@@ -477,10 +486,10 @@ The loading screen shows a still of the start view behind its text and crossfade
 canvas (`lib/sect/opening.ts` `POSTER` and `posterBox`, `app/sect/loading-screen.tsx` `Poster`).
 The stills are the journey's start: the gate's gold sunrise at frame 27. Capture them again when
 that view changes: the gate's entry in `JOURNEY`, the gold look, `JOURNEY_ON`, a new bake of the
-gate or the backdrop, or the camera path. They were last captured on 2026-11-13.
+gate or the backdrop, or the camera path. They were last captured on 2026-12-16.
 
-`client/public/sect/poster/landscape.webp` is 1640 x 972 (78,390 bytes) and `portrait.webp` is
-884 x 1100 (58,890 bytes).
+`client/public/sect/poster/landscape.webp` is 1640 x 972 (78,584 bytes) and `portrait.webp` is
+884 x 1100 (58,922 bytes).
 
 ### Capturing
 
@@ -514,7 +523,7 @@ It scales both landscape captures to one scale (1640 px across), pastes the tall
 wide one, evens out the seam, fills the corners with a blur, resizes the portrait, saves WebP at
 the highest quality that fits under 80,000 and 60,000 bytes, and prints the sizes.
 
-### How well they match
+### How well the November 13 stills matched
 
 Checked by cutting each screen's view out of the poster with `posterBox`'s maths and comparing it
 with the live start view (`.playwright-mcp/survey/journey3/poster/`):

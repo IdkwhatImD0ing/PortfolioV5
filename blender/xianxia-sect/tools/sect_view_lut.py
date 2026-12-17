@@ -22,6 +22,7 @@ import sys
 
 import numpy as np
 import PyOpenColorIO as ocio
+from sect_revs import refresh_revs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -113,6 +114,8 @@ def main():
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "wb") as f:
         f.write(rgba.tobytes())
+    if os.path.realpath(a.out) == os.path.realpath(OUT):
+        refresh_revs(os.path.dirname(os.path.dirname(OUT)))
     print("%s -> %s / %s / %s: %d^3, %d bytes -> %s" % (src, DISPLAY, VIEW, LOOK, a.size, rgba.size, a.out))
     if a.check:
         rng = np.random.default_rng(7)

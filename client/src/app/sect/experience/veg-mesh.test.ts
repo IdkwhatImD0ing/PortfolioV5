@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, DoubleSide, Group, type InstancedBufferGeometry, Mesh, MeshBasicMaterial, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, DoubleSide, Group, type InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, RepeatWrapping, Vector2, Vector3, Vector4 } from "three";
 import { SECT_FOG_ONCE_DEFINE } from "@/lib/sect/glsl";
 import { shellInstances, VEG_FLAG, VEG_LOOK, vegBoughUniform, type VegData } from "@/lib/sect/veg";
 import { castsLiveShadow, liveCasters } from "./live-shadow";
 import { castsShafts } from "./post/shafts";
-import { createShellMesh, createTrunkMesh, createVegMaterial, createVegTrunkMaterial, disposeShellMesh, farCardMeshes, TRUNK_TRIANGLES, vegShell, type VegUniforms } from "./veg-mesh";
+import { createShellMesh, createTrunkMesh, createVegMaterial, createVegTrunkMaterial, crownBatches, crownBatchSteps, disposeShellMeshes, farCardMeshes, TRUNK_TRIANGLES, updateCrownDetail, vegShell, type VegUniforms } from "./veg-mesh";
 
 /** The shared uniforms as veg.tsx makes them (one set for every chunk). */
 function uniforms(sun = new Vector3(0, 1, 0)): VegUniforms {
@@ -64,6 +64,91 @@ describe("the cards a chunk's shells stand in for", () => {
 });
 
 describe("a chunk's shell draw", () => {
+  it("switches only the index range of distant groves, with a return band and a guard for large crowns", () => {
+    const material = createVegMaterial(uniforms(), "sect.veg.gate", false);
+    const make = (radius: number) => createShellMesh({
+      count: 2,
+      center: Float32Array.of(-85, 0, 0, 85, 0, 0),
+      shape: Float32Array.of(1, 1, 1, 0, radius, 2, 1, 0),
+      params: new Float32Array(8), depth: new Float32Array(2),
+      bounds: { center: [0, 0, 0], radius: 100, min: [-100, -15, -15], max: [100, 15, 15] },
+    }, material);
+    const small = make(2), tall = make(11);
+    const trunks = createTrunkMesh(shellInstances(plants(), FAMILIES).trunks, createVegTrunkMaterial(uniforms(), "trunks", false));
+    const meshes = [small, tall, trunks];
+    const g = small.geometry;
+    const index = g.getIndex()!;
+    const pos = g.getAttribute("position");
+    const center = g.getAttribute("iCenter");
+    const trunkRange = { ...trunks.geometry.drawRange };
+    const at = (distanceFromBox: number) => updateCrownDetail(meshes, new Vector3(100 + distanceFromBox, 0, 0));
+    const fine = vegShell(1), coarse = vegShell(0);
+    expect(at(375)).toBe(4 * fine.triangles);
+    expect(at(390)).toBe(2 * (fine.triangles + coarse.triangles));
+    expect(g.drawRange).toEqual({ start: fine.indices.length, count: coarse.indices.length });
+    expect(tall.geometry.drawRange.start).toBe(0);
+    const tail = index.array.slice(g.drawRange.start);
+    expect([...tail].map((i) => i - fine.positions.length / 3)).toEqual([...coarse.indices]);
+    expect([...pos.array.slice(fine.positions.length)]).toEqual([...coarse.positions]);
+    expect(at(350)).toBe(2 * (fine.triangles + coarse.triangles));
+    expect(at(810)).toBe(4 * coarse.triangles);
+    expect(at(310)).toBe(4 * fine.triangles);
+    expect(g.drawRange).toEqual({ start: 0, count: fine.indices.length });
+    expect(g.getIndex()).toBe(index);
+    expect(g.getAttribute("position")).toBe(pos);
+    expect(g.getAttribute("iCenter")).toBe(center);
+    expect(index.version).toBe(0);
+    expect(trunks.geometry.drawRange).toEqual(trunkRange);
+    disposeShellMeshes(meshes);
+  });
+
+  it("culls separate groves without losing crown attributes or sharing buffers past teardown", () => {
+    const count = 1300;
+    const forest = {
+      count, center: new Float32Array(count * 3), shape: new Float32Array(count * 4),
+      params: new Float32Array(count * 4), depth: new Float32Array(count), bounds: null,
+    };
+    // Alternate between two groves. The identifiers in the params must follow each reordered crown.
+    for (let i = 0; i < count; i++) {
+      forest.center.set([i % 2 ? 310 : -310, i % 10, 0], i * 3);
+      forest.shape.set([i % 5 + 1, 2, 3, 0.3], i * 4);
+      forest.params.set([i, 0.2, 0.4, 3], i * 4);
+      forest.depth[i] = i / count;
+    }
+    const batches = crownBatches(forest);
+    expect(batches).toHaveLength(2);
+    const steps = crownBatchSteps(forest);
+    // Pause before splitting the parent and each of the two spatial groups.
+    for (let i = 0; i < 3; i++) expect(steps.next().done).toBe(false);
+    expect(steps.next()).toEqual({ done: true, value: batches });
+    const material = createVegMaterial(uniforms(), "sect.veg.gate", false);
+    const meshes = batches.map((b) => createShellMesh(b, material));
+    const root = new Group().add(...meshes);
+    const seen = new Set<number>();
+    for (const mesh of meshes) {
+      const g = mesh.geometry as InstancedBufferGeometry;
+      const sphere = g.boundingSphere!;
+      expect(sphere.radius).toBeLessThan(20);
+      for (let j = 0; j < g.instanceCount; j++) {
+        const i = g.attributes.iParams.getX(j);
+        seen.add(i);
+        const p = new Vector3().fromBufferAttribute(g.attributes.iCenter, j);
+        expect(p.toArray()).toEqual([...forest.center.slice(i * 3, i * 3 + 3)]);
+        expect(g.attributes.iDepth.getX(j)).toBe(forest.depth[i]);
+        expect(g.attributes.iShape.getX(j)).toBe(forest.shape[i * 4]);
+        // The farthest point on the displaced crown must fit inside its batch's culling sphere.
+        const reach = Math.max(3, forest.shape[i * 4]) * (1 + VEG_LOOK.displace.amount);
+        expect(sphere.center.distanceTo(p) + reach).toBeLessThanOrEqual(sphere.radius);
+      }
+    }
+    expect(seen.size).toBe(count);
+    let disposed = 0;
+    material.addEventListener("dispose", () => disposed++);
+    disposeShellMeshes(meshes);
+    expect(disposed).toBe(1);
+    expect(root.children).toHaveLength(0);
+  });
+
   it("holds its own copy of the unit shell and the instances, culled by a sphere round every crown", () => {
     const inst = shellInstances(plants(), FAMILIES);
     expect(inst.plants).toBe(3);
@@ -74,8 +159,9 @@ describe("a chunk's shell draw", () => {
     const g = mesh.geometry as InstancedBufferGeometry;
     expect(g.isInstancedBufferGeometry).toBe(true);
     expect(g.instanceCount).toBe(inst.count);
-    expect(g.getAttribute("position").count).toBe(vegShell().positions.length / 3);
-    expect(g.getIndex()!.count).toBe(vegShell().triangles * 3);
+    expect([...g.getAttribute("position").array.slice(0, vegShell().positions.length)]).toEqual([...vegShell().positions]);
+    expect(g.drawRange).toEqual({ start: 0, count: vegShell().indices.length });
+    expect([...g.getIndex()!.array.slice(0, g.drawRange.count)]).toEqual([...vegShell().indices]);
     expect(g.getAttribute("iCenter").itemSize).toBe(3);
     expect(g.getAttribute("iShape").itemSize).toBe(4);
     expect(g.getAttribute("iParams").itemSize).toBe(4);
@@ -109,6 +195,12 @@ describe("a chunk's shell draw", () => {
     const otherMat = other.material as typeof material;
     expect(material.uniforms.uVegBough).toBe(shared.uVegBough);
     expect(otherMat.uniforms.uVegBough).toBe(shared.uVegBough);
+    const shoots = material.uniforms.tVegShoots.value;
+    expect(otherMat.uniforms.tVegShoots.value).toBe(shoots);
+    expect(shoots.generateMipmaps).toBe(true);
+    expect(shoots.minFilter).toBe(LinearMipmapLinearFilter);
+    expect(shoots.wrapS).toBe(RepeatWrapping);
+    expect(shoots.wrapT).toBe(RepeatWrapping);
     expect(material.uniforms.uVegBough.value.toArray()).toEqual([VEG_LOOK.boughs.bump, VEG_LOOK.boughs.dark, VEG_LOOK.boughs.near, 0]);
     expect(material.fragmentShader).toContain("uniform vec4 uVegBough;");
     shared.uVegBough.value.set(0.6, 0.7, 0.5, 0);
@@ -121,7 +213,7 @@ describe("a chunk's shell draw", () => {
     expect(hits).toEqual([]);
     const root = new Group();
     root.add(mesh);
-    disposeShellMesh(mesh);
+    disposeShellMeshes([mesh]);
     expect(mesh.parent).toBeNull();
   });
 });
@@ -222,7 +314,7 @@ describe("a chunk's trunk draw", () => {
     const root = new Group();
     root.add(shells, mesh);
     expect(liveCasters([root])).toEqual([]);
-    disposeShellMesh(mesh);
+    disposeShellMeshes([mesh]);
     expect(mesh.parent).toBeNull();
     expect(shells.parent).toBe(root);
   });

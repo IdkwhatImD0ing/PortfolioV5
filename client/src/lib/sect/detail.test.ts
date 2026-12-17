@@ -34,6 +34,7 @@ import {
   rockMidTexel,
   rockScanUv,
   sheenFactor,
+  STONE_RELIEF_GLSL,
   tileCourseFactor,
   tileMeans,
   weatherApplyGlsl,
@@ -159,7 +160,7 @@ describe("detail GLSL", () => {
     // Still six reads: the band comes from the first three (.rb), the larger three are the fine layer's only.
     expect(count(g, "textureGrad( tSectDetail")).toBe(6);
     expect(count(g, "textureGrad( tSectDetail, d")).toBe(3);
-    expect(count(g, ").rb;")).toBe(3);
+    expect(count(g.slice(g.indexOf("vec2 sectRockDetail(")), ").rb;")).toBe(3);
     expect(g).toContain(glslFloat(1 / DETAIL_TILE_M.rock));
     // Softer than the first 6, so the pattern jumps less at each triangle edge.
     expect(DETAIL_LOOK.sharpness).toBe(3);
@@ -201,6 +202,9 @@ describe("detail GLSL", () => {
     const ground = detailGlsl("ground");
     beforeBranch(rock, "vec2 sectRockDetail( vec3 p, bool fine, bool mid )", "if ( !fine && !mid ) return vec2( 0.5 );");
     beforeBranch(rock, "float sectRockPatch( vec3 p, bool on )", "if ( !on ) return 1.0;", "textureLod(");
+    beforeBranch(rock, "vec3 sectGroundLayers(", "if ( moss <= 0.0 || uSectGroundLayers <= 0.0 ) return col;");
+    // The moss branch must also avoid implicit derivatives inside the helper it calls.
+    expect(rock).not.toContain("texture2D( tSectGroundNoise");
     beforeBranch(ground, "float sectDetail( vec3 p, bool on )", "if ( !on ) return 0.5;");
     beforeBranch(ground, "float sectSheen(", "if ( f <= 0.0 ) return 1.0;");
     beforeBranch(ground, "vec3 sectGroundLayers(", "if ( sectCf > 0.0 )", "sectClump( p, sectW, sectGa, sectGb )");
@@ -255,7 +259,13 @@ describe("detail GLSL", () => {
       expect(a).toContain(`smoothstep( ${glslFloat(k.fadeNear)}, ${glslFloat(k.fadeFar)}`);
       expect(a).toContain("uSectDetailOn");
       expect(a).toContain("sectGroundLayers( diffuseColor.rgb, vSectWorld");
-      expect(a).not.toMatch(/\bif\b/);
+      if (kind === "ground") expect(a).not.toMatch(/\bif\b/);
+      else {
+        const far = a.split("if ( sectRf > 0.0 ) {")[1].split("}")[0];
+        expect(far).toContain("sectRockFar( vSectWorld )");
+        expect(far).toContain("sectRockStreak( vSectWorld )");
+        expect(far).not.toMatch(/dFd[xy]|fwidth|texture2D/);
+      }
     }
   });
 
@@ -829,6 +839,20 @@ describe("tiles (roof courses)", () => {
     expect(m.crest).toBeCloseTo(0.14, 3);
     expect(m.lip).toBeGreaterThan(0.1);
   });
+
+  it("varies the glaze per fired tile without shifting a roof's average or tinting distant pixels", () => {
+    const g = detailGlsl("tiles");
+    expect(g).toContain("floor( q + vec2( 0.5, 0.0 ) )");
+    expect(g).toContain("seed += dot( seed, seed.yxz + 33.33 );");
+    expect(g).toContain(`( fract( ( seed.x + seed.y ) * seed.z ) - 0.5 ) * ${glslFloat(2 * t.kiln)}`);
+    expect(g).toContain("1.0 - smoothstep( 0.18, 0.48, max( w.x, w.y ) )");
+    let mean = 0;
+    for (let u = -64; u < 64; u++) {
+      for (let v = 0; v < 64; v++) mean += (sectHash3(u, v)[0] - 0.5) * 2 * t.kiln;
+    }
+    expect(t.kiln).toBeLessThan(1);
+    expect(Math.abs(mean / (128 * 64))).toBeLessThan(0.004);
+  });
 });
 
 describe("the range look's detail layers (range-look.ts)", () => {
@@ -872,16 +896,45 @@ describe("the range look's detail layers (range-look.ts)", () => {
   });
 });
 
+describe("directional cliff relief", () => {
+  it("samples both sides of the same point at the same explicit mip level", () => {
+    expect(count(STONE_RELIEF_GLSL, "textureLod(")).toBe(2);
+    for (const op of ["+", "-"]) expect(STONE_RELIEF_GLSL).toContain(`textureLod( scan, uv ${op} stepUv, level ).rb`);
+    expect(STONE_RELIEF_GLSL).toContain("lowSide.y - highSide.y");
+    expect(STONE_RELIEF_GLSL).toContain("0.5 * ( lowSide + highSide ) - 0.5");
+    expect(STONE_RELIEF_GLSL).not.toMatch(/dFd[xy]|fwidth|texture2D/);
+    expect(count(detailGlsl("rock"), STONE_RELIEF_GLSL)).toBe(1);
+    for (const other of ["tiles", "paving", "ground"] as const) expect(detailGlsl(other)).not.toContain("sectStoneCut");
+  });
+
+  it("limits the additional reads to two projected pairs and skips faded or mossy faces", () => {
+    const near = detailGlsl("rock").split("float sectStoneFace(")[1].split("\n}")[0];
+    expect(count(near, "sectStonePair( tSectDetail")).toBe(2);
+    expect(near).toContain("key - n * dot( n, key )");
+    expect(near).not.toMatch(/dFd[xy]|fwidth|texture2D/);
+    const apply = detailApplyGlsl("rock");
+    expect(apply).toMatch(/sectRake = sectBk .*sectPixel.*uSectDetailOn/);
+    expect(apply).toMatch(/if \( sectRake > 0\.0 \).*sectStoneFace/);
+  });
+});
+
 describe("far spires (the backdrop's far set and the areas' stand-ins)", () => {
   const rock = detailApplyGlsl("rock");
   const fs = DETAIL_LOOK.rockFarSet;
 
-  it("reads the far rock layer again at the size of a spire, with flutes, strata and ledges, and no fade", () => {
+  it("breaks up distant flutes and strata with the filtered cliff scan, including tall ridges", () => {
     expect(rock).toContain("#ifdef SECT_FAR_SET");
     expect(rock).toContain(`sectRockFar( vSectWorld * ${glslFloat(fs.scale)} ) * ${glslFloat(fs.gain)}`);
     expect(rock).toContain(`vec3( ${glslFloat(fs.flute)}, ${glslFloat(fs.flute * fs.fluteY)}, ${glslFloat(fs.flute)} )`);
-    expect(rock).toContain(`sectRockFar( vSectWorld + 41.0 ) * ${glslFloat(fs.fine)}`);
-    expect(rock).toContain(`sin( vSectWorld.y * ${glslFloat((2 * Math.PI) / fs.ledgeM)}`);
+    expect(rock).toContain("sectSpireScan( vSectWorld )");
+    const far = detailGlsl("rock").split("float sectSpireScan(")[1].split("#endif")[0];
+    expect(count(far, "sectStonePair( tSectDetail")).toBe(2);
+    expect(far).toContain("sectStoneCut( stone )");
+    expect(far).toContain("textureSize( tSectDetail, 0 )");
+    expect(far).toContain(`vec2( ${glslFloat(1 / fs.scan.widthM)}, ${glslFloat(1 / fs.scan.heightM)} )`);
+    expect(far).toContain("* sectSpireScale;");
+    expect(far).toContain("log2( max( 1.0, footprint * texels * texels ) )");
+    expect(count(rock.split("#ifdef SECT_FAR_SET")[1].split("#endif")[0], "sectRockFar(")).toBe(2);
     // Squeezed along the height: flutes run up and down.
     expect(fs.fluteY).toBeLessThan(0.3);
     // Not on canopy or moss.
@@ -893,6 +946,7 @@ describe("far spires (the backdrop's far set and the areas' stand-ins)", () => {
     expect(rock.indexOf("vec3 sectOrig = diffuseColor.rgb;")).toBeGreaterThan(0);
     expect(rock.indexOf("vec3 sectOrig = diffuseColor.rgb;")).toBeLessThan(rock.indexOf("sectRockDetail( vSectWorld"));
     expect(rock).toContain("#ifdef SECT_STANDIN");
+    expect(rock).toContain("sectGrey = max( sectGrey, sectSlope");
     expect(rock).toContain("diffuseColor.rgb = mix( sectOrig, diffuseColor.rgb, max( sectWarm, sectGrey ) );");
     const g = fs.standIn;
     for (const pair of [g.greenOverRed, g.sat, g.white, g.flat, g.shade, g.steep]) expect(pair[0]).toBeLessThan(pair[1]);
@@ -1096,7 +1150,7 @@ describe("the rock photo's middle band (detail.webp B, read where the bake read 
   it("reads past the fine layer only while the band is on, and keeps every derivative before the branch", () => {
     expect(a).toContain("vec2 sectRd = sectRockDetail( vSectWorld, sectDf > 0.0, sectDm != 0.0 );");
     expect(a.indexOf("float sectDm =")).toBeLessThan(a.indexOf("sectRockDetail("));
-    expect(a).not.toMatch(/\bif\b/);
+    expect(a.slice(0, a.indexOf("float sectRf ="))).not.toMatch(/\bif\b/);
   });
 
   it("takes its gain from a uniform (no recompile to tune it); the fades are compiled in", () => {
@@ -1159,7 +1213,7 @@ describe("the rock photo's middle band (detail.webp B, read where the bake read 
       "float sectDb =",
       "vec2 sectRd = sectRockDetail(",
       "diffuseColor.rgb *= exp2( ( sectRd.x - 0.5 )",
-      "diffuseColor.rgb = mix( diffuseColor.rgb, sectGroundLayers( diffuseColor.rgb, vSectWorld, sectDv / sectDd, sectDd ), sectGr );",
+      "diffuseColor.rgb = mix( diffuseColor.rgb, sectGroundLayers( diffuseColor.rgb, vSectWorld, sectDv / sectDd, sectDd, sectGr ), sectGr );",
       "float sectRf =",
     ].map((s) => a.indexOf(s));
     for (const at of order) expect(at).toBeGreaterThan(0);
@@ -1452,14 +1506,17 @@ describe("rock beds (level bedding on steep faces)", () => {
     const close = a.indexOf("#endif", open);
     expect(open).toBeGreaterThan(0);
     const block = a.slice(open, close);
-    expect(block).toContain("diffuseColor.rgb *= mix( 1.0, sectRockBeds( vSectWorld, fwidth( vSectWorld.y ) ), sectBk );");
+    expect(block).toContain("float sectBedPixel = fwidth( vSectWorld.y );");
+    expect(block).toContain("if ( sectBk > 0.0 ) diffuseColor.rgb *= mix( 1.0, sectRockBeds( vSectWorld, sectBedPixel ), sectBk );");
     expect(block).toContain(
       `float sectBk = ( 1.0 - smoothstep( ${glslFloat(b.steep[0])}, ${glslFloat(b.steep[1])}, abs( sectBn.y ) ) ) * ( 1.0 - sectGr ) * uSectRockFar;`,
     );
     expect(block).toContain("cross( dFdx( vSectWorld ), dFdy( vSectWorld ) )");
-    // No other preprocessor branch inside it, and no runtime branch (it takes derivatives).
+    // Keep all derivatives ahead of the branch that skips the filtered samples.
     expect(block.slice(1)).not.toContain("#if");
-    expect(block).not.toMatch(/\bif\b/);
+    const firstBranch = block.search(/\bif\b/);
+    expect(firstBranch).toBeGreaterThan(block.indexOf("float sectPixel ="));
+    expect(block.slice(firstBranch)).not.toMatch(/dFd[xy]|fwidth|texture2D/);
     // The far set's own block has none.
     const far = a.slice(a.indexOf("#ifdef SECT_FAR_SET"));
     expect(far.slice(0, far.indexOf("#endif"))).not.toContain("sectRockBeds");
@@ -1501,29 +1558,33 @@ describe("weathering (baked surfaces with no detail class)", () => {
   it("declares its texture and switch, and defines nothing a detail class defines", () => {
     expect(count(g, "uniform sampler2D tSectGroundNoise;")).toBe(1);
     expect(count(g, "uniform float uSectWeather;")).toBe(1);
-    expect(count(g, "uniform ")).toBe(2);
-    expect(count(g, "float sectWnoise( vec3 x )")).toBe(1);
+    expect(count(g, "uniform sampler2D tSectDetail;")).toBe(1);
+    expect(count(g, "uniform float uSectDetailOn;")).toBe(1);
+    expect(count(g, "uniform vec3 uSectSun;")).toBe(1);
+    expect(count(g, "uniform vec3 uSectPolishSky;")).toBe(1);
+    expect(count(g, "uniform ")).toBe(6);
     expect(count(g, "vec3 sectWeather( vec3 col, vec3 p, float dist )")).toBe(1);
     const defined = (src: string) => [...src.matchAll(/^(?:float|vec[234]) (\w+)\(/gm)].map((m) => m[1]);
-    expect(defined(g)).toEqual(["sectWnoise", "sectWeather"]);
-    // The texture is the one name it shares with the detail classes (a material never has both).
+    expect(defined(g)).toEqual(["sectWeather"]);
     for (const kind of ["rock", "ground", "paving", "tiles"] as const) {
       for (const name of defined(g)) expect(detailGlsl(kind), `${kind} ${name}`).not.toContain(name);
     }
   });
 
-  it("reads the noise's top level with no branch, and takes its derivatives at the top", () => {
+  it("takes derivatives before the fades, skips distant layers, and filters the projected grain", () => {
     // Six reads of the smooth fields (the coarse one from three sides, the fine one from one, the
-    // streaks from the two upright sides) and one in sectWnoise (the grain).
-    expect(count(g, "textureLod( tSectGroundNoise")).toBe(7);
+    // streaks from the two upright sides) and one read of the preloaded detail scan.
+    expect(count(g, "textureLod( tSectGroundNoise")).toBe(6);
     expect(count(g, "textureLod( tSectGroundNoise, q * ")).toBe(1);
-    expect(count(g, "sectWnoise( p")).toBe(1);
+    expect(count(g, "textureGrad( tSectDetail")).toBe(1);
     expect(g).not.toContain("texture2D");
-    expect(g).not.toMatch(/\bif\b/);
-    // The grain's lattice is the far rock layer's sectNoise3's.
-    expect(g).toContain(`vec2( ${glslFloat(DETAIL_NOISE.ground.offset[0])}, ${glslFloat(DETAIL_NOISE.ground.offset[1])} ) * i.y`);
-    const body = g.slice(g.indexOf("vec3 sectWeather("));
-    expect(body.indexOf("vec3 n = cross( dFdx( p ), dFdy( p ) );")).toBeGreaterThan(0);
+    const branch = g.indexOf("if ( dist >=");
+    expect(branch).toBeGreaterThan(g.indexOf("vec3 dx = dFdx( p );"));
+    expect(branch).toBeGreaterThan(g.indexOf("vec3 dy = dFdy( p );"));
+    expect(branch).toBeLessThan(g.indexOf("textureLod("));
+    expect(g).toContain("if ( uSectDetailOn > 0.0 )");
+    expect(g).toContain("qx * scale, qy * scale ).rb - 0.5 ) * uSectDetailOn;");
+    expect(g).toContain("k /= max( k.x + k.y + k.z, 1e-6 )");
     expect(count(g, "dFdx(")).toBe(1);
     expect(count(g, "dFdy(")).toBe(1);
     expect(g).not.toContain("fwidth");
@@ -1534,7 +1595,7 @@ describe("weathering (baked surfaces with no detail class)", () => {
     // The three views weighted by the way the face looks: the fourth power of the normal, summing to 1.
     expect(g).toContain("vec3 k = n * n;");
     expect(g).toContain("k *= k;");
-    expect(g).toContain("k /= k.x + k.y + k.z;");
+    expect(g).toContain("k /= max( k.x + k.y + k.z, 1e-6 );");
     // The coarse field's two channels (tone, and where streaks run): from above, and from the two upright sides.
     expect(count(g, ", 0.0 ).ba * k.")).toBe(3);
     for (const [view, weight] of [
@@ -1548,7 +1609,7 @@ describe("weathering (baked surfaces with no detail class)", () => {
     }
     // The fine one's A from the one view the face looks along most.
     expect(g).toContain("vec2 q = k.y > max( k.x, k.z ) ? p.xz : k.x > k.z ? p.zy : p.xy;");
-    expect(g).toMatch(/float b = textureLod\( tSectGroundNoise, q \* [^;]*\)\.a;/);
+    expect(g).toMatch(/if \( dist < [\d.]+ \) b = textureLod\( tSectGroundNoise, q \* [^;]*\)\.a;/);
     // The streaks from the two upright sides only, by their share of the two.
     expect(g).toContain("* k.x + textureLod( tSectGroundNoise, p.xy * sk + vec2( 0.67, 0.53 ), 0.0 ).b * k.z ) / max( k.x + k.z, 1e-4 );");
   });
@@ -1597,9 +1658,13 @@ describe("weathering (baked surfaces with no detail class)", () => {
       `float streak = smoothstep( ${glslFloat(st.lo)}, ${glslFloat(st.hi)}, s ) * smoothstep( 0.3, 0.7, a.y ) * wall * show`,
       `* mix( 1.0, ${glslFloat(st.pale)}, smoothstep( 0.45, 0.8, lum ) ) * ( 1.0 - smoothstep( ${glslFloat(st.fadeNear)}, ${glslFloat(st.fadeFar)}, dist ) );`,
       `col = mix( col, col * vec3( ${glslFloat(st.tint[0])}, ${glslFloat(st.tint[1])}, ${glslFloat(st.tint[2])} ), streak );`,
-      glslFloat(1 / w.grain.sizeM),
+      glslFloat(1 / w.grain.tileM),
+      glslFloat(1 / w.grain.stretch),
       `smoothstep( ${glslFloat(w.grain.fadeNear)}, ${glslFloat(w.grain.fadeFar)}, dist )`,
-      `g * ${glslFloat(2 * w.grain.amount)} * show`,
+      `g * ${glslFloat(w.grain.amount)} * nearW`,
+      `vec2( ${glslFloat(w.masonry.widthM)}, ${glslFloat(w.masonry.heightM)} )`,
+      "float edge = pow( 1.0 - nv, 3.0 )",
+      "col = mix( col, uSectPolishSky, clamp( coat, 0.0, 0.33 ) );",
       `mix( 1.0, ${glslFloat(w.paint)}, smoothstep( 0.35, 0.7, sat ) ) * mix( ${glslFloat(w.darkFloor)}, 1.0, smoothstep( 0.02, 0.2, lum ) ) * uSectWeather`,
     ]) {
       expect(g, s).toContain(s);
@@ -1627,10 +1692,10 @@ describe("weathering (baked surfaces with no detail class)", () => {
     expect(show([0.8, 0.25, 0.1])).toBeCloseTo(w.paint, 12);
     expect(show([0.004, 0.004, 0.004])).toBeCloseTo(w.darkFloor, 12);
     // Mirror of the factor on one channel with tint k, up close on a wall of luminance 0.3: field reads
-    // a (coarse B), ay (coarse A), b (fine A), s (streak B) and the grain's gn, all 0..1.
+    // a (coarse B), ay (coarse A), b (fine A), s (streak B) and rescaled scan grain, all 0..1.
     const factor = (a: number, ay: number, b: number, s: number, gn: number, k: number, sh: number) => {
       const patch = 1 + ((a - 0.5) * 1.3 + (b - 0.5) * 0.7) * w.patch * sh;
-      return patch * (1 + (k - 1) * streakWeight(s, ay, 0, 0.3, sh, 0)) * (1 + (gn - 0.5) * 2 * w.grain.amount * sh);
+      return patch * (1 + (k - 1) * streakWeight(s, ay, 0, 0.3, sh, 0)) * (1 + (gn - 0.5) * 1.5 * w.grain.amount * sh);
     };
     const tint = Math.min(...w.streak.tint);
     const reads = [0, 0.5, 1];
@@ -1689,5 +1754,21 @@ describe("weathering (baked surfaces with no detail class)", () => {
     expect(a.split("\n")).toHaveLength(1);
     expect(a).toMatch(/^ {2}if \( max\( diffuse\.r, max\( diffuse\.g, diffuse\.b \) \) <= 1\.001 \) diffuseColor\.rgb = sectWeather\( /);
     expect(a).toContain("sectWeather( diffuseColor.rgb, vSectWorld, length( vSectWorld - cameraPosition ) )");
+  });
+
+  it("recesses masonry joints only where the surface and pixel can resolve them", () => {
+    expect(g).toContain("block.x += mod( floor( block.y ), 2.0 ) * 0.5;");
+    expect(g).toContain("bevel / ( bevel + 0.5 * pixel )");
+    expect(g).toContain("1.0 - smoothstep( 0.25, 0.6, max( pixel.x, pixel.y ) )");
+    const joint = (pixel: number, grain: number) => {
+      const bevel = w.masonry.bevelM * (1 - grain);
+      return (bevel / (bevel + 0.5 * pixel)) * (1 - smooth(0.25, 0.6, pixel));
+    };
+    for (const grain of [-0.5, 0, 0.5]) {
+      expect(joint(0, grain)).toBe(1);
+      expect(joint(0.15, grain)).toBeGreaterThan(joint(0.3, grain));
+      expect(joint(0.6, grain)).toBe(0);
+      expect(1 - (0.12 + w.masonry.shade) * joint(0, grain)).toBeGreaterThan(0);
+    }
   });
 });

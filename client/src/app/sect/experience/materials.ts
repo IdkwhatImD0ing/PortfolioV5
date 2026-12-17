@@ -42,6 +42,7 @@ import {
   type Object3D,
 } from "three";
 import { WorkerBitmapLoader } from "./bitmap-decode";
+import { nearLeavesGlsl, SHOOT_SIZE, shootTile } from "@/lib/sect/veg-leaves";
 import { cardAlphaKind, cardAlphaMapGlsl, cardAlphaTestGlsl, cardFarCutGlsl, cardRimGlsl, cardSpriteBoostGlsl, cardTwigApplyGlsl, cardViewFadeGlsl, isCutoutCard } from "@/lib/sect/card-shading";
 import {
   DETAIL_LOOK,
@@ -73,10 +74,11 @@ import {
 } from "@/lib/sect/glsl";
 import { createLookData } from "@/lib/sect/look-gpu";
 import { heartMirrorGlsl, MIRROR_PART } from "@/lib/sect/heart-mirror";
-import { liveApplyGlsl, liveAtlasOf, liveClassOf, liveParsGlsl, liveSheenGlsl, liveSurfaceNormalGlsl, type LiveClass } from "@/lib/sect/live";
+import { lanternBounceGlsl, liveApplyGlsl, liveAtlasOf, liveClassOf, liveParsGlsl, liveSheenGlsl, liveSurfaceNormalGlsl, type LiveClass } from "@/lib/sect/live";
 import { gradeGlsl, SECT_LOOK, treeLiftGlsl, treeShadeGlsl, unitTint, type SectLook } from "@/lib/sect/look";
 import { FRAME_LOOK, starsGlsl, type FrameLook } from "@/lib/sect/looks";
 import { SUNSET_PULL, SUNSET_PULL_APPLY, sunsetPullChunk, sunsetPullData, sunsetPullGlsl, type PullChunk } from "@/lib/sect/night-bake";
+import { sandstone } from "./sandstone";
 import { clumpField, groundNoise, tilingNoise } from "@/lib/sect/noise";
 import {
   CARD_RANGE_MARGIN,
@@ -433,18 +435,18 @@ vec3 sectEnvSky( vec3 d, float blur ) {
   // Far ridges, their height wandering with the bearing; paler (hazier) toward their feet.
   float ridge = 0.045 + 0.028 * sin( az * 3.0 + 1.3 ) * sin( az * 7.0 + 0.4 ) + 0.016 * sin( az * 17.0 + 2.1 ) + 0.006 * sin( az * 43.0 );
   vec3 mtn = uSectEnvMountains * ( hl / max( dot( uSectEnvMountains, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-4 ) );
-  col = mix( col, mix( mtn * 0.7, haze, 0.3 + 0.45 * smoothstep( ridge, -0.03, d.y ) ), 1.0 - smoothstep( ridge - soft, ridge + soft, d.y ) );
+  col = mix( col, mix( mtn * 0.7, haze, 0.75 - 0.45 * smoothstep( -0.03, ridge, d.y ) ), 1.0 - smoothstep( ridge - soft, ridge + soft, d.y ) );
   // Nearer peaks: the forested pillars round every terrace, dark, rising well above the far ridge
   // here and there with gaps between.
   float pw = sin( az * 5.0 + 0.7 ) * sin( az * 11.0 + 2.3 ) + 0.45 * sin( az * 23.0 + 1.1 ) + 0.3 * sin( az * 61.0 + 0.2 );
   float pillar = 0.13 * pow( max( pw, 0.0 ), 0.6 ) + 0.012 * sin( az * 97.0 ) - 0.012;
   col = mix( col, mix( uSectEnvGround * 1.1, haze * 0.8, 0.32 ), 1.0 - smoothstep( pillar - soft, pillar + soft, d.y ) );
   // Below the horizon: the ground at hand, dim.
-  return mix( col, uSectEnvGround, smoothstep( -0.02, -0.2, d.y ) );
+  return mix( uSectEnvGround, col, smoothstep( -0.2, -0.02, d.y ) );
 }
 // The sun seen in a surface of roughness rough (0 polished .. 1 matte): a hot core and a broad sheen.
 vec3 sectEnvSun( vec3 r, float rough ) {
-  float c = max( dot( r, uSectEnvSunDir ), 0.0 );
+  float c = clamp( dot( r, uSectEnvSunDir ), 0.0, 1.0 );
   float p = mix( 2400.0, 30.0, rough );
   return uSectEnvSunColor * ( pow( c, p ) * mix( 24.0, 1.2, rough ) + pow( c, 2.0 + p * 0.015 ) * 0.22 );
 }
@@ -505,12 +507,41 @@ export function isNearTreeMaterial(mat: Material): boolean {
   return /^trees\.(mesh|needle)\./i.test(mat.name);
 }
 
+/** Shared by baked near trees and instanced crowns, retained across quality changes. */
+let shoots: DataTexture | undefined;
+export function shootTexture(): DataTexture {
+  if (!shoots) {
+    shoots = new DataTexture(shootTile(), SHOOT_SIZE, SHOOT_SIZE);
+    shoots.wrapS = shoots.wrapT = RepeatWrapping;
+    shoots.magFilter = LinearFilter;
+    shoots.minFilter = LinearMipmapLinearFilter;
+    shoots.generateMipmaps = true;
+    shoots.needsUpdate = true;
+  }
+  return shoots;
+}
+
 /** The far tree cards (trees.cards.<area>): their shade matches the near pines' (look.ts trees.shade). */
 export function isTreeCardMaterial(mat: Material): boolean {
   return /^trees\.cards\./i.test(mat.name);
 }
 
 const LUMA_GLSL = "vec3( 0.2126, 0.7152, 0.0722 )";
+
+// The forge's relics orbit as rigid bodies. Keep the finish in their own space, in
+// metres after the glTF node's scale decodes its quantised vertex positions. Project
+// obliquely so a flat vertical blade has grain on its narrow bevels as well as its face.
+const FORGE_VERTEX = /* glsl */ `
+  vec3 localMetal = transformed * vec3( length( modelMatrix[0].xyz ), length( modelMatrix[1].xyz ), length( modelMatrix[2].xyz ) );
+  vSectForgeUv = vec2( localMetal.x + localMetal.z * 0.73, localMetal.y + localMetal.z * 0.17 );
+`;
+const FORGE_FINISH = /* glsl */ `
+    // The same mipmapped noise tile as the cloud sea. Long, fine polishing marks
+    // over slower variations in the oxide layer. Let both go before a glint flickers.
+    float polish = texture2D( tSectForge, vSectForgeUv * vec2( 1.83, 0.18 ) ).r;
+    float tarnish = texture2D( tSectForge, vSectForgeUv * vec2( 0.23, 0.11 ) + vec2( 0.31, 0.76 ) ).r;
+    float wear = ( polish * 0.68 + tarnish * 0.32 - 0.5 ) * ( 1.0 - smoothstep( 40.0, 156.0, length( vSectWorld - cameraPosition ) ) );
+`;
 
 /**
  * Before <opaque_fragment> in a baked material of reflective class `kind`: the flat face normal (the
@@ -526,7 +557,8 @@ export function surfaceGlsl(kind: SectSurface, s: SectLook["surfaces"] = SECT_LO
   const f = glslFloat;
   const head = /* glsl */ `
   {
-    vec3 sN = normalize( cross( dFdx( vSectWorld ), dFdy( vSectWorld ) ) );
+    vec3 sN = cross( dFdx( vSectWorld ), dFdy( vSectWorld ) );
+    sN *= inversesqrt( max( dot( sN, sN ), 1e-30 ) );
     vec3 sV = normalize( vSectWorld - cameraPosition );
     if ( dot( sN, sV ) > 0.0 ) sN = - sN;${live && kind !== "metal" && kind !== "iron" ? liveSurfaceNormalGlsl() : ""}
     vec3 sR = reflect( sV, sN );
@@ -580,15 +612,17 @@ export function surfaceGlsl(kind: SectSurface, s: SectLook["surfaces"] = SECT_LO
     }`;
   } else if (kind === "metal") {
     const m = s.metal;
-    body = /* glsl */ `
+    body = /* glsl */ `${FORGE_FINISH}
     // The texel's hue tints the reflectance (gold trim gold, steel grey).
     vec3 sF0 = clamp( mix( vec3( 1.0 ), sectTexel / max( sLum, 1e-4 ), 0.85 ) * ${f(m.f0)}, 0.0, 1.0 );
     vec3 sF = sF0 + ( 1.0 - sF0 ) * sF5;
     // Metal baked dark sits in shade or is dark iron: it sees (and shows) less of the sky.
-    outgoingLight = outgoingLight * ${f(m.diffuse)} + sF * ( sectEnvSky( sR, ${f(m.rough)} ) * sOcc * sOcc + sectEnvSun( sR, ${f(m.rough)} ) * sLit );`;
+    float sRough = clamp( ${f(m.rough)} - wear * 0.36, 0.07, 0.46 );
+    vec3 sky = sectEnvSky( sR, sRough ) * sOcc * sOcc + sectEnvSun( sR, sRough ) * sLit;
+    outgoingLight = outgoingLight * ${f(m.diffuse)} + sF * sky * ( 1.0 + 0.8 * wear );`;
   } else if (kind === "iron") {
     const i = s.iron;
-    body = /* glsl */ `
+    body = /* glsl */ `${FORGE_FINISH}
     // Black iron, dull: the bake's light as the shape only (its hue is the grade's slate), pressed
     // to near-black and leaned dark red; a rough oxide's faint sheen of the sky and the sun on top,
     // reddening where the faces turn away (the rounded edges glint dark red against the cliff).
@@ -596,6 +630,8 @@ export function surfaceGlsl(kind: SectSurface, s: SectLook["surfaces"] = SECT_LO
     vec3 iCol = mix( vec3( iL ), iL * ${glslVec3(unitTint(i.color))}, ${f(i.warmth)} );
     float iF = ${f(i.f0)} + ${f(i.grazing - i.f0)} * sF5;
     vec3 iSheen = iF * ( sectEnvSky( sR, ${f(i.rough)} ) * sOcc * sOcc + sectEnvSun( sR, ${f(i.rough)} ) * sLit );
+    iCol *= 1.0 + wear * 0.88;
+    iSheen *= 1.0 + wear * 1.6;
     outgoingLight = iCol + iSheen * mix( vec3( 1.0 ), ${glslVec3(unitTint(i.glint.color))}, ${f(i.glint.amount)} * sF5 );`;
   } else {
     const g = s.glaze;
@@ -751,6 +787,7 @@ const LIVE_APPLY_TILES = liveApplyGlsl(true);
 // For a paving material: the same, with the slabs' relief (their slab coordinates are vSectUv1).
 const LIVE_APPLY_PAVING = liveApplyGlsl(false, true);
 const LIVE_SHEEN = liveSheenGlsl();
+const LANTERN_GLSL = { gate: lanternBounceGlsl("gate"), summit: lanternBounceGlsl("summit") };
 
 export interface PatchOptions {
   /** Apply the AgX Punchy curve to a lit (MeshStandardMaterial) material. */
@@ -765,7 +802,7 @@ export interface PatchOptions {
    * Weathering (lib/sect/detail.ts weatherGlsl) on a baked material with no detail or reflective
    * class. prepareBakedMaterial sets it on the tiers that have the detail layers.
    */
-  weather?: boolean;
+  weather?: DetailUniforms | null;
 }
 
 /**
@@ -1031,6 +1068,8 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   const detail = grade ? opts.detail : undefined;
   const wet = grade && !isCutoutCard(mat.userData) && !((mat as MeshBasicMaterial).alphaTest > 0);
   const tree = grade && isNearTreeMaterial(mat);
+  const craftPines = wet && /^baked\.craft\.(?!arena$|summit$)[^.]+$/i.test(mat.name);
+  const canopy = craftPines || (tree && wet && /^trees\.mesh\./i.test(mat.name));
   // The far tree cards take the same shade as the near pines beside them (not the lift).
   const shade = tree || (grade && isTreeCardMaterial(mat));
   // The range look (lib/sect/range-look.ts): its foliage grade on every tree material, its rock and
@@ -1044,7 +1083,7 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   // mirror), which is read when the shader compiles, like the class itself.
   const weatherBase =
     grade &&
-    opts.weather === true &&
+    opts.weather != null &&
     surfaceClass === null &&
     !water &&
     !hl &&
@@ -1056,9 +1095,14 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   const rock = surfaceClass === "rock";
   const ground = surfaceClass === "ground";
   const range = foliage || rock || ground;
+  // Only these two old architecture atlases border the new pendants. At the
+  // gate the lit faces are all on the hotspot's timber and metal, well above
+  // the paving. The new vertex-coloured fittings already have their own bake.
+  const atlas = grade && !water && !range && mat.userData?.sectSway !== true && isLiveCandidate(mat) ? liveAtlasOf(mat.name) : null;
+  const lamps = atlas === "gate_A0" && hl && surfaceClass === null ? "gate" : atlas === "summit_A0" ? "summit" : null;
   const key = `sect|${lit ? `agx${opts.exposure.toFixed(3)}` : "flat"}|${grade ? "grade" : ""}|${hl ? "hl" : ""}|${water ? "water" : ""}|${
     detail ? `detail-${detail.kind}-${detailProgramKey(detail.kind)}` : ""
-  }${wet ? "|wet" : ""}${tree ? "|tree" : ""}${shade ? "|shade" : ""}${range ? `|range-${rock ? "rock" : ground ? "ground" : "foliage"}-${RANGE_KEY}` : ""}`;
+  }${lamps ? `|silk-${LANTERN_KEY[lamps]}` : ""}${wet ? "|wet" : ""}${tree ? "|tree" : ""}${shade ? "|shade" : ""}${range ? `|range-${rock ? "rock" : ground ? "ground" : "foliage"}-${RANGE_KEY}` : ""}`;
   const hover = new Color(SECT_LOOK.hover);
   // The reflective class is read when the shader compiles (and by the cache key), so a material
   // tagged after loading picks it up at its next compile (needsUpdate).
@@ -1078,6 +1122,8 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   mat.onBeforeCompile = (shader) => {
     const pull = pullNow();
     const surface = surfaceNow();
+    const metal = surface === "metal" || surface === "iron";
+    const forgeVarying = metal ? "varying vec2 vSectForgeUv;\n" : "";
     const cardGrade = cardGradeNow();
     const live = liveNow();
     const weather = weatherNow();
@@ -1090,14 +1136,18 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     if (water) Object.assign(shader.uniforms, water);
     if (detail) Object.assign(shader.uniforms, detail.uniforms);
     if (wet) Object.assign(shader.uniforms, SECT_WET);
-    if (weather) {
-      shader.uniforms.tSectGroundNoise = { value: getGroundNoiseTexture() };
+    if (weather && opts.weather) {
+      const { tSectGroundNoise, tSectDetail, uSectDetailOn, uSectSun } = opts.weather;
+      Object.assign(shader.uniforms, { tSectGroundNoise, tSectDetail, uSectDetailOn, uSectSun });
       shader.uniforms.uSectWeather = SECT_WEATHER.uSectWeather;
     }
+    if (weather || detail?.kind === "paving") shader.uniforms.uSectPolishSky = SECT_ENV.uSectEnvHorizon;
     if (range) Object.assign(shader.uniforms, SECT_AREAS);
+    if (canopy) shader.uniforms.tVegShoots = { value: shootTexture() };
     // A live material mirrors the sky too (its own sheen, or its reflective class's).
     const env = !!water || !!surface || !!live;
     if (env) Object.assign(shader.uniforms, SECT_ENV);
+    if (metal) shader.uniforms.tSectForge = { value: getNoiseTexture() };
     if (surface === "mirror") Object.assign(shader.uniforms, SECT_MIRROR);
     if (live) Object.assign(shader.uniforms, SECT_LIVE, liveAtlasUniforms(live.atlas), liveClassUniforms(live.cls));
     if (pull) Object.assign(shader.uniforms, SECT_PULL, pullUniforms(pull));
@@ -1110,8 +1160,8 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
       const cardPars = cardGrade ? `varying float vSectRm;\n${rangeMarginGlsl()}` : "";
       const cardMain = cardGrade ? "  vSectRm = sectRangeMargin( vSectWorld );\n" : "";
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", `#include <common>\nvarying vec3 vSectWorld;\n${dv.pars}${cardPars}`)
-        .replace("#include <project_vertex>", `#include <project_vertex>\n${WORLD_VARYING_VERTEX}${dv.main}${cardMain}`);
+        .replace("#include <common>", `#include <common>\nvarying vec3 vSectWorld;\n${forgeVarying}${dv.pars}${cardPars}`)
+        .replace("#include <project_vertex>", `#include <project_vertex>\n${WORLD_VARYING_VERTEX}${metal ? FORGE_VERTEX : ""}${dv.main}${cardMain}`);
     }
     let fs = shader.fragmentShader;
     const header = `${lit ? TONE_HELPERS(opts.exposure) : ""}${grade ? GRADE_GLSL : ""}${water ? WATER_PARS : ""}${
@@ -1120,8 +1170,8 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
       detail ? detailGlsl(detail.kind) : ""
     }${weather ? WEATHER_GLSL : ""}${wet ? WET_GLSL : ""}${tree ? TREE_LIFT_GLSL : ""}${shade ? TREE_SHADE_GLSL : ""}${
       surface === "mirror" ? MIRROR_PARS : ""
-    }${live ? LIVE_PARS : ""}${pull ? PULL_GLSL : ""}`;
-    fs = fs.replace("#include <common>", `#include <common>\n${header}`);
+    }${forgeVarying}${metal ? "uniform sampler2D tSectForge;\n" : ""}${live ? LIVE_PARS : ""}${pull ? PULL_GLSL : ""}${lamps ? LANTERN_GLSL[lamps] : ""}`;
+    fs = fs.replace("#include <common>", `#include <common>\n${header}${canopy ? nearLeavesGlsl(craftPines) : ""}`);
     if (env) fs = fs.replace("#include <fog_pars_fragment>", `#include <fog_pars_fragment>\n${ENV_GLSL}${water ? POND_MIRROR_GLSL : ""}`);
     if (lit) {
       fs = fs.replace(
@@ -1172,6 +1222,7 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
           foliage ? "  sectGraded = sectFoliageRange( sectGraded, sectTexel, sectRw, length( vSectWorld - cameraPosition ) );" : "",
           // Patches of warmer, cooler, darker and lighter crowns (range-look.ts foliage.vary: mixed species, not one clone).
           foliage ? "  sectGraded = sectCanopyVary( sectGraded, sectTexel, vSectWorld, sectRw );" : "",
+          canopy ? "  sectGraded = sectNearLeaves( sectGraded, sectTexel, vSectWorld );" : "",
           // Glow surfaces (material colour > 1) keep a little extra colour, so they read gold /
           // amber / jade rather than white once bloom and the hue-preserving clip are applied.
           "  if ( max( diffuse.r, max( diffuse.g, diffuse.b ) ) > 1.001 ) {",
@@ -1191,6 +1242,7 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
     if (water) fs = fs.replace("#include <opaque_fragment>", `${WATER_FRAGMENT}\n#include <opaque_fragment>`);
     if (surface) fs = fs.replace("#include <opaque_fragment>", `${surfaceGlsl(surface, SECT_LOOK.surfaces, !!live)}\n#include <opaque_fragment>`);
     else if (live) fs = fs.replace("#include <opaque_fragment>", `${LIVE_SHEEN}\n#include <opaque_fragment>`);
+    if (lamps) fs = fs.replace("#include <opaque_fragment>", "outgoingLight = sectLanternBounce( outgoingLight, vSectWorld );\n#include <opaque_fragment>");
     if (hl) {
       // Gold edge glow (Fresnel on the flat face normal) plus a faint warm lift: visible on white
       // marble, where an additive brighten was not.
@@ -1213,7 +1265,7 @@ export function patchMaterial(mat: Material, opts: PatchOptions): void {
   };
   mat.customProgramCacheKey = () => {
     const surface = surfaceNow();
-    const k = cardGradeNow() ? `${key}|cardgrade` : key;
+    const k = cardGradeNow() ? `${key}|cardgrade` : craftPines ? `${key}|craft-pines` : canopy ? `${key}|canopy` : key;
     const ks = surface ? `${k}|surface-${surface}` : weatherNow() ? `${k}|weather-${WEATHER_KEY}` : k;
     const kl = liveNow() ? `${ks}|live-${LIVE_KEY}` : ks;
     return pullNow() ? `${kl}|pull-${PULL_KEY}` : kl;
@@ -1234,6 +1286,7 @@ const GROUND_GRADE = groundGradeStatements();
 const RANGE_KEY = programTag(RANGE_GLSL + FOLIAGE_GLSL + FOLIAGE_GRADE + ROCK_GLSL + ROCK_GRADE + GROUND_GRADE);
 /** A tag of the night-baked stops' pull for the program cache key. */
 const PULL_KEY = programTag(PULL_GLSL + SUNSET_PULL_APPLY);
+const LANTERN_KEY = { gate: programTag(LANTERN_GLSL.gate), summit: programTag(LANTERN_GLSL.summit) };
 /** A tag of the live GLSL for the program cache key (its constants are baked in from LIVE_LOOK). */
 const LIVE_KEY = programTag(LIVE_PARS + LIVE_APPLY + LIVE_APPLY_TILES + LIVE_APPLY_PAVING + LIVE_SHEEN + liveSurfaceNormalGlsl());
 
@@ -1476,6 +1529,63 @@ export interface SkyOptions {
   stars?: boolean;
 }
 
+// Both celestial objects see the same wind field. The disc is a separate
+// transparent draw, so its transmission needs the dome's coordinates too.
+// Premultiplied sky illumination, optical coverage and sun transmission from
+// scripts/cloud-light.mjs. The moon sees the same projected volume as the sky.
+const CUMULUS = {
+  tCumulus: { value: null as Texture | null },
+  uCumulus: { value: 0 },
+};
+
+function ensureCloudLight(): void {
+  if (CUMULUS.tCumulus.value || typeof window === "undefined") return;
+  const tex = new Texture();
+  tex.name = "sect.cumulus";
+  tex.flipY = false;
+  tex.wrapS = RepeatWrapping;
+  CUMULUS.tCumulus.value = tex;
+  const done = (image: ImageBitmap | HTMLImageElement) => {
+    tex.image = image;
+    tex.needsUpdate = true;
+    CUMULUS.uCumulus.value = 1;
+  };
+  const path = "/sect/fx/cumulus.webp";
+  const fail = () => console.warn("[sect] cloud field unavailable, using high wisps only");
+  if (typeof createImageBitmap !== "undefined") {
+    new WorkerBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(path, done, undefined, fail);
+  } else {
+    new ImageLoader().load(path, done, undefined, fail);
+  }
+}
+
+const CLOUD_FIELD = /* glsl */ `
+uniform sampler2D tCumulus;
+uniform float uCumulus;
+vec4 cloudField(vec3 d) {
+  // A drifting high veil, with finer eddies passing across the lower billows.
+  vec2 q = d.xz / (max(d.y, 0.) + .22);
+  q = mat2(.16,-.071,.063,.36) * q + vec2(uTime*.00091,.17);
+  float sweep = texture2D(tNoise, q).r;
+  float fray = texture2D(tNoise, q*7.9 + .31).r;
+  float curl = texture2D(tNoise, q*31.3 + uTime*.0021).r;
+  float strand = smoothstep(.48,.77,.53*sweep + .31*fray + .16*curl);
+  float wisps = strand * smoothstep(.032,.23,d.y);
+  vec3 v = normalize(d + (cameraPosition-vec3(0.,20.,0.)) * max(0., d.y) * .00023);
+  float az = atan(v.z, v.x);
+  vec2 uv = vec2(.5 + az * .159154943 + .000091*uTime, asin(clamp(v.y,-1.,1.)) * .72756545);
+  uv += vec2(fray-.5,curl-.5)*vec2(.00155,.0034);
+  // Keep the azimuth seam out of the mip derivatives.
+  vec2 gx = dFdx(uv), gy = dFdy(uv);
+  gx.x -= floor(gx.x + .5);
+  gy.x -= floor(gy.x + .5);
+  vec3 field = textureGrad(tCumulus, uv, gx, gy).rgb;
+  float cover = smoothstep(.048,.173,d.y) * (1. - smoothstep(.86,.975,v.y));
+  float opacity = clamp(field.g + (.23*fray+.13*curl-.18) * field.g*(1.-field.g)*3.,0.,1.);
+  opacity *= cover * uCumulus * min(1.,.26+1.26*uCoverage);
+  return vec4(clamp(field.rb/max(field.g,.08),0.,1.), opacity, wisps);
+}`;
+
 /**
  * Sky: Blender's clean sky image blended toward the look's painted gradient (peach horizon, rose
  * band, lavender zenith, gold under the sun), layered high clouds with bright sun-side rims, then
@@ -1505,7 +1615,7 @@ export function createSkyMaterial(o: SkyOptions): ShaderMaterial {
   // A look at night has no sun in the sky (nor in the reflections, which share the uniform).
   if (frame.skySun !== 1) env.uSectEnvSunColor.value.multiplyScalar(frame.skySun);
   env.uSectEnvSunDir.value.set(...o.fog.sunDir).normalize();
-  return new ShaderMaterial({
+  const sky = new ShaderMaterial({
     name: "sect.sky",
     side: BackSide,
     depthWrite: false,
@@ -1513,6 +1623,7 @@ export function createSkyMaterial(o: SkyOptions): ShaderMaterial {
     fog: false,
     uniforms: {
       tSky: env.tSectSky,
+      ...CUMULUS,
       uHasSky: env.uSectSkyOn,
       tNoise: { value: getNoiseTexture() },
       uTime: { value: 0 },
@@ -1563,10 +1674,7 @@ uniform vec3 uCloudRim;
 uniform float uCoverage;
 varying vec3 vDir;
 ${fogLibrary(o.fog)}${starsPars}
-float sectSkyNoise( vec2 p ) {
-  return texture2D( tNoise, p ).r * 0.5 + texture2D( tNoise, p * 2.63 + 0.31 ).r * 0.28
-    + texture2D( tNoise, p * 6.9 + 0.67 ).r * 0.14 + texture2D( tNoise, p * 15.3 + 0.13 ).r * 0.08;
-}
+${CLOUD_FIELD}
 void main() {
   vec3 d = normalize( vDir );
   vec3 col;
@@ -1588,31 +1696,19 @@ void main() {
   float od = sectHazeDepth( cameraPosition.y, max( d.y, 0.004 ), 40000.0 ) * SECT_SKY_HAZE;
   vec3 haze = sectHazeColor( uFogColor, d );
   col = mix( col, haze, 1.0 - exp( - od ) );${starsAdd}
-  // Two layers of high cloud on planes far overhead, stretched along one axis, lit from the sun
-  // side: pink and gold bodies, bright rims where an edge faces the sun, sinking into the haze
-  // toward the horizon.
-  if ( d.y > 0.004 ) {
-    vec2 p = d.xz / ( d.y + 0.05 );
-    for ( int k = 0; k < 2; k++ ) {
-      float fk = float( k );
-      vec2 q = vec2( p.x * ( 0.05 - 0.018 * fk ) + p.y * 0.02, p.y * ( 0.12 - 0.04 * fk ) - p.x * 0.015 )
-        + vec2( uTime * ( 0.0006 + 0.0003 * fk ), 0.37 * fk );
-      float n = sectSkyNoise( q );
-      float nl = sectSkyNoise( q + sunH.xz * 0.014 );
-      // The noise sits around 0.5 +- 0.12, so coverage maps to a threshold in that band.
-      float t0 = 0.64 - uCoverage * ( 0.28 - 0.06 * fk );
-      float cov = smoothstep( t0, t0 + 0.12, n );
-      float fade = smoothstep( 0.015, 0.12, d.y ) * ( 1.0 - 0.5 * smoothstep( 0.5, 0.95, d.y ) );
-      float light = clamp( 0.5 + ( n - nl ) * 14.0, 0.0, 1.0 );
-      vec3 lit = mix( uCloudLit, uCloudSunLit, smoothstep( 0.3, 1.0, sunSide ) );
-      vec3 cc = mix( uCloudShade, lit, light );
-      // Thin edges toward the sun catch the light.
-      float edge = cov * ( 1.0 - smoothstep( t0 + 0.02, t0 + 0.1, n ) );
-      cc += uCloudRim * edge * smoothstep( 0.45, 1.0, sunSide ) * 0.8;
-      cc = mix( cc, haze, 0.35 * ( 1.0 - smoothstep( 0.02, 0.3, d.y ) ) );
-      col = mix( col, cc, cov * fade * ( 0.94 - 0.24 * fk ) );
-    }
-  }
+  vec4 clouds = cloudField(d);
+  float veil = clouds.z;
+  vec3 lit = mix(uCloudLit, uCloudSunLit, smoothstep(.08,.89,sunSide));
+  col = mix(col, mix(haze,lit,.64), clouds.w * (.13+.4*uCoverage));
+  // Direct transmission from the western key, with diffuse light reflected
+  // up into the lower surface of each cloud. Keep the lee side cool.
+  float direct = smoothstep(.015,.83,clouds.y);
+  float rim = pow(1.-clouds.z,1.5) * (.26+.74*direct);
+  vec3 cc = uCloudShade * (.57+.42*clouds.x) * vec3(.78,.91,1.08);
+  cc = mix(cc,lit*(.79+.34*clouds.x),.09+.91*direct);
+  cc += uCloudRim * (.32*rim+.123*direct*direct) * (.44+.8*sunSide);
+  float distanceFog = mix(.56,.04,smoothstep(.07,.40,h));
+  col = mix(col,mix(cc,haze,distanceFog),veil);
   float c = dot( d, SECT_SUN_DIR );
   float cs = max( c, 0.0 );
   // The sun's light in the air: a tight aureole, a wider glow, the broad lobe. Screened onto the sky,
@@ -1622,7 +1718,8 @@ void main() {
   vec3 glow = uSunColor * ( pow( cs, 1800.0 ) * 1.0 + pow( cs, 350.0 ) * 0.34 + pow( cs, 12.0 ) * 0.16 );
   col = 1.0 - ( 1.0 - min( col, vec3( 1.0 ) ) ) * ( 1.0 - min( glow, vec3( 1.0 ) ) );
   // The disc: white-hot, soft at the limb, just hot enough to bloom.
-  col += mix( uSunColor, vec3( 1.0 ), 0.88 ) * ( smoothstep( 0.99986, 0.99996, c ) * 4.0 );
+  col += mix( uSunColor, vec3( 1.0 ), 0.88 ) * ( smoothstep( 0.99986, 0.99996, c ) * 4.0 )
+    * (1. - .94 * veil) * smoothstep(0., .07, uSunColor.r);
   gl_FragColor = vec4( col, 1.0 );
 ${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
@@ -1630,6 +1727,8 @@ ${SCREEN_DITHER_GLSL}
 }
 `,
   });
+  sky.onBeforeCompile = ensureCloudLight;
+  return sky;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1689,7 +1788,10 @@ export function createMoonMaterial(fog: FogConstants, color: string, fogColor: s
       tNoise: { value: getNoiseTexture() },
       uColor: { value: linear(color) },
       uFogColor: { value: linear(fogColor) },
+      uCoverage: { value: SECT_LOOK.skyClouds.coverage },
+      uTime: { value: 0 },
       ...MOON_MAP,
+      ...CUMULUS,
       ...SECT_LOOK_GPU,
     },
     vertexShader: /* glsl */ `
@@ -1711,6 +1813,9 @@ void main() {
 uniform sampler2D tNoise;
 uniform sampler2D tMoon;
 uniform float uHasMoon;
+uniform float uCoverage;
+uniform float uTime;
+${CLOUD_FIELD}
 uniform vec3 uColor;
 uniform vec3 uFogColor;
 varying vec2 vUv;
@@ -1740,7 +1845,9 @@ void main() {
   vec3 rd = normalize( vWorld - cameraPosition );
   float od = sectHazeDepth( cameraPosition.y, max( rd.y, 0.004 ), 40000.0 ) * SECT_SKY_HAZE;
   col = mix( col, sectHazeColor( uFogColor, rd ), ( 1.0 - exp( - od ) ) * 0.75 );
-  gl_FragColor = vec4( col, smoothstep( 1.0, 0.99, r ) * 0.97 );
+  vec4 clouds = cloudField(rd);
+  float transmittance = (1. - .76 * clouds.z) * (1. - .15 * clouds.w);
+  gl_FragColor = vec4( col, (1. - smoothstep( .987, 1., r )) * .97 * transmittance );
 ${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
 }
@@ -2831,6 +2938,14 @@ export function prepareBakedMaterial(mat: MeshBasicMaterial, detail?: DetailUnif
   mat.fog = true;
   mat.toneMapped = false;
   if (mat.customProgramCacheKey().startsWith("sect|")) return;
+  if (mat.name.startsWith("baked.craft.") && mat.userData.detail === "rock") {
+    patchMaterial(mat, { lit: false, exposure: 1 });
+    // The abode already has a blue-hour Cycles bake. Only daylight cliffs
+    // and distant spires need the extra cooling as the flight reaches night.
+    const daylight = mat.name === "baked.craft.abode.rock" ? { value: 1 } : SECT_PULL.uSectPullAmount;
+    sandstone(mat, detail ?? null, getNoiseTexture(), daylight);
+    return;
+  }
   // The weathering goes with the detail layers: on the tiers that have their textures.
-  patchMaterial(mat, { lit: false, exposure: 1, detail: bakedDetail(mat, detail), weather: detail != null });
+  patchMaterial(mat, { lit: false, exposure: 1, detail: bakedDetail(mat, detail), weather: detail });
 }

@@ -15,7 +15,7 @@
  * 3. Two depth-aware blur passes (ao.ts's), and a wide blurred copy: each ray's surroundings.
  * 4. The effect's `mainImage` upsamples by depth and compares: a ray with more lit air than its
  *    surroundings is a shaft and gains light, one with less lies in a shadow and loses some. The
- *    haze the materials already draw is never added to, so open air keeps its tuned look.
+ *    wide blur also supplies diffuse scattering in open air.
  *
  * A function of the frame alone (no history): a still frame stays still.
  */
@@ -49,6 +49,8 @@ import {
 } from "three";
 import { glslFloat, type FogConstants } from "@/lib/sect/glsl";
 import { LUX, shaftCentre, shaftScale, shaftsStale } from "@/lib/sect/lux";
+import { ATMOS } from "@/lib/sect/post";
+import { getNoiseTexture } from "../materials";
 import { AO_BLUR_FRAGMENT, dataTarget, DEPTH_GLSL, fullscreenMaterial, FullscreenPass } from "./ao";
 
 /** The layer the sun's camera sees: set on every mesh that stands in the light's way. */
@@ -73,6 +75,8 @@ export const SHAFTS_FRAGMENT = /* glsl */ `
 precision highp float;
 ${DEPTH_GLSL}
 uniform highp sampler2D tShadow;
+uniform sampler2D tWeather;
+uniform vec2 uWeatherDrift;
 uniform mat4 uViewInv;
 uniform mat4 uLight;
 uniform vec3 uSunDir;
@@ -105,6 +109,11 @@ void main() {
   float lit = 0.0;
   float sum = 0.0;
   float od = 0.0;
+  // Project onto the cloud deck once per ray. The horizontal offset per
+  // metre stays constant. Along a ray pointing at the sun it is zero.
+  vec2 slope = uSunDir.xz / max(.02, uSunDir.y);
+  vec2 deck = ro.xz + slope * (${glslFloat(ATMOS.cloudShadow.deckY)} - ro.y);
+  vec2 delta = rd.xz - slope * rd.y;
   for ( int i = 0; i < SH_STEPS; i ++ ) {
     // Steps grow with distance (t goes as u squared): the air at hand gets most of them.
     float u = ( float( i ) + jitter ) / float( SH_STEPS );
@@ -118,8 +127,13 @@ void main() {
     vec3 s = lp.xyz * 0.5 + 0.5;
     float vis = 1.0;
     if ( s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z < 1.0 ) {
-      vis = step( s.z - uBias, texture2D( tShadow, s.xy ).r );
+      vis = step( s.z - uBias, textureLod( tShadow, s.xy, 0.0 ).r );
     }
+    // A wider penumbra in the distance. Explicit mips avoid shimmer as
+    // the step size grows, especially when looking down into a valley.
+    vec2 field = (deck + delta*t) / ${glslFloat(ATMOS.cloudShadow.scale)} + uWeatherDrift;
+    float weather = textureLod(tWeather, field*.24, min(2.8,1.15+.07*dt)).r;
+    vis *= 1. - .59 * smoothstep(.43,.71,weather);
     lit += w * vis;
     sum += w;
   }
@@ -205,8 +219,11 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
     return;
   }
   float take = ( uShaftGain.y * max( - delta, 0.0 ) + uShaftGain.z * ( sum.y - sum.x ) ) * texture2D( tShafts, uv ).a;
-  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) );
-  outputColor = vec4( col + uShaftColor * ( uShaftGain.x * max( delta, 0.0 ) ), inputColor.a );
+  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) * vec3(1.12,1.,.79) );
+  // Broad bands of illuminated air carry a little of the key as well.
+  float haze = max(share - .54, 0.) * sum.y * .058;
+  float beam = max(delta,0.) * 1.16 + haze;
+  outputColor = vec4( col + uShaftColor * ( uShaftGain.x * beam ), inputColor.a );
 }
 `;
 
@@ -242,7 +259,7 @@ export class SunShaftsEffect extends Effect {
   /** Shadow map redraws so far (for ?debug=1 and the tests). */
   redraws = 0;
 
-  constructor(world: Scene, camera: Camera, fog: FogConstants) {
+  constructor(world: Scene, camera: Camera, fog: FogConstants, drift = new Vector2()) {
     const c = LUX.shafts;
     super("SectSunShaftsEffect", SHAFTS_EFFECT_FRAGMENT, {
       blendFunction: BlendFunction.SRC,
@@ -300,6 +317,8 @@ export class SunShaftsEffect extends Effect {
     this.marchMaterial = fullscreenMaterial("SectSunShafts.March", SHAFTS_FRAGMENT, {
       tDepth: new Uniform<Texture | null>(null),
       tShadow: new Uniform<Texture | null>(depth),
+      tWeather: new Uniform(getNoiseTexture()),
+      uWeatherDrift: new Uniform(drift),
       uNearFar: new Uniform(new Vector2(0.5, 9000)),
       uProjInv: new Uniform(new Vector2(1, 1)),
       uViewInv: new Uniform(new Matrix4()),
@@ -404,7 +423,7 @@ export class SunShaftsEffect extends Effect {
   }
 
   override update(renderer: WebGLRenderer, _input: WebGLRenderTarget, deltaTime?: number): void {
-    if (this.off || !this.marchMaterial.uniforms.tDepth.value) return;
+    if (this.off || (this.look.gain <= 0 && this.look.dim <= 0) || !this.marchMaterial.uniforms.tDepth.value) return;
     const c = LUX.shafts;
     const cam = this.camera as PerspectiveCamera;
     this.camPos.setFromMatrixPosition(cam.matrixWorld);

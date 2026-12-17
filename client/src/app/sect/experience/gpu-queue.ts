@@ -5,7 +5,7 @@
  * is still working through the last frame's steps (a fence, polled, never waited on) or a shader
  * program is linking; with the camera at rest, steps for a few milliseconds of each frame, not held
  * by a linking program, for work the visitor waits to see (a place still showing its stand-ins; the
- * rest goes as while moving); behind the loading screen or the ink, most of each frame, held by nothing.
+ * rest gets a smaller share and waits for linking). Behind the loading screen the queue runs freely.
  *
  * A decoded image (ImageBitmap) in RGBA bytes goes up in bands. The first step has three allocate
  * the texture exactly as it would for a whole upload (immutable storage of the same internal format,
@@ -22,8 +22,9 @@
  * not bound). An upload given up halfway (its owner went) frees the texture's GPU copy, so nothing
  * can draw the half-filled one.
  */
-import { LinearFilter, NearestFilter, RGBAFormat, UnsignedByteType, type Texture, type WebGLRenderer } from "three";
-import { bandsKeepMipmaps, gpuPaceFor, mayRunGpuStep, pickGpuJob, uploadBands, type GpuView, type UploadBand } from "@/lib/sect/gpu-queue";
+import { LinearFilter, NearestFilter, RGBAFormat, UnsignedByteType, type Object3D, type Texture, type WebGLRenderer } from "three";
+import { geometryBatches, GeometryPrimer } from "./geometry-prime";
+import { bandsKeepMipmaps, GPU_QUEUE, gpuPaceFor, mayRunGpuStep, pickGpuJob, uploadBands, type GpuView, type UploadBand } from "@/lib/sect/gpu-queue";
 
 /** One queued job: `step` runs one step and says whether the job is done. */
 interface Job {
@@ -58,6 +59,7 @@ const no = () => false;
 const moving = (): GpuView => "moving";
 
 export class GpuQueue {
+  private primer?: GeometryPrimer;
   private jobs: Job[] = [];
   private seq = 0;
   private raf = 0;
@@ -125,8 +127,19 @@ export class GpuQueue {
 
   /** Puts a texture on the GPU through the queue; resolves true once it is all there (mipmaps too), false if dropped. */
   uploadTexture(tex: Texture, opts: UploadOptions = {}): Promise<boolean> {
-    const run = textureSteps(this.gl, tex);
+    const run = textureSteps(this.gl, tex, () => this.view());
     return this.add(run.step, run.cancel, opts);
+  }
+
+  uploadGeometry(roots: readonly Object3D[], opts: UploadOptions): Promise<boolean> {
+    const batches = geometryBatches(roots);
+    if (!batches.length) return Promise.resolve(true);
+    let i = 0;
+    return this.add(() => {
+      this.primer ??= new GeometryPrimer();
+      this.primer.upload(this.gl, batches[i++]);
+      return i === batches.length;
+    }, () => {}, opts);
   }
 
   private add(step: () => boolean, cancel: () => void, opts: UploadOptions): Promise<boolean> {
@@ -206,15 +219,15 @@ export class GpuQueue {
     if (held) this.heldSince ??= now;
     else this.heldSince = null;
     const heldMs = this.heldSince === null ? 0 : now - this.heldSince;
-    // As many steps as the pace gives this frame (one while the camera moves), the most wanted first;
-    // at rest, a job the visitor does not wait for goes only as a frame's first step.
+    // Keep the initial priority's budget for the frame. Never borrow a visible
+    // area's longer slice for an off-screen job when the visible queue empties.
     let steps = 0;
     for (;;) {
       if (!mayRunGpuStep({ stepsThisFrame: steps, spentMs: performance.now() - now, fencePending, linking, heldMs }, pace)) break;
       const info = this.jobs.map((j) => ({ priority: j.priority(), seq: j.seq, waiting: j.wait() }));
       const i = pickGpuJob(info);
       if (i < 0) break;
-      if (steps > 0 && gpuPaceFor(view, info[i].priority).budgetMs === 0) break;
+      if (steps > 0 && gpuPaceFor(view, info[i].priority).budgetMs < pace.budgetMs) break;
       const j = this.jobs[i];
       let done = true;
       try {
@@ -242,6 +255,8 @@ export class GpuQueue {
   /** Drops every job (the renderer is going). */
   dispose(): void {
     this.disposed = true;
+    this.primer?.dispose();
+    this.primer = undefined;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     for (const j of this.jobs.splice(0)) {
@@ -293,7 +308,7 @@ function makesMipmaps(tex: Texture): boolean {
 }
 
 /** The steps of one texture's upload (see the file's comment). */
-function textureSteps(gl: WebGLRenderer, tex: Texture): { step: () => boolean; cancel: () => void } {
+function textureSteps(gl: WebGLRenderer, tex: Texture, view: () => GpuView): { step: () => boolean; cancel: () => void } {
   let bands: UploadBand[] | null = null;
   let image: ImageBitmap | null = null;
   let next = 0;
@@ -306,7 +321,8 @@ function textureSteps(gl: WebGLRenderer, tex: Texture): { step: () => boolean; c
       // Nothing to put up yet (no image), or up already (three drew it, or a clone shares it).
       if (tex.version === 0 || uploaded(gl, tex)) return true;
       image = bandable(gl, tex);
-      const plan = image ? uploadBands(image.width, image.height) : [];
+      const bytes = view() === "moving" ? GPU_QUEUE.movingBandBytes : GPU_QUEUE.bandBytes;
+      const plan = image ? uploadBands(image.width, image.height, 4, bytes) : [];
       if (!image || plan.length < 2) {
         gl.initTexture(tex);
         return true;

@@ -229,6 +229,76 @@ export function liveAtlasOf(materialName: string): string | null {
   return m ? m[1] : null;
 }
 
+/**
+ * Reflected light on the older atlas geometry beside the new silk lanterns.
+ * The gate posts and the summit terrace have faces several metres long. Their
+ * vertices miss the pools altogether, so measure the two nearby lamps per
+ * pixel. Symmetry removes the other two (gate) or six (summit) without a loop.
+ * This runs after either the bake or live light, in linear display space.
+ */
+export function lanternBounceGlsl(stop: "gate" | "summit"): string {
+  // craft_gate.lantern: centre of the luminous paper band, 1.29 below its hook.
+  const gate = (x: number, top: number, scale: number) =>
+    glslVec3([x, 40 + top - 1.29 * scale, 12.79]);
+  // craft_summit.light_positions: the bounce sits just inside the pendants.
+  // Rotate the eight-point ring into four axial and four diagonal positions.
+  // A change of nearest lamp occurs at least r / sqrt(2) from both candidates,
+  // outside the horizontal cutoff, so even the specular response is continuous.
+  const phase = Math.atan2(185, 165) - (5 * Math.PI) / 8;
+  const u = glslFloat(Math.cos(phase));
+  const v = glslFloat(Math.sin(phase));
+  const r = 9.03 - 0.74;
+  const gateStop = stop === "gate";
+  const falloff: Vec3 = gateStop ? [1 / 22, 1 / 22, 1 / 22] : [1 / 32, 1 / 90, 1 / 32];
+  const pair = gateStop
+    ? `
+  float side = p.x < 0.0 ? -1.0 : 1.0;
+  vec3 a = ${gate(8.955, 11.52, 1)};
+  vec3 b = ${gate(13.05, 8.88, 0.83)};
+  a.x *= side;
+  b.x *= side;`
+    : `
+  mat2 basis = mat2( ${u}, ${v}, ${glslFloat(-Math.sin(phase))}, ${u} );
+  vec3 origin = vec3( 0.0, 328.69, -1500.0 );
+  vec2 q = basis * ( p.xz - origin.xz );
+  vec2 side = step( vec2( 0.0 ), q ) * 2.0 - 1.0;
+  vec2 axis = abs( q.x ) > abs( q.y ) ? vec2( 1.0, 0.0 ) : vec2( 0.0, 1.0 );
+  vec3 a = origin + vec3( ( side * axis * ${glslFloat(r)} ) * basis, 0.0 ).xzy;
+  vec3 b = origin + vec3( ( side * ${glslFloat(r * Math.SQRT1_2)} ) * basis, 0.0 ).xzy;`;
+  return /* glsl */ `
+// Slight wrap from the broad shade, a soft glint and an inverse-square tail.
+vec2 sectSilkLight( vec3 delta, vec3 n, vec3 reflected ) {
+  float d2 = dot( delta, delta );
+  vec3 ray = delta * inversesqrt( d2 + 0.05 );
+  float facing = max( dot( n, ray ), 0.0 );
+  float glint = max( dot( reflected, ray ), 0.0 );
+  glint *= glint;
+  glint *= glint;
+  glint *= glint;
+  return vec2( 0.14 + 0.86 * facing, glint * glint * facing ) / ( 1.0 + d2 );
+}
+vec3 sectLanternBounce( vec3 col, vec3 p ) {${pair}
+  // Take the derivatives before branching. Skip the upper roofs, distant
+  // ornament and other faces of the atlas outside both pools of light.
+  vec3 n = cross( dFdx( p ), dFdy( p ) );
+  // The summit's tall eaves let light travel farther down to the terrace.
+  vec3 falloff = ${glslVec3(falloff)};
+  a -= p;
+  b -= p;
+  vec2 w = max( 1.0 - vec2( dot( a * falloff, a ), dot( b * falloff, b ) ), 0.0 );
+  if ( max( w.x, w.y ) <= 0.0 ) return col;
+  w *= w;
+  n *= inversesqrt( max( dot( n, n ), 1e-18 ) );
+  vec3 eye = p - cameraPosition;
+  vec3 reflected = reflect( eye * inversesqrt( max( dot( eye, eye ), 1e-8 ) ), n );
+  vec2 light = w.x * sectSilkLight( a, n, reflected ) + ${gateStop ? "0.82 * " : ""}w.y * sectSilkLight( b, n, reflected );
+  // Recover a little of the paint's hue even where the old bake is in shade.
+  vec3 paint = 0.07 + 0.61 * sqrt( clamp( col, 0.0, 0.55 ) );
+  return col + vec3( 1.0, 0.36, 0.095 ) * ${gateStop ? "1.15" : "1.98"} * ( paint * light.x + 0.30 * light.y );
+}
+`;
+}
+
 /** The shine classes (LIVE_LOOK.classes). */
 export type LiveClass = "default" | "paving" | "tiles" | "rock" | "ground" | "metal" | "glaze" | "cloth";
 
@@ -1347,7 +1417,6 @@ vec3 sectLiveRadiance( vec3 alb, vec3 amb, vec3 n, vec3 v, vec2 sSun, vec2 sKey,
   float vis = bake.x;
   vec2 raw = vec2( max( dot( n, uSectLiveSunDir ), 0.0 ), max( dot( n, uSectLiveKeyDir ), 0.0 ) );
   vec2 nl = min( raw, face * uSectLiveCaps.x );
-  vec2 kept = vec2( raw.x > 1e-5 ? nl.x / raw.x : 1.0, raw.y > 1e-5 ? nl.y / raw.y : 1.0 );
   vec3 fromSun = uSectLiveSunE * nl.x;
   vec3 fromKey = uSectLiveKeyE * nl.y;
   vec3 own = fromSun * ( sSun.x * ( 1.0 - sSun.y ) ) + fromKey * ( sKey.x * ( 1.0 - sKey.y ) );
@@ -1360,6 +1429,12 @@ vec3 sectLiveRadiance( vec3 alb, vec3 amb, vec3 n, vec3 v, vec2 sSun, vec2 sKey,
   vec3 baked = ( fromSun + fromKey ) * vis;
   vec3 lamps = mix( baked, min( seen, baked ), bake.y );
   vec3 direct = alb * RECIPROCAL_PI * lamps;
+  vec3 bounce = alb * RECIPROCAL_PI * uSectLiveBounce * ( 0.5 - 0.5 * n.y );
+  vec3 matte = amb + direct + bounce;
+  // At zero reflectance both terms of Schlick's Fresnel vanish. At zero visibility,
+  // baked and lamps are zero so neither lamp can contribute a specular highlight.
+  if ( refl <= 0.0 || vis <= 0.0 || uSectLiveSpecular <= 0.0 ) return matte;
+  vec2 kept = vec2( raw.x > 1e-5 ? nl.x / raw.x : 1.0, raw.y > 1e-5 ? nl.y / raw.y : 1.0 );
   float lum = dot( alb, vec3( 0.2126, 0.7152, 0.0722 ) );
   vec3 hue = lum > 1e-3 ? clamp( alb / lum, 0.0, 2.0 ) : vec3( 1.0 );
   vec3 f0 = clamp( refl * mix( vec3( 1.0 ), hue, uSectLiveSpec.z ), 0.0, 1.0 );
@@ -1372,8 +1447,6 @@ vec3 sectLiveRadiance( vec3 alb, vec3 amb, vec3 n, vec3 v, vec2 sSun, vec2 sKey,
   // And where the bake's shadow is not soft the shine is in the bake's shadow too, as the light is.
   vec2 lit = mix( vec2( vis ), vec2( sSun.x * ( 1.0 - sSun.y ) + sSun.y * got, sKey.x * ( 1.0 - sKey.y ) + sKey.y * got ) * held, bake.y );
   vec3 shine = sectLiveGgx( n, v, uSectLiveSunDir, rough, f0 ) * uSectLiveSunE * ( lit.x * kept.x ) + sectLiveGgx( n, v, uSectLiveKeyDir, rough, f0 ) * uSectLiveKeyE * ( lit.y * kept.y );
-  vec3 bounce = alb * RECIPROCAL_PI * uSectLiveBounce * ( 0.5 - 0.5 * n.y );
-  vec3 matte = amb + direct + bounce;
   // And it is held to a share of the surface's own light: a navy board went lavender, a teal
   // ridge cream.
   shine *= uSectLiveSpecular;
@@ -1550,7 +1623,15 @@ export function liveSheenGlsl(): string {
     float hF5 = pow( 1.0 - clamp( - dot( hV, hN ), 0.0, 1.0 ), 5.0 );
     float hSmooth = ( 1.0 - sectLiveGloss.x ) * ( 1.0 - sectLiveGloss.x );
     float hF = ( sectLiveGloss.y + ( 1.0 - sectLiveGloss.y ) * hF5 ) * hSmooth * sectLiveGloss.z * uSectLiveSurface.x * sectLiveShare;
-    outgoingLight = mix( outgoingLight, sectEnvSky( reflect( hV, hN ), sectLiveGloss.x ), clamp( hF, 0.0, 1.0 ) );
+    // A matte lawn reflects at most 0.000375 of the sky. Skip the texture, haze integral
+    // and both ridge profiles when a two-colour sky will do. Ease the full reflection
+    // in to avoid a moving edge as the view changes. sectEnvSky uses explicit LOD.
+    vec3 hRay = reflect( hV, hN );
+    vec3 hSky = mix( uSectEnvGround, uSectEnvMid, smoothstep( -0.1, 0.2, hRay.y ) );
+    if ( hF > 0.0004 ) {
+      hSky = mix( hSky, sectEnvSky( hRay, sectLiveGloss.x ), smoothstep( 0.0004, 0.0008, hF ) );
+    }
+    outgoingLight = mix( outgoingLight, hSky, clamp( hF, 0.0, 1.0 ) );
   }`;
 }
 

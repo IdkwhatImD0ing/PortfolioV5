@@ -7,7 +7,7 @@
  *   Their meshes are listed for picking; the bounding volume hierarchy that makes a pick cost
  *   microseconds is built later, in idle time (ensureBvh, called by the canvas).
  * - draw calls: static meshes that share a material are merged per spatial cell (the stand-in has
- *   ~1,900 draw calls before this). Instanced meshes stay as they are; baked chunks
+ *   ~1,900 draw calls before this). Small instance batches join those cells, large ones and baked chunks
  *   (extras.chunk) stay separate so the GPU can skip the ones off screen. Backdrop nodes that stand
  *   in for an area (extras.proxyOf) only merge with the same area's proxies, so the page can hide
  *   them while that area's own chunk is drawn.
@@ -49,6 +49,7 @@ import { anyMissingColor, REPAIR_SLICE, repairColorSteps } from "@/lib/sect/vert
 import {
   bakedDetail,
   commitBuilt,
+  isNearTreeMaterial,
   isTreeCardMaterial,
   markBuiltSliced,
   patchCardMaterial,
@@ -178,6 +179,103 @@ function* toFloat32(src: BufferGeometry): Generator<void, BufferGeometry, void> 
 
 /** Vertices or indices handled between two checks of a sliced prepare's time budget (merge, bounds). */
 const MERGE_STEP = 32768;
+
+/** One static mesh or one instance of a small batch, with a root-relative transform. */
+interface Part {
+  mesh: Mesh;
+  matrix: Matrix4;
+}
+
+/** Tightly packed 2-D UVs, so a typed array copy keeps the coordinates the exporter wrote. */
+function packedUV(a: BufferAttribute | InterleavedBufferAttribute | undefined, count: number, floats: boolean): boolean {
+  if (!a || a.itemSize !== 2 || a.array.length !== count * 2 || a.count !== count) return false;
+  return floats ? a.array instanceof Float32Array && !a.normalized : a.array instanceof Uint16Array && a.normalized;
+}
+
+/** Transform one slice of a tree directly into its cell's position buffer. */
+function writeTreePositions(
+  out: Float32Array,
+  base: number,
+  source: ReturnType<typeof rawLayout>,
+  matrix: Matrix4,
+  from: number,
+  end: number,
+): void {
+  const { array, offset, stride } = source;
+  const e = matrix.elements;
+  let j = (base + from) * 3;
+  for (let i = from, k = offset + from * stride; i < end; i++, k += stride) {
+    // As toFloat32 followed by applyMatrix4, including the first rounding to single precision.
+    const x = Math.fround(Math.max(array[k] / 32767, -1));
+    const y = Math.fround(Math.max(array[k + 1] / 32767, -1));
+    const z = Math.fround(Math.max(array[k + 2] / 32767, -1));
+    out[j++] = e[0] * x + e[4] * y + e[8] * z + e[12];
+    out[j++] = e[1] * x + e[5] * y + e[9] * z + e[13];
+    out[j++] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  }
+}
+
+/**
+ * The near trees in the packed scene account for over 12,000 parts. Skip the clone of every part
+ * in floats followed by another copy into the merged buffers. Write the final arrays in place,
+ * keeping the export's UV precision. Only the needle and twig cut-outs read a second UV set.
+ * The opaque trunk primitive inherits a placeholder from the same Blender mesh.
+ * Keep the general merge for all other layouts.
+ */
+function* treeCell(parts: readonly Part[]): Generator<void, BufferGeometry | null, void> {
+  const material = parts[0].mesh.material as MeshBasicMaterial;
+  if (!material.isMeshBasicMaterial || !isNearTreeMaterial(material)) return null;
+  const second = /^trees\.needle\./i.test(material.name);
+  if (!second && (material.map?.channel || material.aoMap || material.lightMap || material.alphaMap)) return null;
+  const floatUV1 = parts[0].mesh.geometry.getAttribute("uv1")?.array instanceof Float32Array;
+  let vertices = 0;
+  let indices = 0;
+  for (const { mesh, matrix } of parts) {
+    const g = mesh.geometry;
+    const { position, uv, uv1 } = g.attributes;
+    const e = matrix.elements;
+    if (!g.index || g.index.count % 3 !== 0 || Object.keys(g.attributes).length !== (uv1 ? 3 : 2)) return null;
+    if (!position || position.itemSize !== 3 || !position.normalized || !(position.array instanceof Int16Array)) return null;
+    if (!packedUV(uv, position.count, false) || (second && !packedUV(uv1, position.count, floatUV1))) return null;
+    if (e[3] !== 0 || e[7] !== 0 || e[11] !== 0 || e[15] !== 1) return null;
+    vertices += position.count;
+    indices += g.index.count;
+  }
+
+  const pos = new Float32Array(vertices * 3);
+  const uv = new Uint16Array(vertices * 2);
+  const uv1 = second ? new (floatUV1 ? Float32Array : Uint16Array)(vertices * 2) : null;
+  const index = vertices <= 65535 ? new Uint16Array(indices) : new Uint32Array(indices);
+  let base = 0;
+  let at = 0;
+  for (const { mesh, matrix } of parts) {
+    const g = mesh.geometry;
+    const a = g.attributes.position;
+    const source = rawLayout(a);
+    for (let i = 0; i < a.count; i += FLOAT_STEP) {
+      writeTreePositions(pos, base, source, matrix, i, Math.min(i + FLOAT_STEP, a.count));
+      if (i + FLOAT_STEP < a.count) yield;
+    }
+    uv.set(g.attributes.uv.array, base * 2);
+    if (uv1) uv1.set(g.attributes.uv1.array, base * 2);
+    const src = g.index!.array;
+    const flip = matrix.determinant() < 0;
+    for (let i = 0; i < src.length; i += 3) {
+      index[at++] = src[i] + base;
+      index[at++] = src[i + (flip ? 2 : 1)] + base;
+      index[at++] = src[i + (flip ? 1 : 2)] + base;
+      if (i % (FLOAT_STEP * 3) === FLOAT_STEP * 3 - 3) yield;
+    }
+    base += a.count;
+    yield;
+  }
+  const out = new BufferGeometry();
+  out.setAttribute("position", new BufferAttribute(pos, 3));
+  out.setAttribute("uv", new BufferAttribute(uv, 2, true));
+  if (uv1) out.setAttribute("uv1", new BufferAttribute(uv1, 2, !floatUV1));
+  out.setIndex(new BufferAttribute(index, 1));
+  return out;
+}
 
 /**
  * mergeGeometries(geoms, false) for the toFloat32 copies a prepare merges (plain Float32 attributes,
@@ -881,10 +979,6 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
 
   // Every static mesh (and every instance of a small instanced mesh) becomes a "part" with a
   // root-relative matrix. Parts are grouped by material, attribute layout and spatial cell.
-  interface Part {
-    mesh: Mesh;
-    matrix: Matrix4;
-  }
   const groups = new Map<string, Part[]>();
   const instMatrix = new Matrix4();
   const addPart = (mesh: Mesh, matrix: Matrix4) => {
@@ -926,13 +1020,9 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
     }
     return f;
   }
-  const removable = new Set<Mesh>();
-  let mergedFrom = 0;
-  let mergedInto = 0;
-  for (const list of groups.values()) {
-    // A lone plain mesh gains nothing from merging; a lone instance still leaves its batch.
-    const lone = list.length < 2 && !(list[0].mesh as unknown as InstancedMesh).isInstancedMesh;
-    if (lone) continue;
+  function* mergeCell(list: Part[]): Generator<void, BufferGeometry | null, void> {
+    const trees = yield* treeCell(list);
+    if (trees) return trees;
     const geoms: BufferGeometry[] = [];
     for (const part of list) {
       yield;
@@ -955,6 +1045,16 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
     yield;
     const geo = yield* mergeSliced(geoms);
     for (const p of geoms) p.dispose();
+    return geo;
+  }
+  const removable = new Set<Mesh>();
+  let mergedFrom = 0;
+  let mergedInto = 0;
+  for (const list of groups.values()) {
+    // A lone plain mesh gains nothing from merging; a lone instance still leaves its batch.
+    const lone = list.length < 2 && !(list[0].mesh as unknown as InstancedMesh).isInstancedMesh;
+    if (lone) continue;
+    const geo = yield* mergeCell(list);
     if (!geo) continue;
     yield;
     yield* boundsSliced(geo);

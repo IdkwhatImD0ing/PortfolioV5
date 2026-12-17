@@ -60,11 +60,9 @@ import {
 import { groundTintGlsl } from "@/lib/sect/detail";
 import { glslFloat, glslVec3 } from "@/lib/sect/glsl";
 import {
-  camIndex,
   cellCount,
   cellDistance,
   cellSteps,
-  emptyInstances,
   fitBudget,
   FLOWER_COLORS,
   GRASS,
@@ -73,12 +71,9 @@ import {
   grassTier,
   grassWindGlsl,
   liftRootSteps,
-  mergeInstances,
   RANK_STEP,
   ROOT,
   rootSteps,
-  scatterSteps,
-  sheetIndex,
   type GrassCell,
   type GrassInstances,
   type GrassTier,
@@ -87,7 +82,6 @@ import {
   type Pond,
   type RockSoup,
 } from "@/lib/sect/grass";
-import { fringeInstances, grassEdgeSteps, rimClumps } from "@/lib/sect/grass-edge";
 import { GRASS_SLICE } from "@/lib/sect/gpu-queue";
 import { gradeGlsl, SECT_LOOK } from "@/lib/sect/look";
 import { floorLift } from "@/lib/sect/range-look";
@@ -95,6 +89,9 @@ import type { Quality } from "@/lib/sect/runtime";
 import type { SectMeta } from "@/lib/sect/types";
 import { dominantFlatLevel } from "@/lib/sect/water";
 import type { LoadedSet, WorldContext } from "./assets";
+import { GrassJobs } from "./grass-jobs";
+import { placeGrass } from "./grass-placement";
+import { nextTask, yieldToBrowser } from "./prepare";
 import { enableFogEncodeOnce, forestFloorOn, getGroundNoiseTexture, SECT_LOOK_GPU } from "./materials";
 import { sceneView, wake, type SectStore } from "./store";
 
@@ -532,7 +529,7 @@ class Floats {
     this.a[this.n++] = v;
   }
   done(): Float32Array {
-    return this.a.slice(0, this.n);
+    return this.a.subarray(0, this.n);
   }
 }
 
@@ -655,10 +652,12 @@ function cameraPoints(set: LoadedSet, store: SectStore): Float32Array {
   return new Float32Array(out);
 }
 
-const nextTask = () => new Promise<void>((res) => setTimeout(res, 0));
-
 /** Main-thread time of a build: the total and the longest uninterrupted slice (ms). */
 class Clock {
+  constructor(private store: SectStore) {}
+  pause(): Promise<void> {
+    return sceneView(this.store) === "veiled" ? nextTask() : yieldToBrowser();
+  }
   ms = 0;
   longest = 0;
   /** The longest slice of each named step. */
@@ -677,7 +676,7 @@ class Clock {
 async function sliced<T>(name: string, it: Generator<unknown, T>, alive: () => boolean, clock: Clock, budget: number | (() => number) = 6): Promise<T | null> {
   const budgetOf = typeof budget === "function" ? budget : () => budget;
   // A task of its own to start in: the step before may have just spent its budget in this one.
-  await nextTask();
+  await clock.pause();
   if (!alive()) return null;
   let t0 = performance.now();
   let ms = budgetOf();
@@ -689,7 +688,7 @@ async function sliced<T>(name: string, it: Generator<unknown, T>, alive: () => b
     }
     if (performance.now() - t0 > ms) {
       clock.add(performance.now() - t0, name);
-      await nextTask();
+      await clock.pause();
       if (!alive()) return null;
       t0 = performance.now();
       ms = budgetOf();
@@ -699,7 +698,7 @@ async function sliced<T>(name: string, it: Generator<unknown, T>, alive: () => b
 
 /** A plain step as one slice of its own. */
 async function step<T>(name: string, fn: () => T, alive: () => boolean, clock: Clock): Promise<T | null> {
-  await nextTask();
+  await clock.pause();
   if (!alive()) return null;
   const t0 = performance.now();
   const v = fn();
@@ -772,6 +771,7 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
       base: tuftGeometry(),
       built: new Map<LoadedSet, Built>(),
       building: new Set<LoadedSet>(),
+      jobs: new GrassJobs(),
       frustum: new Frustum(),
       m: new Matrix4(),
       sphere: new Sphere(),
@@ -802,60 +802,36 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
         kit.built.delete(s);
       }
     }
+    const alive = (s: LoadedSet) => !R.unmounted && tierRef.current !== "off" && !s.dropped && live.current.includes(s);
+    for (const set of kit.building) if (!alive(set)) kit.jobs.cancel();
     if (tierName === "off" || R.running) return;
     // The ground's patch noise (shared with the ground shader where there is one).
     kit.uniforms.tSectGroundNoise.value ??= getGroundNoiseTexture();
-    const alive = (s: LoadedSet) => !R.unmounted && !s.dropped && live.current.includes(s);
     const build = async (set: LoadedSet) => {
       const name = tierRef.current;
       if (name === "off") return;
       const tier = GRASS.tiers[name];
       const ok = () => alive(set);
-      const clock = new Clock();
+      const clock = new Clock(store);
       // Bigger slices while nothing of the scene shows (the loading screen and the ink wait for the grass).
       const slice = () => GRASS_SLICE[sceneView(store)];
-      const soups = await sliced("collect", collectSoups(set, ctx), ok, clock, slice);
-      if (!soups || soups.ground.pos.length === 0 || soups.atlases.length === 0) return;
-      const prep = await step(
-        "prep",
-        () => {
-          const cams = cameraPoints(set, store);
-          return { cams, index: camIndex(cams), sheets: soups.sheets.length > 0 ? sheetIndex(soups.sheets) : null };
-        },
-        ok,
-        clock,
-      );
-      if (!prep) return;
-      const { cams, sheets } = prep;
-      const tufts = await sliced("scatter", scatterSteps(soups.ground, prep.index, { tier, ponds: soups.ponds, sheets }), ok, clock, slice);
-      if (!tufts) return;
-      // The edge fringe and rim bushes are extras: if they fail, the tufts still grow. The edges are
-      // found first, over several frames (grass-edge.ts keeps them for the soups, so the fringe and
-      // the bushes then take a millisecond or two).
-      let edgesFailed = false;
-      try {
-        const edges = await sliced("edges", grassEdgeSteps(soups.ground, soups.rock), ok, clock, slice);
-        if (!edges) return;
-      } catch (e) {
-        console.warn(`[sect] grass edges for ${set.id} failed; the tufts go on without them`, e);
-        edgesFailed = true;
+      const collect = () => sliced("collect", collectSoups(set, ctx), ok, clock, slice);
+      let soups = await collect();
+      if (!soups || soups.ground.pos.length === 0 || soups.atlases.length === 0 || !ok()) return;
+      const input = ({ ground, rock, sheets, ponds }: Soups) => ({
+        id: set.id, ground, rock, sheets, ponds, cams: cameraPoints(set, store), tier,
+      });
+      let placed = await kit.jobs.place(input(soups));
+      if (!ok()) return;
+      if (!placed) {
+        // A failed startup may already have taken ownership of the scratch arrays.
+        // Recollect only then, instead of copying every soup for the exceptional case.
+        if (!soups.ground.pos.byteLength) soups = await collect();
+        if (!soups || !ok()) return;
+        placed = await sliced("placement", placeGrass(input(soups)), ok, clock, slice);
+        if (!placed) return;
       }
-      const edgeOpts = { ponds: soups.ponds, sheets };
-      const edge = (name: string, fn: () => GrassInstances) => () => {
-        if (edgesFailed) return emptyInstances();
-        try {
-          return fn();
-        } catch (e) {
-          console.warn(`[sect] grass ${name} for ${set.id} failed; the tufts go on without it`, e);
-          return emptyInstances();
-        }
-      };
-      const fringe = await step("fringe", edge("fringe", () => fringeInstances(soups.ground, soups.rock, cams, edgeOpts)), ok, clock);
-      if (!fringe) return;
-      const rim = await step("rim", edge("rim bushes", () => rimClumps(soups.ground, soups.rock, cams, edgeOpts)), ok, clock);
-      if (!rim) return;
-      const all = await step("merge", () => mergeInstances([tufts, fringe, rim]), ok, clock);
-      if (!all) return;
+      const { all, fringe, rim } = placed;
       // The roots are read from the atlases once they are on the GPU (the set is ready). Asked every
       // 50 ms: the loading screen and fast travel's ink wait for the grass, and a 200 ms poll alone
       // held them up to a fifth of a second.
@@ -941,8 +917,8 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
         buildMs: Math.round(clock.ms),
         longestMs: Math.round(clock.longest * 10) / 10,
         steps: clock.steps,
-        fringe: fringe.count,
-        rim: rim.count,
+        fringe,
+        rim,
         ponds: soups.ponds.map((p) => Math.round(p.level * 100) / 100),
       };
     };
@@ -977,6 +953,7 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
     const R = runner.current;
     return () => {
       R.unmounted = true;
+      kit.jobs.cancel();
       store.report.grass = false;
       for (const b of kit.built.values()) {
         for (const d of b.draws) {

@@ -16,6 +16,8 @@
 export const GPU_QUEUE = {
   /** Bytes one band of an upload carries: 512 rows of a 4096 px RGBA map (about 2 ms on a desktop). */
   bandBytes: 8 * 1024 * 1024,
+  /** While flying, even 8 MiB can occupy the main thread for 5 ms on a laptop. */
+  movingBandBytes: 4 * 1024 * 1024,
   /**
    * How long the GPU's fence or a linking program may hold the queue before it goes on anyway (ms):
    * a link can take a second on a first visit, and the queue must not starve behind a stream of them.
@@ -57,9 +59,8 @@ export function bandsKeepMipmaps(width: number, height: number): boolean {
  * What the visitor can see of the scene, which sets how hard the queue pushes (GPU_PACE):
  * - "moving": the camera flies, glides, catches up with the scroll, or the view turns. A long frame
  *   shows as a hitch, so one small step a frame, and none while the GPU is busy or a program links.
- * - "resting": the camera is still at a place. A hitch shows far less than a place still made of
- *   its stand-ins, so a larger share of each frame, and a linking program does not hold the queue
- *   (the GPU's fence still does: the next frame's steps wait for it).
+ * - "resting": the camera is still at a place. Give the visible scenery priority, with a smaller
+ *   budget for the next area. A pending fence still holds both.
  * - "veiled": nothing of the scene shows (the loading screen, fast travel's ink): flat out.
  */
 export type GpuView = "moving" | "resting" | "veiled";
@@ -104,13 +105,12 @@ export const GRASS_SLICE: Readonly<Record<GpuView, number>> = { moving: 6, resti
 export const URGENT_PRIORITY = 2;
 
 /**
- * The pace for a job of `priority` while the visitor sees `view`. At rest the larger share is only
- * for work the visitor waits to see (URGENT_PRIORITY): an area loaded ahead, or live light's maps for
- * the next stop, goes up a step a frame as while moving, so a camera resting at a place that is all
- * there does not hitch for what is not on screen.
+ * Batching a few cheap bindings at rest gets more of the route ready before the next wheel event.
+ * Hold for program linking, and stop after one large upload or 2 ms of small steps.
  */
+const aheadPace = { ...GPU_PACE.moving, budgetMs: 2 };
 export function gpuPaceFor(view: GpuView, priority: number): GpuPace {
-  if (view === "resting" && !(priority >= URGENT_PRIORITY)) return GPU_PACE.moving;
+  if (view === "resting" && !(priority >= URGENT_PRIORITY)) return aheadPace;
   return GPU_PACE[view];
 }
 

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { BoxGeometry, BufferAttribute, type BufferGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, SphereGeometry, Texture, Vector2, Vector3 } from "three";
+import {
+  BoxGeometry, BufferAttribute, BufferGeometry, Group, InstancedMesh, InterleavedBuffer, InterleavedBufferAttribute,
+  Matrix4, Mesh, MeshBasicMaterial, type Object3D, SphereGeometry, Texture, Vector2, Vector3,
+} from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { boundsSliced, disposeObjects, imageClosed, isFarSetMesh, mergeSliced, PREPARE_SLICE_MS, prepareScene, prepareSceneSliced, proxyOf, sliceBudget, type PrepareOptions } from "./prepare";
 import { farCardMeshes, setCardFarCut } from "./veg-mesh";
@@ -213,6 +216,51 @@ describe("sliced merge and bounds", () => {
     expect(g.boundingBox!.equals(ref.boundingBox!)).toBe(true);
     expect(g.boundingSphere!.center.equals(ref.boundingSphere!.center)).toBe(true);
     expect(g.boundingSphere!.radius).toBeCloseTo(ref.boundingSphere!.radius, 10);
+  });
+});
+
+describe("packed near-tree cells", () => {
+  // Same layout as a meshopt tree primitive. One copy is mirrored and both belong to the same cell.
+  function cell(name: string, floats: boolean, extra = false) {
+    const geom = new BufferGeometry();
+    const xyz = new InterleavedBuffer(Int16Array.of(-32768, 0, 4, 99, 15, 22, -30799, 99, 10, 32767, 1024, 99), 4);
+    geom.setAttribute("position", new InterleavedBufferAttribute(xyz, 3, 0, true));
+    geom.setAttribute("uv", new BufferAttribute(Uint16Array.of(0, 1, 65535, 0, 21192, 2345), 2, true));
+    const second = floats ? Float32Array.of(-0.01, 1, 1.03, 0.4, 1.2, 0) : Uint16Array.of(0, 0, 41101, 1, 0, 65535);
+    geom.setAttribute("uv1", new BufferAttribute(second, 2, !floats));
+    if (extra) geom.setAttribute("normal", new BufferAttribute(new Float32Array(9).fill(1), 3));
+    geom.setIndex([0, 1, 2]);
+    const mesh = new InstancedMesh(geom, new MeshBasicMaterial({ name }), 2);
+    mesh.setMatrixAt(0, new Matrix4().makeRotationY(0.41).setPosition(4, 8, 2));
+    mesh.setMatrixAt(1, new Matrix4().makeScale(-1, 2, 0.5).setPosition(4, 8, 3));
+    const root = new Group().add(mesh);
+    const result = prepareScene(root, { ...options(), cellKey: () => "cell" });
+    expect(result.mergedInto).toBe(1);
+    return (root.getObjectByName(`merged.${name}`) as Mesh).geometry;
+  }
+
+  it.each([true, false])("keeps every used value of the general merge, including the cut-out UVs (float %s)", (floats) => {
+    const general = cell("baked.reference", floats);
+    const packed = cell("trees.needle.gate", floats);
+    expect(packed.attributes.position.array).toEqual(general.attributes.position.array);
+    expect(packed.index!.array).toEqual(Uint16Array.of(0, 1, 2, 3, 5, 4));
+    expect(packed.boundingBox).toEqual(general.boundingBox);
+    expect(packed.boundingSphere).toEqual(general.boundingSphere);
+    for (const name of ["uv", "uv1"]) {
+      const uv = packed.attributes[name];
+      const decoded = Float32Array.from(uv.array, (x) => uv.normalized ? x / 65535 : x);
+      expect(decoded).toEqual(general.attributes[name].array);
+      expect(uv.array).toBeInstanceOf(name === "uv1" && floats ? Float32Array : Uint16Array);
+    }
+  });
+
+  it("omits the unused second UVs on opaque trunks and falls back for an unfamiliar layout", () => {
+    const trunk = cell("trees.mesh.gate", false);
+    expect(trunk.attributes.uv1).toBeUndefined();
+    expect(trunk.attributes.uv.array).toBeInstanceOf(Uint16Array);
+    const other = cell("trees.mesh.gate", false, true);
+    expect(other.attributes.normal.count).toBe(6);
+    expect(other.attributes.uv1.array).toBeInstanceOf(Float32Array);
   });
 });
 

@@ -71,6 +71,10 @@ import {
   type WetRock,
 } from "./materials";
 import { WorkerBitmapLoader, workerDecodePlugin } from "./bitmap-decode";
+import { addBridgeTrim } from "./bridges";
+import { gatePlums } from "./blossom";
+import { addNeedles } from "./needles";
+import { gateCollars } from "./gate-collars";
 import { IDLE_ON, planIdleSliced, type IdlePlan } from "./idle";
 import { lookMeta } from "./look-switch";
 import { REFLECT } from "./reflect/plan";
@@ -353,16 +357,28 @@ async function fetchBytes(url: string, signal: AbortSignal | undefined, onBytes:
     return b;
   }
   const reader = res.body.getReader();
+  // Most GLBs have an exact length. Assemble those as they stream, avoiding
+  // a second large allocation and full-file copy when a new area arrives.
+  // An intermediary may decompress the body or omit its actual size.
+  let exact = Number.isSafeInteger(total) && total > 0 && total <= 32 * 1024 * 1024 && !res.headers.get("content-encoding")
+    ? new Uint8Array(total) : null;
   const parts: Uint8Array[] = [];
   let loaded = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
+    if (exact && loaded + value.length <= exact.length) {
+      exact.set(value, loaded);
+    } else {
+      if (exact) parts.push(exact.subarray(0, loaded));
+      exact = null;
+      parts.push(value);
+    }
     loaded += value.length;
     onBytes(loaded, total);
   }
   onBytes(loaded, total, true);
+  if (exact) return loaded === exact.length ? exact : exact.slice(0, loaded);
   const out = new Uint8Array(loaded);
   let o = 0;
   for (const p of parts) {
@@ -473,7 +489,10 @@ function startInflater(): Inflater | null {
 
 /** Inflates gzip bytes (a ".glb.gz"), off the main thread where it can; other bytes (the host already decoded them) pass through. */
 async function inflate(bytes: Uint8Array): Promise<ArrayBuffer> {
-  if (!isGzip(bytes)) return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  if (!isGzip(bytes)) {
+    if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes.buffer;
+    return bytes.slice().buffer;
+  }
   if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot unpack the scene files (no DecompressionStream)");
   const w = startInflater();
   if (!w || !(await w.started)) {
@@ -1374,12 +1393,17 @@ export async function loadSet(
     ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials))
     : null;
   const idle = id === "global" ? undefined : await planIdleSliced(id, main, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  if (main && data.manifest.baked && data.manifest.rev) addBridgeTrim(main, id, data.manifest.rev, proxies, ctx.detail);
   await yieldToBrowser();
   if (opts.signal?.aborted) {
     idle?.reset();
     for (const u of pond?.uniforms ?? []) u.uHasReflect.value = 0;
     disposeObjects(scenes, sharedResources(ctx));
     opts.signal.throwIfAborted();
+  }
+  if (main && id === "gate" && data.manifest.baked) {
+    main.add(...gateCollars(), gatePlums(!ctx.detail));
+    addNeedles(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
   }
   for (const s of scenes) s.visible = false;
   // Its falls' rock is wet while it is shown.

@@ -352,7 +352,9 @@ describe("day look: blending two looks", () => {
     // Between two graded looks the numbers blend.
     const g = blendLevers("frame", LOOKS.day.patch.frame, LOOKS.gold.patch.frame, 0.5, FRAME_LOOK);
     expect(g["grade.amount"]).toBe(1);
-    expect(g["grade.exposure"]).toBeCloseTo(((LOOKS.day.patch.frame?.["grade.exposure"] as number) + 1.02) / 2, 9);
+    const day = Number(LOOKS.day.patch.frame?.["grade.exposure"]);
+    const gold = Number(LOOKS.gold.patch.frame?.["grade.exposure"]);
+    expect(g["grade.exposure"]).toBeCloseTo((day + gold) / 2, 9);
   });
 
   it("stars come out late: none over a sky still half dusk", () => {

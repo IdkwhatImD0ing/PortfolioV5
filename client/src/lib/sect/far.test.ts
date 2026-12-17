@@ -64,6 +64,26 @@ describe("setShow: near, far or stand-in", () => {
 });
 
 describe("applyShow: one rendered frame over the loaded chunks", () => {
+  it("keeps the detailed near sets, uses distant proxies and avoids oscillating at a boundary", () => {
+    const sets = [set("behind", [0, 20]), set("approach", [200, 250]), set("here", [50, 160])];
+    const seen = new WeakSet<TestSet>();
+    const eye = { x: 0, y: 0, z: 0 };
+    const anchors = new Map([["behind", [0, 0, 1600]], ["approach", [0, 0, -620]], ["here", [850, 0, 0]]]);
+    const f = frame({ range: { anchors, eye } });
+    const visit = (z: number) => {
+      eye.z = z;
+      applyShow(sets, seen, f, ok, show);
+      return sets.map((s) => s.visible);
+    };
+    expect(visit(0)).toEqual([false, false, true]);
+    // Skipping a remote chunk does not consume the first-show allowance.
+    expect(visit(-40)).toEqual([false, true, true]);
+    expect(visit(0)).toEqual([false, true, true]);
+    expect(visit(100)).toEqual([false, false, true]);
+    expect(visit(0)).toEqual([false, false, true]);
+    expect(sets[1].shows).toBe(2);
+  });
+
   it("with far places off it shows exactly what the old rule showed, frame for frame", () => {
     const sets = [set("gate", [0, 150]), set("mirror", [140, 300]), set("forge", [290, 420]), set("arena", [400, 600], false)];
     const seen = new WeakSet<TestSet>();

@@ -202,10 +202,11 @@ describe("journey: blending the looks", () => {
     expect(p.frame.stars).toBe(0);
   });
 
-  it("rolls the day's highlights off sooner (the marble paving) and leaves the gold look's shoulder at today's", () => {
+  it("rolls off bright paving earlier in daylight and the gold sunrise", () => {
     expect(journeyPatch(TABLE, journeyWeights(516)).sect["grade.shoulder"]).toBe(LOOKS.day.patch.sect?.["grade.shoulder"]);
     expect(LOOKS.day.patch.sect?.["grade.shoulder"]).toBeLessThan(SECT_LOOK.grade.shoulder);
-    expect(journeyPatch(TABLE, journeyWeights(93)).sect["grade.shoulder"]).toBe(SECT_LOOK.grade.shoulder);
+    expect(journeyPatch(TABLE, journeyWeights(93)).sect["grade.shoulder"]).toBe(LOOKS.gold.patch.sect?.["grade.shoulder"]);
+    expect(LOOKS.gold.patch.sect?.["grade.shoulder"]).toBeLessThan(SECT_LOOK.grade.shoulder);
     // The night rolls off sooner too (since the night re-bake): a lantern's brightest pool stays
     // under the frame grade's glow line.
     expect(journeyPatch(TABLE, journeyWeights(1647)).sect["grade.shoulder"]).toBe(LOOKS.moon.patch.sect?.["grade.shoulder"]);

@@ -1,4 +1,5 @@
 import { CARD_LOOK, cardFarCutGlsl, farCutCellGlsl } from "./card-shading";
+import { SHOOT_SIZE, shootTile } from "./veg-leaves";
 import { describe, expect, it } from "vitest";
 import { glslFloat, hexToLinear } from "./glsl";
 import { tierQuality } from "./runtime";
@@ -15,6 +16,7 @@ import {
   SHELL_STRIDE,
   shellGeometry,
   shellInstances,
+  shellInstanceSteps,
   TRUNK_STRIDE,
   VEG_ARCHETYPES,
   VEG_BOUGH_TURN,
@@ -620,8 +622,8 @@ describe("the trunk shaders", () => {
     expect(vs).toContain("vVegRib = vec3( position.x, radius / drawn, iTrunk.z );");
     // With alpha to coverage the true width's share is the coverage, with a soft edge; without, a hard cut.
     expect(fs).toContain("#ifdef ALPHA_TO_COVERAGE");
-    expect(fs).toContain("float alpha = vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );");
-    expect(fs).toContain("if ( vVegRib.y < 0.5 ) discard;");
+    expect(fs).toContain("float alpha = reveal * vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );");
+    expect(fs).toContain("if ( vVegRib.y < 0.5 || abs( across ) > reveal ) discard;");
     expect(fs).toContain("gl_FragColor = vec4( col, alpha );");
     // The derivative is taken before any cut.
     expect(fs.indexOf("fwidth( across )")).toBeLessThan(fs.indexOf("discard"));
@@ -639,6 +641,7 @@ describe("the trunk shaders", () => {
     expect(fs).toContain("vec3 vegCut = vec3( vVegFoot.x, vVegWorld.y, vVegFoot.z );");
     expect(fs).toContain(farCutCellGlsl("vegCut", "uVegNear"));
     expect(fs).toContain("if ( ! sectCellFar ) discard;");
+    expect(fs).toContain("reveal = smoothstep( -1.0, 0.28, sectCrossover );");
   });
 
   it("light the bark as the crowns are lit, then grade and haze it as they are", () => {
@@ -793,6 +796,19 @@ describe("depth among crowns", () => {
     expect(list.map((_, i) => i).filter((i) => got[i] !== want.depth[i])).toEqual([]);
     // The stand has larger neighbours shading from past a crown's own radius, the case a search of that radius misses.
     expect(want.far).toBeGreaterThan(0);
+  });
+
+  it("resumes a forest across many slices with the same depth, packed trunks and bounds", () => {
+    const data = parseVeg(vegFile(forest(1700)));
+    const steps = shellInstanceSteps(data, FAMILIES, { sun: SUN });
+    let slices = 0;
+    let result = steps.next();
+    while (!result.done) {
+      slices++;
+      result = steps.next();
+    }
+    expect(slices).toBeGreaterThan(12);
+    expect(result.value).toEqual(shellInstances(data, FAMILIES, { sun: SUN }));
   });
 
   it("is the same in any order, nothing for a lone crown, and only the sink part with no sun", () => {
@@ -974,10 +990,19 @@ describe("depth on a flat pad", () => {
 });
 
 describe("the ragged edge", () => {
-  /** The share of a round crown's face-on disc the edge keeps: two octaves of a fine noise over a threshold rising toward the edge. */
+  /** Share of a round crown's face-on disc retained in the first mip of the spray tile. */
   function kept(n = 40000): number {
     const E = VEG_LOOK.erosion;
-    const pts = vegFieldSamples(n);
+    const tile = shootTile();
+    const half = SHOOT_SIZE / 2;
+    const coverage = (i: number) => {
+      const offset = (Math.floor(i / half) * SHOOT_SIZE + i % half) * 8;
+      let energy = 0;
+      for (const k of [offset, offset + 4, offset + SHOOT_SIZE * 4, offset + SHOOT_SIZE * 4 + 4]) {
+        energy += 0.5 + (tile[k + 1] / 255 - 0.602) * 0.68 + (tile[k] / 255 - 0.389) * 0.13;
+      }
+      return energy / 4;
+    };
     let k2 = 0;
     for (let k = 0; k < n; k++) {
       // Spread evenly over the disc's area.
@@ -985,14 +1010,13 @@ describe("the ragged edge", () => {
       const facing = Math.sqrt(1 - rho * rho);
       const t = Math.min(Math.max((1 - facing - E.from) / (1 - E.from), 0), 1);
       const thr = t * t * (3 - 2 * t) * E.max;
-      const [x, y, z] = pts[(k * 7919) % n];
-      const en = vegNoise(x, y, z) * 0.65 + vegNoise(x * 2.31 + 7.7, y * 2.31 + 3.1, z * 2.31 + 5.3) * 0.35;
+      const en = coverage((k * 7919) % (half * half));
       if (en >= thr) k2++;
     }
     return k2 / n;
   }
 
-  it("is round 57's again: fine cells, nothing cut facing the camera, about a tenth of the face-on disc cut near the edge", () => {
+  it("keeps the centre intact and cuts about a tenth of the face-on disc near the edge", () => {
     expect(VEG_LOOK.erosion).toEqual({ cellM: 0.45, cellRel: 0.08, from: 0.3, max: 0.85 });
     const s = kept();
     expect(s).toBeGreaterThan(0.88);
@@ -1023,6 +1047,30 @@ describe("the ?veg= switch and the tier", () => {
     expect(vegShellsOn(tierQuality("low", 1), "on")).toBe(true);
     expect(vegShellsOn(tierQuality("mid", 1), "on")).toBe(true);
     expect(vegShellsOn({ ...tierQuality("high", 1), vegShells: undefined }, null)).toBe(false);
+  });
+});
+
+describe("the repeating leaf sprays", () => {
+  it("tiles deterministically and converges to neutral leaf light, coverage and slope at the last mip", () => {
+    const tile = shootTile();
+    const copy = shootTile();
+    expect(tile.length).toBe(4 * SHOOT_SIZE * SHOOT_SIZE);
+    expect(tile.every((v, i) => v === copy[i])).toBe(true);
+    function mean(channel: number) {
+      let sum = 0;
+      for (let i = channel; i < tile.length; i += 4) sum += tile[i];
+      return sum / (255 * SHOOT_SIZE * SHOOT_SIZE);
+    }
+    expect(mean(0)).toBeCloseTo(0.389, 3);
+    expect(mean(1)).toBeCloseTo(0.602, 3);
+    expect(Math.abs(mean(2) - 0.5)).toBeLessThan(0.01);
+    expect(Math.abs(mean(3) - 0.5)).toBeLessThan(0.01);
+    // An interior fragment of a fully revealed crown is always covered, even
+    // in a dark gap between shoots. At the very rim the last leaf is eroded.
+    for (let i = 0; i < tile.length; i += 4) {
+      const en = 0.5 + (tile[i + 1] / 255 - 0.602) * 0.68 + (tile[i] / 255 - 0.389) * 0.13;
+      if (!(en > 0 && en < VEG_LOOK.erosion.max)) throw new Error(`Unexpected coverage ${en} at ${i}`);
+    }
   });
 });
 
@@ -1087,14 +1135,16 @@ describe("the shell shaders", () => {
     expect(fs.indexOf("float crease =")).toBeLessThan(fs.indexOf("* crease *"));
   });
 
-  it("erode a ragged silhouette from object-space noise, never screen space", () => {
+  it("erode the silhouette from the mipmapped shoots in object space", () => {
     const E = L.erosion;
     // Held to 1, so the rim glow's pow never gets a base under 0 (glsl.ts POW_BASE_NOTE).
     expect(fs).toContain("float facing = min( abs( dot( Ns, V ) ), 1.0 );");
-    expect(fs).toContain("vec3 qe = vVegLocal / vVegEdgeM;");
-    expect(fs).toContain("float en = sectVegNoise( qe ) * 0.65 + sectVegNoise( qe * 2.31 + vec3( 7.7, 3.1, 5.3 ) ) * 0.35;");
+    expect(fs).toContain(`vec3 tile = vVegLocal / ( ${glslFloat(L.leaves.tileM)} + vVegEdgeM * 2.4 );`);
+    expect(fs).toContain("float en = 0.5 + ( spray.g - 0.602 ) * 0.68 + ( spray.r - 0.389 ) * 0.13;");
+    expect(count(fs, "texture2D( tVegShoots")).toBe(3);
+    expect(fs.lastIndexOf("texture2D( tVegShoots")).toBeLessThan(fs.indexOf("discard;"));
     expect(fs).toContain(`float thr = smoothstep( ${glslFloat(E.from)}, 1.0, 1.0 - facing ) * ${glslFloat(E.max)};`);
-    expect(fs).toContain("float alpha = clamp( ( en - thr ) / max( fwidth( en ), 1e-4 ) + 0.5, 0.0, 1.0 );");
+    expect(fs).toContain("float alpha = clamp( ( en - thr ) / max( fwidth( en - thr ), 1e-4 ) + 0.5, 0.0, 1.0 );");
     expect(fs).toContain("if ( en < thr ) discard;");
     expect(fs).toContain("#ifdef ALPHA_TO_COVERAGE");
     expect(fs).not.toContain("gl_FragCoord");
@@ -1126,10 +1176,9 @@ describe("the shell shaders", () => {
     expect(L.light.floor).toBeLessThan(0.7);
     expect(fs).toContain(`col *= ${glslFloat(L.light.gain)};`);
     expect(fs).toContain("vec3 amb = mix(");
-    // A deep crown (vegDepth) loses sun and brightness on its lower half only: by the height on the unit shell (a
-    // flat pad's top stays its top). The underside's occlusion still goes by the direction from the centre.
+    // The crown's lower half and underside follow the unit shell, even on a pine pad.
     expect(fs).toContain(`float deep = vVegInfo.z * ( 1.0 - smoothstep( ${glslFloat(L.depth.low[0])}, ${glslFloat(L.depth.low[1])}, normalize( vVegUnit ).y ) );`);
-    expect(fs).toContain(`float under = smoothstep( ${glslFloat(L.occlusion.underRange[0])}, ${glslFloat(L.occlusion.underRange[1])}, Nc.y );`);
+    expect(fs).toContain(`float under = smoothstep( ${glslFloat(L.occlusion.underRange[0])}, ${glslFloat(L.occlusion.underRange[1])}, normalize( vVegUnit ).y );`);
     for (const s of [vs, fs]) expect(s).toContain("varying vec3 vVegUnit;");
     expect(vs).toContain("vVegUnit = n0;");
     expect(vs.indexOf("vVegUnit = n0;")).toBeGreaterThan(vs.indexOf("vec3 n0 = normalize( position );"));
@@ -1140,11 +1189,9 @@ describe("the shell shaders", () => {
     expect(fs).toContain(
       `col *= mix( ${glslFloat(L.occlusion.under)}, 1.0, under ) * crease * ( 1.0 - deep * ${glslFloat(L.depth.dark)} ) * mix( ${glslFloat(L.leaves.dark)}, ${glslFloat(L.leaves.bright)}, leaf );`,
     );
-    // Leaves: two brightness fields, each faded out before its cells shrink under a couple of pixels.
-    expect(fs).toContain("float pxM = length( fwidth( vVegLocal ) );");
-    expect(fs).toContain(`sectVegNoise( vVegLocal / ${glslFloat(L.leaves.fineM)} + vec3( 3.3, 9.1, 1.7 ) )`);
-    expect(fs).toContain(`sectVegNoise( vVegLocal / ${glslFloat(L.leaves.coarseM)} + vec3( 11.9, 2.3, 7.1 ) )`);
-    expect(L.leaves.fineM).toBeLessThan(L.leaves.coarseM);
+    expect(fs).toContain("slope += vec3( ty.x + tz.x, tx.y + tz.y, tx.x + ty.y )");
+    expect(fs).toContain("float leaf = clamp( 0.5 + ( spray.r - 0.389 ) * 2.0, 0.0, 1.0 );");
+    expect(fs).toContain("float tips = leaf * leaf * ( 1.0 - deep );");
     expect(L.leaves.dark).toBeLessThan(1);
     expect(L.leaves.bright).toBeGreaterThan(1);
     expect(fs).toContain("float toward = pow( max( dot( - V, uVegSun ), 0.0 ), ");
@@ -1244,19 +1291,21 @@ describe("the shell shaders", () => {
     });
   });
 
-  it("hand a tree to the baked card near the camera: the same ground cell and switch distance on both sides", () => {
-    // The card's fragment stage and the shell's vertex stage share these lines, so one of the two always draws.
+  it("overlap cards and shoots across one continuous threshold in world space", () => {
     const cell = farCutCellGlsl("X", "L");
-    expect(cell).toContain(`vec2 sectCell = floor( X.xz / ${glslFloat(CARD_LOOK.farCut.cellM)} );`);
-    expect(cell).toContain("float sectCellH = fract( sin( dot( sectCell, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );");
-    expect(cell).toContain("bool sectCellFar = sectCellD > mix( L.x, L.y, sectCellH ) || sectCellEl > mix(");
+    expect(cell).toContain(`vec2 sectCell = X.xz / ${glslFloat(CARD_LOOK.farCut.cellM)};`);
+    expect(cell).not.toContain("floor(");
+    expect(cell).toContain("float sectCrossover = max( sectByRange, sectByHeight );");
     expect(vs).toContain("uniform vec2 uVegNear;");
     expect(vs).toContain(farCutCellGlsl("vVegCenter", "uVegNear"));
+    expect(vs).toContain("vVegReveal = smoothstep( -1.0, 0.28, sectCrossover );");
+    expect(fs).toContain("thr += ( 1.0 - vVegReveal ) * 0.90;");
     expect(vs).toContain("if ( ! sectCellFar ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );");
     const card = cardFarCutGlsl();
     expect(card).toContain("if ( uSectCardFar.y > 0.0 ) {");
     expect(card).toContain(farCutCellGlsl("vSectCardWorld", "uSectCardFar"));
-    expect(card).toContain("if ( sectCellFar ) discard;");
+    expect(card).toContain("if ( sectCrossover >= 1.0 ) discard;");
+    expect(card).toContain("diffuseColor.a *= 1.0 - smoothstep( -0.28, 1.0, sectCrossover );");
     expect(CARD_LOOK.farCut.from).toBeLessThan(CARD_LOOK.farCut.to);
     // Looking down on a forest the shells draw at any distance: from 11 to 19 degrees.
     expect(CARD_LOOK.farCut.above[0]).toBeGreaterThan(0.1);

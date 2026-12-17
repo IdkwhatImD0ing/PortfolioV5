@@ -320,6 +320,72 @@ describe("the night-baked stops' pull toward the sunset bake (night-bake.ts)", (
   });
 });
 
+describe("lantern light on the gate and summit", () => {
+  const hotspot = (name: string, extra: Record<string, unknown> = {}) => {
+    const mat = new MeshBasicMaterial({ map: new Texture() });
+    mat.name = name;
+    mat.userData = { baked: true, ...extra };
+    patchMaterial(mat, { lit: true, exposure: 1, highlight: { value: 0 } });
+    return mat;
+  };
+  const apply = "outgoingLight = sectLanternBounce( outgoingLight, vSectWorld );";
+
+  it("lights the original architecture once after its surface treatment and before fog, also on live materials", () => {
+    const gate = hotspot("baked.gate_A0");
+    const summit = hotspot("baked.summit_A0");
+    expect(gate.customProgramCacheKey()).toBe(hotspot(gate.name).customProgramCacheKey());
+    expect(gate.customProgramCacheKey().match(/silk-\w+/)?.[0]).not.toBe(summit.customProgramCacheKey().match(/silk-\w+/)?.[0]);
+    for (const mat of [
+      gate,
+      summit,
+      hotspot("baked.gate_A0.surface.metal", { sectSurface: "metal" }),
+      hotspot("baked.summit_A0.detail.paving", { detail: "paving" }),
+      hotspot("baked.summit_A0.detail.tiles.surface.glaze", { detail: "tiles", sectSurface: "glaze" }),
+    ]) {
+      for (const live of [false, true]) {
+        if (live) setMaterialLive(mat, { atlas: liveAtlasOf(mat.name)!, cls: liveClassOfMaterial(mat) });
+        const fs = compile(mat).fragmentShader;
+        expect(mat.customProgramCacheKey(), mat.name).toContain("|silk-");
+        expect(fs.split(apply), mat.name).toHaveLength(2);
+        expect(fs.indexOf(apply)).toBeGreaterThan(fs.indexOf("vec3 outgoingLight"));
+        expect(fs.indexOf(apply)).toBeLessThan(fs.indexOf("#include <fog_fragment>"));
+      }
+    }
+  });
+
+  it("leaves unrelated stops, terrain, glows and the new Blender vertex bake alone", () => {
+    for (const mat of [
+      hotspot("baked.abode_A0"),
+      hotspot("baked.summit_A1"),
+      hotspot("baked.gate_A0.glow.rune_cyan"),
+      hotspot("baked.summit_A0.glow.lantern"),
+      hotspot("baked.summit_A0.detail.rock", { detail: "rock" }),
+      hotspot("baked.craft.gate"),
+      hotspot("baked.craft.summit"),
+      hotspot("baked.gate_A0.detail.paving", { detail: "paving" }),
+    ]) {
+      expect(compile(mat).fragmentShader, mat.name).not.toContain("sectLanternBounce");
+      expect(mat.customProgramCacheKey(), mat.name).not.toContain("|silk-");
+    }
+  });
+});
+
+it("grades the daylight cliff bake, preserving the abode’s own blue-hour light", () => {
+  const cliff = (area: string) => {
+    const mat = new MeshBasicMaterial({ vertexColors: true });
+    mat.name = "baked.craft." + area + ".rock";
+    mat.userData = { baked: true, detail: "rock" };
+    prepareBakedMaterial(mat);
+    return compile(mat);
+  };
+  const day = cliff("mirror");
+  const dusk = cliff("abode");
+  expect(day.fragmentShader).toContain("uRockField");
+  expect(day.uniforms.uKarstDay).toBe(SECT_PULL.uSectPullAmount);
+  expect(dusk.uniforms.uKarstDay).not.toBe(SECT_PULL.uSectPullAmount);
+  expect(dusk.uniforms.uKarstDay).toEqual({ value: 1 });
+});
+
 describe("wet rock on baked surfaces", () => {
   const baked = () => {
     const mat = new MeshBasicMaterial({ map: new Texture() });
@@ -572,6 +638,10 @@ describe("weathering on baked surfaces with no detail class", () => {
     expect(sh.vertexShader).toContain("vSectWorld = ");
     // One switch for every material, on; the ground noise every layer shares.
     expect(sh.uniforms.uSectWeather).toBe(SECT_WEATHER.uSectWeather);
+    expect(sh.uniforms.tSectDetail).toBe(uniforms.tSectDetail);
+    expect(sh.uniforms.uSectDetailOn).toBe(uniforms.uSectDetailOn);
+    expect(sh.uniforms.uSectSun).toBe(uniforms.uSectSun);
+    expect(sh.uniforms.uSectPolishSky).toBe(SECT_ENV.uSectEnvHorizon);
     expect(SECT_WEATHER.uSectWeather.value).toBe(1);
     expect((sh.uniforms.tSectGroundNoise as { value: unknown }).value).toBe(getGroundNoiseTexture());
     expect(count(fs, "uniform sampler2D tSectGroundNoise;")).toBe(1);
@@ -647,11 +717,11 @@ describe("weathering on baked surfaces with no detail class", () => {
     copy.name = "baked.gate_A0";
     copy.userData = { baked: true };
     // A hotspot's copy (some of them move), even if asked for the weathering.
-    patchMaterial(copy, { lit: true, exposure: 1, highlight: { value: 0 }, weather: true });
+    patchMaterial(copy, { lit: true, exposure: 1, highlight: { value: 0 }, weather: uniforms });
     const pond = new MeshBasicMaterial({ map: new Texture() });
     pond.name = "baked.gate_A0";
     pond.userData = { baked: true };
-    patchMaterial(pond, { lit: false, exposure: 1, water: createWaterUniforms({ level: 0, disc: null }), weather: true });
+    patchMaterial(pond, { lit: false, exposure: 1, water: createWaterUniforms({ level: 0, disc: null }), weather: uniforms });
     const cut = new MeshBasicMaterial({ map: new Texture(), alphaTest: 0.5 });
     cut.name = "baked.gate_A0";
     cut.userData = { baked: true };
@@ -793,6 +863,20 @@ describe("reflective surfaces (sky reflection, Fresnel, sun glint)", () => {
     expect(sh.fragmentShader).not.toContain("sectEnvSky");
     expect(sh.uniforms.tSectSky).toBeUndefined();
     expect(mat.customProgramCacheKey()).not.toContain("surface");
+  });
+
+  it("keeps the metal finish in object space through rigid motion without a new texture", () => {
+    for (const kind of ["metal", "iron"] as const) {
+      const sh = compile(baked("baked.arena_A0.surface.metal", { sectSurface: kind }));
+      expect(sh.vertexShader).toContain("vec3 localMetal = transformed * vec3( length( modelMatrix[0].xyz )");
+      expect(sh.vertexShader).toContain("vSectForgeUv = vec2( localMetal.x");
+      expect(sh.fragmentShader).toContain("varying vec2 vSectForgeUv;");
+      expect(sh.fragmentShader).toContain("texture2D( tSectForge, vSectForgeUv");
+      expect((sh.uniforms.tSectForge as { value: unknown }).value).toBe(getNoiseTexture());
+    }
+    const roof = compile(baked("baked.gate_A1.surface.glaze", { sectSurface: "glaze" }));
+    expect(roof.uniforms.tSectForge).toBeUndefined();
+    expect(roof.vertexShader).not.toContain("localMetal");
   });
 
   it("reflects the shared sky on a tagged material, after the bake and before the opaque output", () => {
@@ -983,6 +1067,37 @@ describe("reflective surfaces (sky reflection, Fresnel, sun glint)", () => {
 });
 
 describe("near pines", () => {
+  it("adds folded shoots only on the green parts of the opaque atlas", () => {
+    const pine = new MeshBasicMaterial({ map: new Texture(), name: "trees.mesh.mirror" });
+    prepareBakedMaterial(pine);
+    const { fragmentShader: fs, uniforms } = compile(pine);
+    expect(pine.customProgramCacheKey()).toContain("|canopy");
+    expect(uniforms.tVegShoots).toEqual({ value: expect.any(Texture) });
+    expect(fs).toContain("float foliage = sectLeaf( texel )");
+    expect(fs).toContain("sectGraded = sectNearLeaves( sectGraded, sectTexel, vSectWorld );");
+    expect(fs.indexOf("vec3 sectNearLeaves(")).toBeGreaterThan(fs.indexOf("float sectLeaf("));
+    expect(prepareCard("twig", true).shader.fragmentShader).not.toContain("tVegShoots");
+    expect(prepareCard(undefined, false).shader.fragmentShader).not.toContain("tVegShoots");
+  });
+
+  it("thins sunlit green needle fans, protecting the gate's jade and separate rock and ornament meshes", () => {
+    for (const id of ["gate", "mirror", "abode", "gate.rock", "mirror.rock", "summit", "arena"]) {
+      const pine = new MeshBasicMaterial({ vertexColors: true, name: "baked.craft." + id });
+      prepareBakedMaterial(pine);
+      const { fragmentShader: fs, uniforms } = compile(pine);
+      if (["gate", "mirror", "abode"].includes(id)) {
+        expect(uniforms.tVegShoots).toEqual({ value: expect.any(Texture) });
+        expect(pine.customProgramCacheKey()).toContain("|craft-pines");
+        expect(fs).toContain("texel.gg - texel.rb");
+        expect(fs).toContain("abs( p.z - 12.0 ) < 5.0");
+        expect(fs).toContain("spray.g < foliage");
+        expect(fs).not.toContain("sectLeaf(");
+      } else {
+        expect(fs).not.toContain("tVegShoots");
+      }
+    }
+  });
+
   it("lifts near pine trunks, pads and twig cards before the grade, and nothing else", () => {
     const pine = new MeshBasicMaterial({ map: new Texture() });
     pine.name = "trees.mesh.abode";

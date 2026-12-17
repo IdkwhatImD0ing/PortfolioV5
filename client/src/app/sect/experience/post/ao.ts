@@ -50,7 +50,8 @@ uniform vec2 uNearFar;
 // x, y: 1 / P00, 1 / P11 (view x and y per NDC unit at distance 1).
 uniform vec2 uProjInv;
 float sectLinearZ( vec2 uv ) {
-  float d = texture2D( tDepth, uv ).r;
+  // A single-level depth target. The steps below can diverge within a quad.
+  float d = textureLod( tDepth, uv, 0.0 ).r;
   return uNearFar.x * uNearFar.y / ( uNearFar.y - d * ( uNearFar.y - uNearFar.x ) );
 }
 vec3 sectViewPos( vec2 uv, float z ) {

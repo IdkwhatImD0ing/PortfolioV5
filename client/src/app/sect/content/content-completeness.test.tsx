@@ -230,7 +230,8 @@ describe("reader and panel structure", () => {
     for (const a of AREA_IDS) {
       const html = renderToStaticMarkup(<AreaPanel area={a} onOpen={noop} />);
       const s = areaSummary(a);
-      expect(html).toContain("visibility:hidden");
+      expect(html).toContain("opacity:0");
+      expect(html).toContain('inert=""');
       expect(html).toContain('lang="zh"');
       expect(textOf(html)).toContain(normText(s.action));
       expect(textOf(html)).toContain(normText(s.title));

@@ -39,7 +39,7 @@ import {
 import { BVH_MS_PER_KTRI, bvhCostMs, bvhWanted, deferUpload, mayBuildBvh, mayPostBvh, updateBvhRate, uploadWaitedMs } from "@/lib/sect/background-work";
 import { setUploadPriority } from "@/lib/sect/gpu-queue";
 import { fovForAspect, samplePath, sampleCamera } from "@/lib/sect/camera-path";
-import { applyShow, type FarFrame } from "@/lib/sect/far";
+import { applyShow, parseFarParam, type FarFrame } from "@/lib/sect/far";
 import { framingAt, framingFrame, framingSide, framingTable } from "@/lib/sect/framing";
 import {
   clampLook,
@@ -96,6 +96,8 @@ import { SpanTimer } from "./reflect/timer";
 import { Flames } from "./flames";
 import { Cranes, ForgeFire, FormationCore, IncenseSmoke, Petals } from "./fx";
 import { createGrassDebug, Grass, type GrassDebug } from "./grass";
+import { Karst } from "./karst";
+import { makeRidges } from "./ridges";
 import { IDLE_ON, IDLE_TIME, updateIdle } from "./idle";
 import { Life } from "./life";
 import { LiveLight } from "./live";
@@ -499,7 +501,9 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
     const mat = m.material as ShaderMaterial;
     mat.depthTest = true;
     mat.depthFunc = LessEqualDepth;
-    mat.onBeforeCompile = (shader) => {
+    const prepareSky = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      prepareSky.call(mat, shader, renderer);
       // Just inside the far plane (exactly on it the dome would be clipped).
       shader.vertexShader = shader.vertexShader.replace(/}\s*$/, "  gl_Position.z = gl_Position.w * 0.999999;\n}\n");
     };
@@ -532,6 +536,7 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
   }, [fog, meta]);
 
 
+  const ridges = useMemo(() => makeRidges(fog), [fog]);
   const cloudSea = useMemo(() => {
     const m = new Mesh(
       new CircleGeometry(8800, 96).rotateX(-Math.PI / 2),
@@ -601,6 +606,7 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
     setLookHaze(fogNow ? fogNow.color : blend(look.a, S.haze.color, T.haze));
     if (look.disc) {
       const m = (look.disc.material as ShaderMaterial).uniforms;
+      m.uCoverage.value = u.uCoverage.value;
       (m.uColor.value as Color).set(now.meta.moon.color);
       (m.uFogColor.value as Color).set(S.haze.color);
     }
@@ -609,12 +615,12 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
 
   useEffect(
     () => () => {
-      for (const o of [dome, cloudSea, ...(moon ? moon.children : [])] as Mesh[]) {
+      for (const o of [dome, cloudSea, ridges, ...(moon ? moon.children : [])] as Mesh[]) {
         o.geometry.dispose();
         (o.material as ShaderMaterial).dispose();
       }
     },
-    [dome, cloudSea, moon],
+    [dome, cloudSea, ridges, moon],
   );
 
   useFrame((state) => {
@@ -627,6 +633,7 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
     ctx.waterfallMaterial.uniforms.uTime.value = t;
     ctx.wetRock?.update(camera.position);
     if (moon) {
+      (moon.children[1] as Mesh<PlaneGeometry, ShaderMaterial>).material.uniforms.uTime.value = t;
       moon.quaternion.copy(camera.quaternion);
       moon.updateMatrixWorld();
     }
@@ -653,6 +660,7 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
   return (
     <>
       <primitive object={dome} />
+      <primitive object={ridges} />
       {moon && <primitive object={moon} />}
       <primitive object={cloudSea} />
     </>
@@ -881,6 +889,7 @@ function showScenes(set: LoadedSet, visible: boolean): void {
  * before all of that is done (`ready`); until then the backdrop's proxy stands in for it.
  */
 function World({
+  areas,
   global,
   chunks,
   store,
@@ -890,6 +899,7 @@ function World({
   farFull = false,
   onGlobalReady,
 }: {
+  areas: SectMeta["areas"];
   global: LoadedSet | null;
   chunks: LoadedSet[];
   store: SectStore;
@@ -916,6 +926,10 @@ function World({
   const seen = useRef(new WeakSet<LoadedSet>());
   /** The draw rule's view of the frame, rewritten each frame. */
   const farFrame = useRef<FarFrame>({ frame: 0, only: null, farFull: false, calm: false });
+  const farRange = useMemo(() => {
+    if (typeof window !== "undefined" && parseFarParam(window.location.search) === "on") return undefined;
+    return { eye: camera.position, anchors: new Map(areas.map((a) => [a.id, a.anchor])) };
+  }, [areas, camera]);
   /** Stand-in for the composer's buffer while shaders compile (see warm below); made on first use. */
   const warmTarget = useRef<WebGLRenderTarget | null>(null);
   useEffect(() => {
@@ -979,7 +993,12 @@ function World({
       const priority = () => setUploadPriority({ global: s === live.current.global, headed: headed(s), inView: inView(s) });
       const queue = gpuQueue(gl);
       let uploaded = false;
-      const uploads = Promise.all(s.textures.map((t) => queue.uploadTexture(t, { priority, wait, alive: () => alive(s) }))).finally(() => {
+      const opts = { priority, wait, alive: () => alive(s) };
+      const jobs = s.textures.map((t) => queue.uploadTexture(t, opts));
+      // The backdrop also contains stand-ins for areas we may never see.
+      // Leave it demand-loaded under the loading screen.
+      if (s !== live.current.global) jobs.push(queue.uploadGeometry(s.scenes, opts));
+      const uploads = Promise.all(jobs).finally(() => {
         uploaded = true;
       });
       // The shaders compile alongside the uploads once nothing moves on screen (the camera at rest, or
@@ -1062,7 +1081,9 @@ function World({
     ff.frame = f;
     ff.only = only;
     ff.farFull = live.current.farFull;
-    // A first far show's long frame (its buffers' uploads) goes where nobody sees it.
+    ff.range = farRange;
+    // Stagger the first far draws even after priming. A visibility change
+    // can also invalidate the light's shadow map and the reflection passes.
     ff.calm = ff.farFull && (store.veiled || store.inked || cameraStill(store));
     // Near (drawn) or far, each chunk by lib/sect/far.ts. `chunks` comes through the canvas's own
     // React root and may still hold a set the streamer has dropped (and disposed): that one stays
@@ -2715,10 +2736,12 @@ function SectCanvas(props: SectCanvasProps) {
       <CameraRig store={store} />
       <FreeLookInput store={store} onLookDrag={onLookDrag} />
       <Atmosphere meta={meta} ctx={ctx} store={store} />
+      {global && <Karst detail={ctx.detail} sun={ctx.sunDir} backdrop={global} />}
       {shownClouds.length > 0 && <CloudPuffs meta={meta} puffs={shownClouds} store={store} overlay={overlay} anchors={anchors} />}
       <OverlayDecor objects={ctx.overlay} overlay={overlay} tier={decorTier} />
       {needsLights && <Lights meta={meta} shadows={shadows} sky={ctx.sky} />}
       <World
+        areas={meta.areas}
         global={global}
         chunks={chunks}
         store={store}

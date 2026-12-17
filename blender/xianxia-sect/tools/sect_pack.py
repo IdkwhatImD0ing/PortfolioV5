@@ -86,7 +86,6 @@ import argparse
 import concurrent.futures as cf
 import glob
 import gzip
-import hashlib
 import io
 import json
 import os
@@ -99,6 +98,7 @@ import time
 
 import numpy as np
 from PIL import Image
+from sect_revs import manifest_revs
 
 # this checkout (a git worktree packs into its own client folder, not the main checkout's)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/")
@@ -1641,25 +1641,6 @@ def full_meta_note(meta, a):
                    a.simplify_px, a.simplify_ref, a.quality, UV_BITS, a.codec,
                    "KHR_meshopt_compression" if a.codec == 1 else "EXT_meshopt_compression"))
     return meta
-
-
-def manifest_revs(man, folder):
-    """{listed file: first 16 hex of the sha256 of its bytes in `folder`} for every file the page fetches through
-    the manifest (data files, detail texture, flyer, global and chunk GLBs, low copies too). The page fetches a
-    file with a rev as <file>?v=<rev>, which the host may cache for a year: a changed file must change its rev."""
-    names = [man[k] for k in ("camera", "meta", "clouds", "flyer", "flyerPath", "detail", "water") if man.get(k)]
-    names += man["global"] + (man["globalLow"] or [])
-    for c in man["chunks"]:
-        names += c["files"] + (c["filesLow"] or [])
-    revs = {}
-    for n in names:
-        with open(os.path.join(folder, n), "rb") as fh:
-            data = fh.read()
-        if n.endswith(".json"):
-            # install_full writes JSON in text mode, which gives CRLF on Windows; git and the host keep LF
-            data = data.replace(b"\r\n", b"\n")
-        revs[n] = hashlib.sha256(data).hexdigest()[:16]
-    return revs
 
 
 def install_full(stage, man, a):

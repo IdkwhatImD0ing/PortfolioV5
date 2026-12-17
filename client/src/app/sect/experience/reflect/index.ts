@@ -132,7 +132,9 @@ export class SectReflections {
       const near = this.probe.schedule.complete
         ? d < REFLECT.mirror.refreshDistance && this.frustum.intersectsSphere(this.mirrorSphere)
         : d < REFLECT.mirror.maxDistance;
-      const signature = near ? `${f.sets.map((s) => (s.drawn ? s.id : "")).join(",")}|${f.quality}` : "";
+      // The probe sees the same distant silhouettes when a full area
+      // arrives. Repeating all six faces on every arrival stalls the flight.
+      const signature = near ? f.quality : "";
       const sched = this.probe.schedule;
       face = sched.next(f.now, near, signature, f.dt, f.snap === true, !still);
       st.settling = sched.face >= 0 || face >= 0 || (sched.complete && sched.fade < 1);

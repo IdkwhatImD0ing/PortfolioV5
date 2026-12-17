@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { bandsKeepMipmaps, GPU_PACE, GPU_QUEUE, gpuPaceFor, gpuView, GRASS_SLICE, mayRunGpuStep, pickGpuJob, PREPARE_SLICE, setUploadPriority, uploadBands, URGENT_PRIORITY } from "./gpu-queue";
 
 describe("uploadBands", () => {
+  it("halves the row budget for a flying camera", () => {
+    const plan = uploadBands(4096, 4096, 4, GPU_QUEUE.movingBandBytes);
+    expect(plan).toHaveLength(16);
+    expect(plan.every(s => s.rows === 256)).toBe(true);
+  });
   it("cuts a 4096 px RGBA map into 8 bands of 512 rows", () => {
     const b = uploadBands(4096, 4096);
     expect(b).toHaveLength(8);
@@ -143,9 +148,12 @@ describe("gpuPaceFor (the pace of one job)", () => {
     expect(placeHere).toBeGreaterThanOrEqual(URGENT_PRIORITY);
     expect(placeAhead).toBeLessThan(URGENT_PRIORITY);
     expect(gpuPaceFor("resting", placeHere)).toEqual(GPU_PACE.resting);
-    // An area loaded ahead, or live light's maps for the next stop (0), go a step a frame.
-    expect(gpuPaceFor("resting", placeAhead)).toEqual(GPU_PACE.moving);
-    expect(gpuPaceFor("resting", 0)).toEqual(GPU_PACE.moving);
+    // A few small buffers can go ahead, still waiting on fences and linking.
+    const ahead = gpuPaceFor("resting", placeAhead);
+    expect(ahead.budgetMs).toBeGreaterThan(0);
+    expect(ahead.budgetMs).toBeLessThan(GPU_PACE.resting.budgetMs);
+    expect(ahead.holdForFence && ahead.holdForLinks).toBe(true);
+    expect(gpuPaceFor("resting", 0)).toEqual(ahead);
     // Live light's start at the stop (2) is waited for.
     expect(gpuPaceFor("resting", 2)).toEqual(GPU_PACE.resting);
   });

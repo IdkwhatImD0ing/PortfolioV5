@@ -8,8 +8,8 @@
  * And a program that is ready still costs its first use: three reads its link status and logs and
  * then its uniform and attribute locations (WebGLProgram onFirstUse), synchronous round trips to the
  * GPU process, which answer only once everything queued there before them is done. Left to the
- * frame that first draws with the program, that is behind the frame's own uploads (a set's first
- * frame uploads all its geometry): 10 to 40 ms. primePrograms runs it before anything draws with
+ * frame that first draws with the program, that can wait behind other uploads for
+ * 10 to 40 ms. primePrograms runs it before anything draws with
  * the program, once the GPU process has worked through what was queued (gpuDrained), so the answer
  * comes at once.
  */

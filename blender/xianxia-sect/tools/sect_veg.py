@@ -31,6 +31,7 @@ import re
 import struct
 import sys
 import tempfile
+from sect_revs import refresh_revs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                                  # blender/xianxia-sect
@@ -193,6 +194,8 @@ def main(argv=None):
         print("sect_veg: %s" % e, file=sys.stderr)
         return 2
     removed = write(a.dst, files, index)
+    if os.path.realpath(a.dst) == os.path.realpath(DST):
+        refresh_revs(os.path.dirname(DST))
     print("sect_veg: %s -> %s" % (path, a.dst))
     tot = dict(rows=0, kept=0, cards=0, mesh=0)
     drop_all = {}

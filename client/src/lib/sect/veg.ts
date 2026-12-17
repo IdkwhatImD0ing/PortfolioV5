@@ -264,8 +264,8 @@ export interface VegLook {
   palettes: Record<VegTone, readonly [string, string, string, string]>;
   /** Per crown: brightness +- value, and a warm-cool tilt +- hue. */
   vary: { value: number; hue: number };
-  /** Leaves: two brightness fields with cells `fineM` and `coarseM` metres across take a leaf from `dark` to `bright` times the crown's colour. */
-  leaves: { fineM: number; coarseM: number; dark: number; bright: number };
+  /** Length of the repeating spray of leaves, and its deepest shade and brightest tips. */
+  leaves: { tileM: number; dark: number; bright: number };
   /** Share of the scene's grade (look.ts sectGrade, then the near pines' shade) applied, as on the baked cards. */
   grade: number;
   /**
@@ -345,7 +345,7 @@ export const VEG_LOOK: VegLook = {
     bamboo: ["#27451c", "#3f6d2a", "#5f8a34", "#a3b65a"],
   },
   vary: { value: 0.24, hue: 0.09 },
-  leaves: { fineM: 0.32, coarseM: 0.95, dark: 0.66, bright: 1.22 },
+  leaves: { tileM: 7.6, dark: 0.46, bright: 1.42 },
   grade: 1,
   trunk: {
     // The scene's own trunks (nature.py), which scale with the tree: a broadleaf's tube is 0.034 of the prototype's
@@ -647,6 +647,18 @@ export interface ShellOptions {
  * others comes from vegDepth. `trunks` holds a trunk (plantTrunk) for each of these plants but shrubs.
  */
 export function shellInstances(veg: VegData, families: readonly string[], opts: ShellOptions = {}): ShellInstances {
+  return finishSteps(shellInstanceSteps(veg, families, opts));
+}
+
+function finishSteps<T>(steps: Generator<void, T, void>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Same packed arrays, with pause points so a large forest needn't block a frame of flight. */
+export function* shellInstanceSteps(veg: VegData, families: readonly string[], opts: ShellOptions = {}): Generator<void, ShellInstances, void> {
   const look = opts.look ?? VEG_LOOK;
   const arch = families.map((name) => vegArchetype(name, look));
   const tone = families.map((name, i) => {
@@ -682,6 +694,7 @@ export function shellInstances(veg: VegData, families: readonly string[], opts: 
   const crowns: { i: number; a: VegArchetype; seed: number; list: Crown[] }[] = [];
   let count = 0;
   for (const i of take) {
+    if (crowns.length % 256 === 0) yield;
     const a = arch[veg.family[i]] as VegArchetype;
     const seed = vegSeed(veg.pos[i * 3], veg.pos[i * 3 + 1], veg.pos[i * 3 + 2], look.seedQuantumM);
     const list = plantCrowns(a, veg.height[i], veg.radius[i], vegYaw(veg.yaw[i]), seed, look);
@@ -696,7 +709,9 @@ export function shellInstances(veg: VegData, families: readonly string[], opts: 
   const reach = new Float32Array(count);
   const grow = 1 + look.displace.amount;
   let n = 0;
-  for (const { i, a, seed, list } of crowns) {
+  for (let j = 0; j < crowns.length; j++) {
+    if (j % 256 === 0) yield;
+    const { i, a, seed, list } = crowns[j];
     plantsByArchetype[a]++;
     const x = veg.pos[i * 3];
     const y = veg.pos[i * 3 + 1];
@@ -732,7 +747,8 @@ export function shellInstances(veg: VegData, families: readonly string[], opts: 
     }
     bounds = { center: c, radius, min, max };
   }
-  const depth = vegDepth(center, shape, count, opts.sun ?? null, look);
+  const depth = yield* depthSteps(center, shape, count, opts.sun ?? null, look);
+  yield;
   const trunks = trunkInstances(veg, crowns, tone, look);
   return { count, center, shape, params, depth, byArchetype, plantsByArchetype, plants: crowns.length, cards, skipped, bounds, trunks };
 }
@@ -823,20 +839,23 @@ export function depthTerms(a: DepthCrown, b: DepthCrown, sun: DepthSun | null, l
   const D = look.depth;
   const ox = b.x - a.x;
   const oz = b.z - a.z;
-  const d = Math.hypot(ox, oz);
   let sink = 0;
   const near = D.reach * a.rh;
-  if (d < near) sink = Math.min(Math.max((b.y + b.ry - (a.y + a.ry)) / (D.sinkRel * 2 * a.ry), 0), 1) * (1 - d / near);
+  const over = b.y + b.ry - (a.y + a.ry);
+  if (over > 0 && ox * ox + oz * oz < near * near) {
+    sink = Math.min(over / (D.sinkRel * 2 * a.ry), 1) * (1 - Math.hypot(ox, oz) / near);
+  }
   let shade = 0;
   if (sun) {
     const along = ox * sun.dx + oz * sun.dz;
     if (along > 0 && along <= D.sunReach * a.rh) {
       const off = Math.abs(ox * sun.dz - oz * sun.dx);
-      const wide = 1 - smooth01(D.sideFrom * b.rh, b.rh, off);
-      // b's crown, lowered by the sun's slope over the distance, against a's lower half.
-      const drop = along * sun.rise;
-      const cover = Math.min(b.y + b.ry - drop, a.y) - Math.max(b.y - b.ry - drop, a.y - a.ry);
-      shade = wide * Math.min(Math.max(cover / a.ry, 0), 1);
+      if (off < b.rh) {
+        // b's crown, lowered by the sun's slope over the distance, against a's lower half.
+        const drop = along * sun.rise;
+        const cover = Math.min(b.y + b.ry - drop, a.y) - Math.max(b.y - b.ry - drop, a.y - a.ry);
+        if (cover > 0) shade = (1 - smooth01(D.sideFrom * b.rh, b.rh, off)) * Math.min(cover / a.ry, 1);
+      }
     }
   }
   return { sink, shade };
@@ -845,45 +864,63 @@ export function depthTerms(a: DepthCrown, b: DepthCrown, sun: DepthSun | null, l
 /**
  * Per crown, how deep it sits among the others (0..1): 1 - (1 - sink)(1 - shade), each the largest any
  * neighbour gives (depthTerms). Neighbours come from a level grid of depth.gridM; the order of the crowns
- * does not matter. `center` and `shape` are packed as in ShellInstances. A shading neighbour can stand up
- * to sunReach of this crown's radius along the sun and its own radius off the sun's line, so the search
- * reaches past both for the largest crown in the list.
+ * does not matter. `center` and `shape` are packed as in ShellInstances. Align the grid with the
+ * sunlight: even the largest neighbour casts a shadow only up to sunReach along the axis.
+ * Only the transverse search has to allow for the widest crown in the chunk.
  */
 export function vegDepth(center: Float32Array, shape: Float32Array, count: number, sun: Vec3 | null, look: VegLook = VEG_LOOK): Float32Array {
+  return finishSteps(depthSteps(center, shape, count, sun, look));
+}
+
+function* depthSteps(center: Float32Array, shape: Float32Array, count: number, sun: Vec3 | null, look: VegLook): Generator<void, Float32Array, void> {
   const out = new Float32Array(count);
   if (count === 0) return out;
   const D = look.depth;
   const ray = depthSun(sun);
-  const crowns: DepthCrown[] = new Array(count);
+  const crowns: (DepthCrown & { u: number; v: number })[] = new Array(count);
   const grid = new Map<number, number[]>();
   const G = D.gridM;
   const key = (ix: number, iz: number) => ix * 1_000_003 + iz;
   let maxRh = 0;
   for (let i = 0; i < count; i++) {
-    const c: DepthCrown = { x: center[i * 3], y: center[i * 3 + 1], z: center[i * 3 + 2], ry: shape[i * 4 + 1], rh: Math.max(shape[i * 4], shape[i * 4 + 2]) };
+    if (i % 1024 === 0) yield;
+    const x = center[i * 3], z = center[i * 3 + 2];
+    const u = ray ? x * ray.dx + z * ray.dz : x;
+    const v = ray ? x * ray.dz - z * ray.dx : z;
+    const c = { x, y: center[i * 3 + 1], z, u, v, ry: shape[i * 4 + 1], rh: Math.max(shape[i * 4], shape[i * 4 + 2]) };
     crowns[i] = c;
     if (c.rh > maxRh) maxRh = c.rh;
-    const k = key(Math.floor(c.x / G), Math.floor(c.z / G));
+    const k = key(Math.floor(u / G), Math.floor(v / G));
     const list = grid.get(k);
     if (list) list.push(i);
     else grid.set(k, [i]);
   }
   for (let i = 0; i < count; i++) {
+    if (i % 128 === 0) yield;
     const a = crowns[i];
     if (!(a.ry > 0 && a.rh > 0)) continue;
     // Sink: within reach of a's radius. Shade: up to sunReach of a's radius along the sun and b's radius off it.
-    const q = ray ? Math.max(D.reach * a.rh, Math.hypot(D.sunReach * a.rh, maxRh)) : D.reach * a.rh;
+    const near = D.reach * a.rh;
+    const forward = ray ? Math.max(near, D.sunReach * a.rh) : near;
+    const across = ray ? Math.max(near, maxRh) : near;
+    // A micrometre allows for rounding at cell boundaries when rotating a
+    // difference (depthTerms) instead of each position independently.
+    const high = Math.floor((a.u + forward + 1e-6) / G);
+    const left = Math.floor((a.v - across - 1e-6) / G);
+    const right = Math.floor((a.v + across + 1e-6) / G);
     let sink = 0;
     let shade = 0;
-    for (let ix = Math.floor((a.x - q) / G); ix <= Math.floor((a.x + q) / G); ix++) {
-      for (let iz = Math.floor((a.z - q) / G); iz <= Math.floor((a.z + q) / G); iz++) {
+    search: for (let ix = Math.floor((a.u - near - 1e-6) / G); ix <= high; ix++) {
+      for (let iz = left; iz <= right; iz++) {
         const list = grid.get(key(ix, iz));
         if (!list) continue;
         for (const j of list) {
-          if (j === i) continue;
-          const t = depthTerms(a, crowns[j], ray, look);
+          const b = crowns[j];
+          if (j === i || b.y + b.ry <= a.y - a.ry) continue;
+          const t = depthTerms(a, b, ray, look);
           if (t.sink > sink) sink = t.sink;
           if (t.shade > shade) shade = t.shade;
+          if (sink >= 1 || shade >= 1) break search;
         }
       }
     }
@@ -1135,8 +1172,9 @@ varying vec3 vVegCenter;
 varying vec3 vVegUnit;
 // The plant's sun, the bough cells' size (m), the crown's depth among the others (0..1), its yaw.
 varying vec4 vVegInfo;
-// The erosion cells' size (m).
+// The erosion cells' size (m) and the fraction of the shoots showing past the card.
 varying float vVegEdgeM;
+varying float vVegReveal;
 varying vec3 vVegDark;
 varying vec3 vVegMid;
 varying vec3 vVegLight;
@@ -1209,10 +1247,12 @@ void main() {
   vVegLit = SECT_VEG_PALETTE[ tone + 3 ] * k;
   vec4 mvPosition = viewMatrix * worldP;
   gl_Position = projectionMatrix * mvPosition;
-  // Near the camera the baked card draws this tree (it has the detail); the shell takes over past its ground
-  // cell's switch distance. The same cell and hash as the card's cut, so one of the two always draws.
+  // Grow in the light-catching shoots before the baked card recedes. Wholly near
+  // crowns stay off screen, so overlapping coverage is confined to the handoff.
+  vVegReveal = 1.0;
   if ( uVegNear.y > 0.0 ) {
 ${farCutCellGlsl("vVegCenter", "uVegNear")}
+    vVegReveal = smoothstep( -1.0, 0.28, sectCrossover );
     if ( ! sectCellFar ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
   }
   #include <fog_vertex>
@@ -1228,7 +1268,7 @@ ${farCutCellGlsl("vVegCenter", "uVegNear")}
  * blended with the direction from the crown's centre, then leant down the boughs' slope, so each bough
  * has a lit side and a shaded side, and the creases between boughs are darker. Their strength is the
  * shared uniform uVegBough: it fades flat when a cell nears a couple of pixels and eases off when a cell
- * is large on screen. Leaves are two finer fields that only change the brightness. Light: wrap sun times
+ * is large on screen. Overlapping leaf sprays break up the light and the silhouette. Light: wrap sun times
  * the plant's sun value between the palette's shade and lit colours, a sky ambient tint where the sun
  * does not reach (cool from above, darker green from below), occlusion under the crown, in the creases
  * and on the lower half of a crown deep among others (vegDepth), and leaves glowing at the silhouette
@@ -1244,11 +1284,14 @@ export function vegFragmentGlsl(look: VegLook = VEG_LOOK): string {
   const E = look.erosion;
   const B = look.boughs;
   const D = look.depth;
-  const means = vegBoughMeans(look);
+  // The default crease's mean from vegBoughMeans, checked in veg.test.ts. Recomputing the
+  // 20,000 field samples on the first shader compile used to cost a frame or more.
+  const meanCrease = B.crease[0] === 0.25 && B.crease[1] === 0.55 ? 0.68957308 : vegBoughMeans(look).creaseShare;
   const above = unitTint(A.above).map((v) => v * A.aboveGain) as Vec3;
   const below = unitTint(A.below).map((v) => v * A.belowGain) as Vec3;
   return /* glsl */ `
 uniform vec3 uVegSun;
+uniform sampler2D tVegShoots;
 // The boughs' strength, one object shared by every chunk and tunable at run time (vegBoughUniform): how far
 // the normal leans down their slope, the brightness at the deepest crease, the share of both kept when a
 // cell is large on screen, unused.
@@ -1270,12 +1313,23 @@ void main() {
   // A pixel's size on the crown along its shorter side: it stays small at the rim, where the surface is seen edge
   // on. Taken before the cut below, so every pixel of a quad still has its neighbours for the derivatives.
   float pxIso = max( min( length( dFdx( vVegLocal ) ), length( dFdy( vVegLocal ) ) ), 1e-5 );
-  // Ragged like leaves at the silhouette: object-space noise, so the edge holds still as the camera moves.
-  vec3 qe = vVegLocal / vVegEdgeM;
-  float en = sectVegNoise( qe ) * 0.65 + sectVegNoise( qe * 2.31 + vec3( 7.7, 3.1, 5.3 ) ) * 0.35;
+  // Project the spray along all three local axes, so the pattern wraps over the
+  // crown and the sides of a pine pad. Filter before discard, including on the rim.
+  vec3 w = vVegUnit * vVegUnit;
+  w *= w;
+  w /= max( w.x + w.y + w.z, 1e-6 );
+  vec3 tile = vVegLocal / ( ${f(look.leaves.tileM)} + vVegEdgeM * 2.4 );
+  vec4 sprayX = texture2D( tVegShoots, tile.zy );
+  vec4 sprayY = texture2D( tVegShoots, tile.xz + vec2( 0.731, 0.143 ) );
+  vec4 sprayZ = texture2D( tVegShoots, tile.xy + vec2( 0.267, 0.618 ) );
+  vec2 spray = sprayX.rg * w.x + sprayY.rg * w.y + sprayZ.rg * w.z;
+  // Mips converge to the tile mean. A dark space between shoots can only
+  // cut the silhouette, leaving the interior and the pine pads intact.
+  float en = 0.5 + ( spray.g - 0.602 ) * 0.68 + ( spray.r - 0.389 ) * 0.13;
   float thr = smoothstep( ${f(E.from)}, 1.0, 1.0 - facing ) * ${f(E.max)};
+  thr += ( 1.0 - vVegReveal ) * 0.90;
 #ifdef ALPHA_TO_COVERAGE
-  float alpha = clamp( ( en - thr ) / max( fwidth( en ), 1e-4 ) + 0.5, 0.0, 1.0 );
+  float alpha = clamp( ( en - thr ) / max( fwidth( en - thr ), 1e-4 ) + 0.5, 0.0, 1.0 );
   if ( alpha <= 0.0 ) discard;
 #else
   if ( en < thr ) discard;
@@ -1294,18 +1348,17 @@ void main() {
   vec3 Nc = normalize( vVegWorld - vVegCenter );
   vec3 N = normalize( mix( Ns, Nc, ${f(look.normal.round)} ) );
   vec3 slope = ( bough.yzw * SECT_VEG_TURN ) * boughK;
+  // Fold the individual leaves about their midribs. Each pair of slopes
+  // fades back to zero in the lower mips without extra derivative reads.
+  vec2 tx = ( sprayX.ba - 0.5 ) * w.x;
+  vec2 ty = ( sprayY.ba - 0.5 ) * w.y;
+  vec2 tz = ( sprayZ.ba - 0.5 ) * w.z;
+  slope += vec3( ty.x + tz.x, tx.y + tz.y, tx.x + ty.y ) * 2.65;
   float yawC = cos( vVegInfo.w );
   float yawS = sin( vVegInfo.w );
   slope = vec3( slope.x * yawC + slope.z * yawS, slope.y, - slope.x * yawS + slope.z * yawC );
   N = normalize( N - uVegBough.x * ( slope - dot( slope, N ) * N ) );
-  // Leaves are two finer fields that only change the brightness, each faded out before its cells get smaller
-  // than a couple of pixels (no shimmer in the distance).
-  float pxM = length( fwidth( vVegLocal ) );
-  float leafA = sectVegNoise( vVegLocal / ${f(look.leaves.fineM)} + vec3( 3.3, 9.1, 1.7 ) );
-  float leafB = sectVegNoise( vVegLocal / ${f(look.leaves.coarseM)} + vec3( 11.9, 2.3, 7.1 ) );
-  float fadeA = 1.0 - smoothstep( ${f(look.leaves.fineM * 0.35)}, ${f(look.leaves.fineM * 0.9)}, pxM );
-  float fadeB = 1.0 - smoothstep( ${f(look.leaves.coarseM * 0.35)}, ${f(look.leaves.coarseM * 0.9)}, pxM );
-  float leaf = mix( 0.5, smoothstep( 0.32, 0.68, leafA ), fadeA ) * 0.55 + mix( 0.5, smoothstep( 0.3, 0.7, leafB ), fadeB ) * 0.45;
+  float leaf = clamp( 0.5 + ( spray.r - 0.389 ) * 2.0, 0.0, 1.0 );
   // Warm sun with wrap lighting, times the plant's own sun (0 in terrain shadow).
   // The bake's key light stands higher than the sun and reaches most crowns: a floor under the plant's own sun.
   vec3 key = normalize( uVegSun + vec3( 0.0, ${f(L.lift)}, 0.0 ) );
@@ -1323,13 +1376,15 @@ void main() {
   col *= mix( vec3( 1.0 ), amb, ${f(A.amount)} * ( 1.0 - sun ) );
   // Occlusion: the underside, the creases between boughs, and a deep crown's lower half. The crease (uVegBough.y at
   // the deepest) eases to the field's mean as the boughs weaken, so its mean brightness is the same at every strength.
-  float under = smoothstep( ${f(O.underRange[0])}, ${f(O.underRange[1])}, Nc.y );
+  float under = smoothstep( ${f(O.underRange[0])}, ${f(O.underRange[1])}, normalize( vVegUnit ).y );
   float creaseS = smoothstep( ${f(B.crease[0])}, ${f(B.crease[1])}, bough.x );
-  float crease = 1.0 - ( 1.0 - uVegBough.y ) * ( 1.0 - mix( ${f(means.creaseShare)}, creaseS, boughK ) );
+  float crease = 1.0 - ( 1.0 - uVegBough.y ) * ( 1.0 - mix( ${f(meanCrease)}, creaseS, boughK ) );
   col *= mix( ${f(O.under)}, 1.0, under ) * crease * ( 1.0 - deep * ${f(D.dark)} ) * mix( ${f(look.leaves.dark)}, ${f(look.leaves.bright)}, leaf );
   // Leaves lit from behind glow at the silhouette when the view looks toward the sun.
   float toward = pow( max( dot( - V, uVegSun ), 0.0 ), ${f(T.power)} );
-  col += ${glslVec3(hexToLinear(T.color))} * toward * pow( 1.0 - facing, ${f(T.rim)} ) * ${f(T.amount)} * vVegInfo.x;
+  float tips = leaf * leaf * ( 1.0 - deep );
+  col += vVegLit * vec3( 1.14, 0.91, 0.54 ) * ( sun * tips * 0.46 );
+  col += ${glslVec3(hexToLinear(T.color))} * toward * pow( 1.0 - facing, ${f(T.rim)} ) * ${f(T.amount)} * vVegInfo.x * ( 0.36 + 1.82 * tips );
   // The scene's grade, as the baked cards get it.
   col *= ${f(L.gain)};
   col = mix( col, sectTreeShade( sectGrade( col ), col ), ${f(look.grade)} );
@@ -1411,8 +1466,8 @@ void main() {
   vVegBark = SECT_VEG_BARK[ clamp( int( iTrunk.w + 0.5 ), 0, ${bark.length - 1} ) ];
   vec4 mvPosition = viewMatrix * worldP;
   gl_Position = projectionMatrix * mvPosition;
-  // Near the camera the baked card draws this tree, its own trunk with it: the same cell and hash as the crown's and
-  // the card's cut, on the foot (the fragment stage trims it by height to where the card is cut).
+  // Near the camera the baked card draws this tree with its own trunk.
+  // Cull by the foot, then blend by height as the card thins.
   if ( uVegNear.y > 0.0 ) {
 ${farCutCellGlsl("vVegFoot", "uVegNear")}
     if ( ! sectCellFar ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
@@ -1450,16 +1505,18 @@ void main() {
   float across = vVegRib.x;
   // Taken before any cut, so every pixel of a quad still has its neighbours.
   float aa = max( fwidth( across ), 1e-4 );
+  float reveal = 1.0;
   if ( uVegNear.y > 0.0 ) {
     vec3 vegCut = vec3( vVegFoot.x, vVegWorld.y, vVegFoot.z );
 ${farCutCellGlsl("vegCut", "uVegNear")}
     if ( ! sectCellFar ) discard;
+    reveal = smoothstep( -1.0, 0.28, sectCrossover );
   }
 #ifdef ALPHA_TO_COVERAGE
-  float alpha = vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );
+  float alpha = reveal * vVegRib.y * clamp( ( 1.0 - abs( across ) ) / aa + 0.5, 0.0, 1.0 );
   if ( alpha <= 0.0 ) discard;
 #else
-  if ( vVegRib.y < 0.5 ) discard;
+  if ( vVegRib.y < 0.5 || abs( across ) > reveal ) discard;
   float alpha = 1.0;
 #endif
   // A round trunk seen side on: the normal turns from the way the ribbon faces to its side across it.

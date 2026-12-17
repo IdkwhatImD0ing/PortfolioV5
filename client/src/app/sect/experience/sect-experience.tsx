@@ -1786,8 +1786,9 @@ export default function SectExperience() {
         presence = Math.max(presence, p.amount);
         const el = panelRefs.current[p.id];
         if (el) {
-          el.style.opacity = p.amount.toFixed(3);
-          el.style.visibility = p.amount > 0.01 ? "visible" : "hidden";
+          const active = p.amount > 0.01;
+          if (el.inert === active) el.inert = !active;
+          el.style.opacity = active ? p.amount.toFixed(3) : "0";
           el.style.transform = `translateY(${((1 - p.amount) * 14).toFixed(1)}px)`;
         }
       }
@@ -1891,7 +1892,7 @@ export default function SectExperience() {
       if (at) {
         const panels: DOMRect[] = [];
         for (const p of Object.values(panelRefs.current)) {
-          if (!p || p.style.visibility !== "visible" || Number(p.style.opacity) < 0.05) continue;
+          if (!p || p.inert || Number(p.style.opacity) < 0.05) continue;
           const r = p.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) panels.push(r);
         }

@@ -28,7 +28,7 @@ import {
 } from "three";
 import { fogLibrary, glslFloat, nonFiniteGlsl, type FogConstants } from "@/lib/sect/glsl";
 import { ATMOS } from "@/lib/sect/post";
-import { SECT_LOOK_GPU } from "../materials";
+import { getNoiseTexture, SECT_LOOK_GPU } from "../materials";
 import { primePrograms, programsReady } from "../program-prime";
 
 const CLOUD_SHADOW_FRAGMENT = (fog: FogConstants) => /* glsl */ `
@@ -47,30 +47,12 @@ ${fogLibrary(fog)}
 #define CS_LIT_HI ${glslFloat(ATMOS.cloudShadow.lit[1])}
 #define CS_GLOW_LO ${glslFloat(ATMOS.cloudShadow.glow[0])}
 #define CS_GLOW_HI ${glslFloat(ATMOS.cloudShadow.glow[1])}
-float csHash( vec2 p ) {
-  vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
-  p3 += dot( p3, p3.yzx + 33.33 );
-  return fract( ( p3.x + p3.y ) * p3.z );
-}
-float csNoise( vec2 p ) {
-  vec2 i = floor( p );
-  vec2 f = fract( p );
-  vec2 u = f * f * ( 3.0 - 2.0 * f );
-  float a = csHash( i );
-  float b = csHash( i + vec2( 1.0, 0.0 ) );
-  float c = csHash( i + vec2( 0.0, 1.0 ) );
-  float d = csHash( i + vec2( 1.0, 1.0 ) );
-  return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
-}
-// Three octaves, each turned and drifting a little faster than the last (clouds billow as they go).
+// The same drifting low-frequency field breaks up the sun shafts in the air.
+uniform sampler2D tCloudWeather;
 float csClouds( vec2 p ) {
-  const mat2 R = mat2( 0.8, 0.6, - 0.6, 0.8 );
-  float n = 0.55 * csNoise( p );
-  p = R * p * 2.03 + uDrift * 0.35;
-  n += 0.3 * csNoise( p );
-  p = R * p * 2.01 + uDrift * 0.6;
-  n += 0.15 * csNoise( p );
-  return n;
+  float n = textureLod(tCloudWeather, p * .24, 0.).r;
+  float erosion = textureLod(tCloudWeather, p * .89 + uDrift * .16, 0.).r;
+  return n + (erosion - .5) * .32;
 }
 void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor ) {
   outputColor = inputColor;
@@ -99,7 +81,8 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   float t = length( rd );
   rd /= max( t, 1e-4 );
   float tr = exp( - sectHazeDepth( uCamPos.y, rd.y, t ) - sectCloudDepth( uCamPos.y, rd.y, t ) );
-  outputColor = vec4( inputColor.rgb * ( 1.0 - uStrength * shade * lit * tr ), inputColor.a );
+  vec3 occlusion = vec3(1.26,1.06,.79) * (uStrength * shade * lit * tr);
+  outputColor = vec4( inputColor.rgb * ( 1.0 - occlusion ), inputColor.a );
 }
 `;
 
@@ -118,6 +101,7 @@ export class CloudShadowEffect extends Effect {
         ["uViewInv", new Uniform(new Matrix4())],
         ["uCamPos", new Uniform(new Vector3())],
         ["uDrift", new Uniform(new Vector2())],
+        ["tCloudWeather", new Uniform(getNoiseTexture())],
         ["uStrength", new Uniform(ATMOS.cloudShadow.strength)],
         ["uKeep", new Uniform(new Vector4(0, -1e5, 0, 1e-3))],
         // The look's run-time haze (shared data, materials.ts SECT_LOOK_GPU).
@@ -125,6 +109,11 @@ export class CloudShadowEffect extends Effect {
       ]),
     });
     this.camera = camera;
+  }
+
+  /** Shared with the shaft pass so both samplers move and freeze together. */
+  get drift(): Vector2 {
+    return this.uniforms.get("uDrift")!.value as Vector2;
   }
 
   /** The strength it runs with when not suspended (ATMOS.cloudShadow's, or the journey's). */

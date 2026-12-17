@@ -44,7 +44,10 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, out vec4 outputColor
     // A neighbour that is not a number must not take this pixel with it (lib/sect/glsl.ts POW_BASE_NOTE).
     float sharp = edge * uFinish.y;
     if ( ${nonFiniteGlsl("sharp", 1)} ) sharp = 0.0;
-    c += clamp( sharp, - FINISH_SHARPEN_MAX, FINISH_SHARPEN_MAX ) * inRange;
+    // Preserve shadow colour and AA coverage. A fixed RGB subtraction
+    // around bright roofs and banners produced black, one-pixel outlines.
+    float detail = clamp( sharp, - FINISH_SHARPEN_MAX, FINISH_SHARPEN_MAX ) * inRange;
+    c *= 1.0 + clamp( detail / max(dot(c, luma), .001), -.14, .18 );
     c = max( c, 0.0 );
   }
   float l = dot( c, luma );

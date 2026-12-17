@@ -9,6 +9,7 @@ import {
   LIVE_LOOK,
   LIVE_STOP_KNOBS,
   LIVE_VIEW,
+  lanternBounceGlsl,
   liveApplyGlsl,
   liveArriving,
   liveAtlasOf,
@@ -968,6 +969,37 @@ describe("liveAtlasOf", () => {
   });
 });
 
+describe("the silk lanterns on the old architecture", () => {
+  it("places each mirrored gate pair at the paper band below its beam", () => {
+    const gate = lanternBounceGlsl("gate");
+    expect(callArgs(gate, "vec3 a = vec3").map(Number)).toEqual([8.955, 50.23, 12.79]);
+    expect(callArgs(gate, "vec3 b = vec3").map(Number)).toEqual([13.05, 47.8093, 12.79]);
+    expect(gate).toContain("a.x *= side;");
+    expect(gate).toContain("b.x *= side;");
+  });
+
+  it("maps all eight summit fill positions to the axial and diagonal pair", () => {
+    const summit = lanternBounceGlsl("summit");
+    const [u, v, w, t] = callArgs(summit, "mat2").map(Number);
+    const radius = 8.29;
+    for (let i = 0; i < 8; ++i) {
+      const a = Math.atan2(185, 165) - (5 * Math.PI) / 8 + (i * Math.PI) / 4;
+      // Blender to the web, then through the exact matrix in the shader.
+      const x = radius * Math.cos(a);
+      const z = -radius * Math.sin(a);
+      const q = [Math.abs(u * x + w * z), Math.abs(v * x + t * z)].sort((a, b) => a - b);
+      expect(q[0]).toBeCloseTo(i % 2 ? radius * Math.SQRT1_2 : 0, 6);
+      expect(q[1]).toBeCloseTo(i % 2 ? radius * Math.SQRT1_2 : radius, 6);
+    }
+    const [falloff] = callArgs(summit, "vec3 falloff = vec3").map(Number);
+    expect(1 / Math.sqrt(falloff)).toBeLessThan(radius * Math.SQRT1_2);
+    for (const src of [summit, lanternBounceGlsl("gate")]) {
+      expect(code(src)).not.toMatch(/texture|sampler|uniform|\bfor\b|\bpow\b|NaN/);
+      expect(code(src).match(/sectSilkLight\( [ab],/g)).toHaveLength(2);
+    }
+  });
+});
+
 describe("liveClassOf", () => {
   it("takes the reflective tag first, then the detail class", () => {
     expect(liveClassOf("tiles", "glaze")).toBe("glaze");
@@ -1600,16 +1632,19 @@ describe("GLSL", () => {
     );
     expect(radiance).toContain("sectLiveGgx( n, v, uSectLiveSunDir, rough, f0 ) * uSectLiveSunE * ( lit.x * kept.x )");
     expect(radiance).toContain("sectLiveGgx( n, v, uSectLiveKeyDir, rough, f0 ) * uSectLiveKeyE * ( lit.y * kept.y )");
-    // bake.x is the vis the sums read; the shine takes it from there. bake.y only picks between them.
+    // The sums, the matte shortcut and the shine share vis. bake.y only picks the shadow blend.
     const body = code(radiance);
     expect(body).toContain("float vis = bake.x;");
-    expect(body.match(/\bvis\b/g)).toHaveLength(4);
+    expect(body.match(/\bvis\b/g)).toHaveLength(5);
     expect(body.match(/\bbake\.[xy]\b/g)).toEqual(["bake.x", "bake.y", "bake.y"]);
     // face only caps the bumps.
     expect(body.match(/\bface\b/g)).toHaveLength(2);
     // The sky's light and the bounce are not in the lamps' shadows; the shine is held to a share of them all.
     expect(radiance).toContain("vec3 bounce = alb * RECIPROCAL_PI * uSectLiveBounce * ( 0.5 - 0.5 * n.y );");
     expect(radiance).toContain("vec3 matte = amb + direct + bounce;");
+    const matte = radiance.indexOf("if ( refl <= 0.0 || vis <= 0.0 || uSectLiveSpecular <= 0.0 ) return matte;");
+    expect(matte).toBeGreaterThan(radiance.indexOf("vec3 matte ="));
+    expect(matte).toBeLessThan(radiance.indexOf("sectLiveGgx("));
     expect(radiance).toContain("return matte + shine;");
     expect(pars).toContain("float D = a2 / ( PI * dd * dd );");
     // The page's own AgX is gone: the post ends in Blender's view transform.
@@ -2020,10 +2055,20 @@ describe("GLSL", () => {
     // The bumped normal turned to the eye, the gloss the apply block left, the page's sky.
     expect(sheen).toContain("dot( sectLiveN, hV ) > 0.0 ? - sectLiveN : sectLiveN");
     for (const g of ["sectLiveGloss.x", "sectLiveGloss.y", "sectLiveGloss.z"]) expect(sheen).toContain(g);
-    expect(sheen).toContain("sectEnvSky( reflect( hV, hN ), sectLiveGloss.x )");
+    expect(sheen).toContain("vec3 hRay = reflect( hV, hN );");
+    expect(sheen).toContain("sectEnvSky( hRay, sectLiveGloss.x )");
     // Weighted by the sheen's amount and the live share; a matte surface (roughness 1) gets none.
     expect(sheen).toMatch(/hF = [^;]*\* uSectLiveSurface\.x \* sectLiveShare;/);
     expect(sheen).toContain("( 1.0 - sectLiveGloss.x ) * ( 1.0 - sectLiveGloss.x )");
+  });
+
+  it("uses the analytic horizon for matte lawns and eases in full reflections at grazing angles", () => {
+    const ceiling = (1 - LIVE_LOOK.classes.ground.roughness) ** 2 * LIVE_LOOK.sky.amount;
+    expect(ceiling).toBeLessThan(0.0004);
+    expect(sheen).toContain("vec3 hSky = mix( uSectEnvGround, uSectEnvMid");
+    expect(sheen).toMatch(/if \( hF > 0\.0004 \) \{\s+hSky = mix\( hSky, sectEnvSky\(/);
+    expect(sheen).toContain("smoothstep( 0.0004, 0.0008, hF )");
+    expect(sheen).toContain("mix( outgoingLight, hSky, clamp( hF, 0.0, 1.0 ) )");
   });
 });
 
