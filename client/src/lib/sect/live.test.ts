@@ -1896,7 +1896,8 @@ describe("GLSL", () => {
         line,
         "if ( sectLiveShare > 0.0 ) {",
         "sectLiveGloss = vec3( lRough, lRefl, ",
-        "sectLiveRadiance( lAlb, lAmb * uSectLiveAmbient,",
+        "vec3 lIncident = lAmb * uSectLiveAmbient;",
+        "sectLiveRadiance( lAlb, lIncident,",
       ].map((x) => src.indexOf(x));
       expect(order.every((i) => i >= 0), String(order)).toBe(true);
       expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -3007,13 +3008,32 @@ describe("the bake's soft shadow (index.json ambientAlpha)", () => {
       expect(vis.index).toBeLessThan(src.indexOf("if ( sectLiveShare > 0.0 ) {"));
       // The sum of the two lamps gets it, the rebuilt bake and the detail's trust (twice), and
       // nothing else reads it: the lookups do not take it.
-      expect(src).toContain(`sectLiveRadiance( lAlb, lAmb * uSectLiveAmbient, sectLiveN, lV, lSun, lKey, vec2( ${vis[1]}, lSoft ), lFace, lRough, lRefl )`);
+      expect(src).toContain("vec3 lIncident = lAmb * uSectLiveAmbient;");
+      expect(src.match(/\blIncident\s*=/g)).toHaveLength(1);
+      expect(src).toContain(`sectLiveRadiance( lAlb, lIncident, sectLiveN, lV, lSun, lKey, vec2( ${vis[1]}, lSoft ), lFace, lRough, lRefl )`);
       expect(src).toContain(`sectLiveBaked( lAlb, lAmb * uSectLiveAmbient, lFace, ${vis[1]} )`);
       expect(src).toContain(`4.0 * ${vis[1]} * ( 1.0 - ${vis[1]} )`);
       expect(src).toContain("vec2 lKey = sectLiveShadow( vSectWorld + uSectLiveKeyDir * uSectLiveLift, lNg );");
       expect(src).toContain("vec2 lSun = sectLiveSunShadow( vSectWorld + uSectLiveSunDir * uSectLiveLift, lNg );");
       expect(src.match(new RegExp(`\\b${vis[1]}\\b`, "g"))).toHaveLength(5);
     }
+  });
+
+  it("substitutes the gate's incident field only inside the lit window, preserving the original baked denominator", () => {
+    const gate = liveApplyGlsl(false, false, true);
+    expect(liveApplyGlsl()).not.toContain("uGateTransport");
+    expect(gate.match(/\blIncident\s*=/g)).toHaveLength(2);
+    const order = [
+      "vec3 lIncident = lAmb * uSectLiveAmbient;",
+      "if (uGateTransport > 0. && vMapUv.y < .75)",
+      "gateReceiving = uGateTransport * sectLiveShare;",
+      "lIncident = mix(lIncident, lAlb * glow * (.25*uSectLiveAmbient), uGateTransport);",
+      "sectLiveRadiance( lAlb, lIncident,",
+      "sectLiveBaked( lAlb, lAmb * uSectLiveAmbient, lFace, lVis )",
+      "sectTexel = mix( sectTexel, lTex, sectLiveShare );",
+    ].map((s) => gate.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   it("multiplies the live colour by the bake's detail before it is mixed in, both after the vertex colours", () => {

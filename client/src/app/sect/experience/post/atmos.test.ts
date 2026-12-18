@@ -12,6 +12,24 @@ const meta = {
 } as unknown as SectMeta;
 
 describe("CloudShadowEffect", () => {
+  it("stops the deck and the air at the sky's time origin during reduced motion, even on the return flight", () => {
+    const e = new CloudShadowEffect(new PerspectiveCamera(), fogConstantsFromMeta(meta));
+    const shared = e.drift;
+    const update = () => e.update(null as never, null as never, .09);
+    for (let i = 0; i < 400; ++i) update();
+    expect(shared.length()).toBeGreaterThan(.2);
+    const t = e.elapsed;
+    e.still = true;
+    for (let i = 0; i < 150; ++i) update();
+    expect(shared.length()).toBe(0);
+    expect(e.elapsed).toBe(t);
+    e.still = false;
+    update();
+    expect(shared.length()).toBeGreaterThan(.2);
+    expect(e.elapsed).toBeCloseTo(t+.09);
+    e.dispose();
+  });
+
   it("reads depth, follows the sun to the deck and spares the sky, glows and the hazed distance", () => {
     const e = new CloudShadowEffect(new PerspectiveCamera(), fogConstantsFromMeta(meta));
     const fs = e.getFragmentShader();
@@ -55,6 +73,22 @@ describe("HoldFocusEffect", () => {
 });
 
 describe("passes switched off without a recompile", () => {
+  it("restores a zero night-time shade when flying back to morning, including a quality change", () => {
+    const e = new CloudShadowEffect(new PerspectiveCamera(), fogConstantsFromMeta(meta));
+    e.setLook(.34);
+    e.setLook(0);
+    expect(e.suspended).toBe(false);
+    e.setLook(.338);
+    expect(e.strength).toBeCloseTo(.338);
+    e.suspended = true;
+    e.setLook(0);
+    e.setLook(.34);
+    expect(e.strength).toBe(0);
+    e.suspended = false;
+    expect(e.strength).toBeCloseTo(.34);
+    e.dispose();
+  });
+
   it("cloud shade goes to strength 0 and comes back to the art-directed value", () => {
     const e = new CloudShadowEffect(new PerspectiveCamera(), fogConstantsFromMeta(meta));
     const strength = e.strength;

@@ -259,7 +259,7 @@ export const WATERFALL_FX = {
   maxPathDistance: 1500,
   spray: {
     /** Drops in the one instanced draw, shared by the feet in view. */
-    count: { high: 1200, mid: 510, low: 160 },
+    count: { high: 1520, mid: 640, low: 177 },
     /** Full within `near` of the camera, gone by `far`. */
     near: 140,
     far: 300,
@@ -278,26 +278,26 @@ export const WATERFALL_FX = {
     /** Horizontal air drag (1/s). */
     drag: 0.8,
     /** Drop radius (m). */
-    size: [0.011, 0.046],
+    size: [0.012, 0.051],
   },
   puffs: {
     /** Puffs per foot in view (instances are laid out `max` per foot). */
-    count: { high: 10, mid: 8, low: 6 },
-    max: 10,
+    count: { high: 22, mid: 14, low: 8 },
+    max: 22,
     near: 380,
     far: 700,
-    period: [4.5, 7.5],
+    period: [1.83, 4.1],
     /** Peak opacity of one puff. */
-    opacity: [0.09, 0.21],
+    opacity: [0.054, 0.185],
     /** Birth ring (x width), rise (x scale) and outward roll (x scale). */
-    ring: [0.1, 0.55],
-    rise: [0.3, 0.8],
-    roll: 0.35,
+    ring: [0.07, 0.45],
+    rise: [0.35, 1.17],
+    roll: 0.42,
     /** Azimuth spread around the pour direction (share of a full turn). */
     spread: 0.8,
     /** Radius at birth (x width), and growth over a life (0.8: 1.8x at the end). */
-    size: [0.23, 0.49],
-    grow: 0.8,
+    size: [0.12, 0.295],
+    grow: 0.78,
     /** Share of the wind a puff drifts with. */
     wind: 0.3,
   },

@@ -131,6 +131,15 @@ export class GpuQueue {
     return this.add(run.step, run.cancel, opts);
   }
 
+  /** A texture of a material that can already draw on any frame. Never
+   * leave a partially populated level zero visible between two steps. */
+  primeTexture(tex: Texture, opts: UploadOptions): Promise<boolean> {
+    return this.add(() => {
+      if (tex.version && !uploaded(this.gl, tex)) this.gl.initTexture(tex);
+      return true;
+    }, () => {}, opts);
+  }
+
   uploadGeometry(roots: readonly Object3D[], opts: UploadOptions): Promise<boolean> {
     const batches = geometryBatches(roots);
     if (!batches.length) return Promise.resolve(true);

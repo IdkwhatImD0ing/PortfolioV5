@@ -308,6 +308,7 @@ describe("planIdle (the gate's banners)", () => {
       copy.onBeforeCompile(shader, {} as WebGLRenderer);
       expect(shader.vertexShader).toContain(EMBROIDERY_VERTEX);
       expect(shader.fragmentShader).toContain(EMBROIDERY_FRAGMENT);
+      expect(shader.vertexShader + shader.fragmentShader).not.toContain("#define ARENA_FAN");
       expect(EMBROIDERY_FRAGMENT).not.toContain("sampler");
       // Still from the hook down past the rod, a full swing at the tails, along the cloth's normal
       // (world z).
@@ -431,6 +432,12 @@ describe("planIdle (the forge's, the arena's and the mission hall's banners)", (
       expect(piece.geometry.index!.count).toBe(CLOTH_TRIS * 3 * hangs.length);
       expect(mesh.geometry.index!.count).toBe(before - CLOTH_TRIS * 3 * hangs.length);
       expect(piece.material).not.toBe(mesh.material);
+      const copy = piece.material as MeshBasicMaterial;
+      const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof copy.onBeforeCompile>[0];
+      copy.onBeforeCompile(shader, {} as WebGLRenderer);
+      for (const text of [shader.vertexShader, shader.fragmentShader]) {
+        expect(text.includes("#define ARENA_FAN")).toBe(area === "arena");
+      }
       // Each carved triangle lies in one banner's space, and every banner gives its own.
       const pos = piece.geometry.getAttribute("position");
       const ix = piece.geometry.index!.array;

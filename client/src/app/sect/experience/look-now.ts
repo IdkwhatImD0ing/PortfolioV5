@@ -67,6 +67,8 @@ function intoOf(n: LookNow): Record<LookTarget, object> {
 
 let engine: Engine | null = null;
 
+const litValley = typeof window === "undefined" || new URLSearchParams(window.location.search).get("basin") !== "0";
+
 function metaOf(meta: SectMeta): LookMeta {
   return { sun: { color: meta.sun.color }, moon: { color: meta.moon?.color ?? "#ffffff" }, vignette: meta.vignette };
 }
@@ -162,7 +164,7 @@ export function pushLookGpu(now: LookNow, meta: SectMeta): void {
     // The scene's meta carries the haze density times today's densityScale (assets.ts applyLook).
     const base = pristine(SECT_LOOK) as SectLook;
     const raw: SectMeta = { ...meta, fog: { ...meta.fog, density: meta.fog.density / Math.max(base.haze.densityScale, 1e-6) } };
-    packFog(d, lookFogConstants(applyLook(raw, now.sect), now.sect));
+    packFog(d, lookFogConstants(applyLook(raw, now.sect), now.sect), litValley ? now.frame.skySun : 0);
     packGrade(d, now.sect.grade);
   } else {
     packFog(d, null);

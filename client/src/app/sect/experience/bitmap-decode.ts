@@ -13,6 +13,7 @@
  */
 import { ImageBitmapLoader } from "three";
 import { abortError } from "@/lib/sect/fetch-gate";
+import type { LiveMapCache } from "./live-map-cache";
 
 const DECODE_WORKER = `
 self.onmessage = async (e) => {
@@ -129,6 +130,9 @@ export class WorkerBitmapLoader extends ImageBitmapLoader {
    */
   onFetched: ((url: string) => void) | null = null;
 
+  /** Only LiveLight supplies this. The GLTF loader keeps its original fetch path. */
+  liveMaps: LiveMapCache | null = null;
+
   /**
    * Cancels the loads started while it is set (null: none, as three's loader). The fetch, on the
    * main thread, stops; the worker only ever gets the bytes. A file all here is not decoded, and a
@@ -143,20 +147,28 @@ export class WorkerBitmapLoader extends ImageBitmapLoader {
     const manager = this.manager;
     const options = { ...(this.options as ImageBitmapOptions), colorSpaceConversion: "none" as const };
     const abort = (this as unknown as { _abortController?: AbortController })._abortController;
-    const signal = this.signal;
+    const signal = eitherSignal(abort?.signal, this.signal);
     const init: RequestInit = {
       credentials: this.crossOrigin === "anonymous" ? "same-origin" : "include",
       headers: this.requestHeader as HeadersInit,
-      signal: eitherSignal(abort?.signal, signal),
+      signal,
     };
     manager.itemStart(u);
     const fetched = this.onFetched;
-    fetch(u, init)
-      .then((res) => res.blob())
+    const maps = this.liveMaps;
+    const cached = maps?.get(u);
+    let response: Response | undefined;
+    let file: Blob | undefined;
+    const bytes = cached ? Promise.resolve(cached) : fetch(u, init).then((res) => {
+      if (maps) response = res;
+      return res.blob();
+    });
+    bytes
       .then((blob) => {
         fetched?.(u);
         // Cancelled once its bytes were here: not worth a decode.
         if (signal?.aborted) throw abortError(signal);
+        if (response) file = blob;
         return decodeBitmap(blob, options);
       })
       .then((bitmap) => {
@@ -165,10 +177,12 @@ export class WorkerBitmapLoader extends ImageBitmapLoader {
           bitmap.close();
           throw abortError(signal);
         }
+        if (response && file) maps?.remember(u, file, response);
         onLoad?.(bitmap);
         manager.itemEnd(u);
       })
       .catch((e: unknown) => {
+        if (cached && !signal?.aborted) maps?.forget(u, cached);
         onError?.(signal?.aborted ? abortError(signal) : e);
         manager.itemError(u);
         manager.itemEnd(u);

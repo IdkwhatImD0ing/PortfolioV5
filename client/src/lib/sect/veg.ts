@@ -28,6 +28,7 @@ import { glslFloat, glslVec3, hexToLinear } from "./glsl";
 import { gradeGlsl, SECT_LOOK, treeShadeGlsl, unitTint } from "./look";
 import type { Quality } from "./runtime";
 import type { Vec3 } from "./types";
+import { VALLEY_SHADE } from "./valley";
 
 const f = glslFloat;
 
@@ -1225,6 +1226,7 @@ export function vegVertexGlsl(look: VegLook = VEG_LOOK): string {
   const B = look.boughs;
   const E = look.erosion;
   return /* glsl */ `
+${VALLEY_SHADE}
 uniform vec2 uVegNear;
 attribute vec3 iCenter;
 attribute vec4 iShape;
@@ -1357,6 +1359,7 @@ void main() {
     float fresh = smoothstep( 0.21, 0.8, grove * 0.74 + h1 * 0.26 );
     k *= branchLight * mix( vec3( 0.52, 0.78, 0.96 ), vec3( 1.35, 1.19, 0.92 ), fresh );
   }
+  if ( uVegValley > 0.0 ) k *= valleyLight( worldP.xyz );
   int tone = clamp( int( iParams.w + 0.5 ), 0, ${VEG_TONES.length - 1} ) * 4;
   vVegDark = SECT_VEG_PALETTE[ tone ] * k;
   vVegMid = SECT_VEG_PALETTE[ tone + 1 ] * k;
@@ -1586,6 +1589,7 @@ varying vec3 vVegBark;
 export function vegTrunkVertexGlsl(look: VegLook = VEG_LOOK): string {
   const bark = vegBarkLinear(look);
   return /* glsl */ `
+${VALLEY_SHADE}
 uniform vec2 uVegNear;
 uniform float uVegViewH;
 attribute vec3 iFoot;
@@ -1619,6 +1623,7 @@ void main() {
   vVegBark = SECT_VEG_BARK[ clamp( int( iTrunk.w + 0.5 ), 0, ${bark.length - 1} ) ];
   vec4 mvPosition = viewMatrix * worldP;
   gl_Position = projectionMatrix * mvPosition;
+  if ( uVegValley > 0.0 ) vVegBark *= valleyLight( vVegWorld ) * ( 0.51 + 0.39 * along );
   // Near the camera the baked card draws this tree with its own trunk.
   // Cull by the foot, then blend by height as the card thins.
   if ( uVegNear.y > 0.0 ) {

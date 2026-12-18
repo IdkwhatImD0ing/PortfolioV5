@@ -32,10 +32,11 @@ function put(out: Float32Array, slot: number, a: number, b: number, c: number, d
 }
 
 /** The haze's run-time numbers (null: the switch off, every fogging shader keeps its own). */
-export function packFog(out: Float32Array, c: FogConstants | null): void {
+export function packFog(out: Float32Array, c: FogConstants | null, basinLight = 0): void {
   const s = LOOK_SLOT.fog;
   if (!c) {
     out[s * 4 + 3] = 0;
+    out[(s + 5) * 4 + 2] = 0;
     return;
   }
   put(out, s, c.sunFogColor[0], c.sunFogColor[1], c.sunFogColor[2], 1);
@@ -43,7 +44,7 @@ export function packFog(out: Float32Array, c: FogConstants | null): void {
   put(out, s + 2, c.extinction[0], c.extinction[1], c.extinction[2], c.desaturate);
   put(out, s + 3, c.coolTint[0], c.coolTint[1], c.coolTint[2], c.aerialDepth);
   put(out, s + 4, c.hazeClear, c.mistDensity, c.mistFalloff, c.mistStart);
-  put(out, s + 5, c.skyHaze, c.density, 0, 0);
+  put(out, s + 5, c.skyHaze, c.density, Math.min(1, Math.max(0, basinLight)), 0);
 }
 
 /** A tint as a linear colour scaled to luminance 1 (look.ts unitTint, without importing look.ts). */

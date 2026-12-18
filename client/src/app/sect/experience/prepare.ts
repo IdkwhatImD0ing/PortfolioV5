@@ -58,6 +58,8 @@ import {
   prepareNeedleCard,
   type DetailUniforms,
 } from "./materials";
+import { closeImage, releaseAfterUpload } from "./texture-image";
+export { imageClosed } from "./texture-image";
 
 export interface HotspotEntry extends HotspotInfo {
   /** Highlight strength shared by the hotspot's material copies (0 off, about 1 on). */
@@ -403,41 +405,6 @@ function signature(g: BufferGeometry): string {
     .map((n) => `${n}${g.getAttribute(n).itemSize}`)
     .join(",");
   return `${attrs}|${g.index ? "i" : "n"}|${Object.keys(g.morphAttributes).length}`;
-}
-
-/** Decoded images this module has closed (shared by a texture and its clones, so kept by image). */
-const closedImages = new WeakSet<object>();
-
-function closeImage(img: ImageBitmap): void {
-  closedImages.add(img);
-  img.close();
-}
-
-/**
- * True once the texture's decoded image is closed (after its upload, or with its set). Its GPU copy
- * is then the only one: anything that would make three upload it again (needsUpdate, a new
- * anisotropy or filter, which three keeps as a separate GPU texture, or a draw after dispose())
- * would upload an empty image and draw black.
- */
-export function imageClosed(tex: Texture): boolean {
-  const img = tex.image as object | null | undefined;
-  return img != null && closedImages.has(img);
-}
-
-/**
- * three keeps each decoded ImageBitmap in memory after uploading it (about 67 MB per 4096 atlas).
- * Close it once the texture is on the GPU; the size is kept in userData for shaders that need it.
- */
-function releaseAfterUpload(tex: Texture): void {
-  const img = tex.image as { width?: number; height?: number; close?: () => void } | null;
-  if (!img || typeof ImageBitmap === "undefined" || !(img instanceof ImageBitmap)) return;
-  tex.userData.size = [img.width, img.height];
-  if (tex.userData.releaseHooked) return;
-  tex.userData.releaseHooked = true;
-  tex.onUpdate = () => {
-    closeImage(tex.image as ImageBitmap);
-    tex.onUpdate = null;
-  };
 }
 
 function textureSize(tex: Texture | null | undefined): Vector2 {
@@ -939,7 +906,18 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
         if (surface) copy.userData.sectSurface = surface;
         // patchMaterial only applies the tone curve to lit (standard) materials. The copy keeps
         // its rock / ground detail (userData is copied with it).
-        patchMaterial(copy, { lit: true, exposure: opts.exposure, subject: hs.id, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail) });
+        // The scan's supplemental lighting follows the export's vertex
+        // indices. Retain the ordinary material on earlier or edited packs.
+        const guardian = hs.id === "gate-lions" && !!opts.detail &&
+          mesh.geometry.attributes.position.count === 55476 && mesh.geometry.index?.count === 167976;
+        const vessel = hs.id === "forge" && !!opts.detail &&
+          mesh.geometry.attributes.position.count === 13250 && mesh.geometry.index?.count === 37020;
+        patchMaterial(copy, {
+          lit: true, exposure: opts.exposure, subject: hs.id, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail),
+          guardian, vessel, weaponDetail: hs.id === "gate-swords" && !!opts.detail,
+          registry: (hs.id === "mission" || hs.id.startsWith("role:")) && !!opts.detail,
+          pavilion: (hs.id === "resume" || hs.id === "scroll") && !!opts.detail,
+        });
         // A tree card's copy (a click-target tree's sprites or needles) gets the card patch back,
         // which patchMaterial replaced, and joins the cards setCardCoverage switches.
         const card = copy as MeshBasicMaterial;

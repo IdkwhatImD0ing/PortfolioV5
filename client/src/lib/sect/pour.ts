@@ -249,7 +249,9 @@ export interface PourStream {
 export function pourStream(s: PourSpec, f: PourFrame): PourStream {
   const st = s.stream;
   const rows = Math.max(2, Math.round(st.rows));
-  const cols = 4;
+  // Resolve the one-metre ripples in the shared crest displacement.
+  // Coarse interpolation left a bright gap over the moving lip.
+  const cols = 24;
   const crest = pourCrest(s);
   const n = (rows + 1) * (cols + 1);
   const positions = new Float32Array(n * 3);

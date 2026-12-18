@@ -81,7 +81,9 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   vec2 q = wp.xz + SECT_SUN_DIR.xz * ( ( CS_DECK_Y - wp.y ) / max( SECT_SUN_DIR.y, 0.02 ) );
   float shade = smoothstep( CS_COVER_LO, CS_COVER_HI, csClouds( q / CS_SCALE + uDrift ) );
   if ( shade <= 0.0 ) return;
-  shade *= keepFade * local;
+  // The deck casts on solid surfaces. An opaque bank between here
+  // and the canopy shouldn't reveal tree-shaped cutouts in the light.
+  shade *= keepFade * local * clamp(inputColor.a, 0., 1.);
   // The haze between the camera and the surface is lit air, not the surface: only what still shows
   // through it darkens.
   vec3 rd = wp - uCamPos;
@@ -97,6 +99,9 @@ export class CloudShadowEffect extends Effect {
   /** Seconds of drift so far (frozen while `frozen`, for same-frame comparisons). */
   elapsed = 0;
   frozen = false;
+  /** The same time origin as the sky and cloud volumes in reduced motion. */
+  still = false;
+  private off = false;
   private readonly camera: Camera;
 
   constructor(camera: Camera, fog: FogConstants) {
@@ -145,12 +150,15 @@ export class CloudShadowEffect extends Effect {
    * built without this pass shows. The ladder uses it for a step down (effects.ts setLive).
    */
   get suspended(): boolean {
-    return this.strength <= 0;
+    return this.off;
   }
 
   set suspended(off: boolean) {
-    if (off) this.strength = 0;
-    else if (this.suspended) this.strength = this.base;
+    // The moonlit summit requests strength zero. Only the quality
+    // ladder can suspend the effect through another change of light.
+    if (this.off === off) return;
+    this.off = off;
+    this.strength = off ? 0 : this.base;
   }
 
   /** Keeps shade off the stop's subject: its point and radius (metres; 0 = none). */
@@ -161,7 +169,7 @@ export class CloudShadowEffect extends Effect {
   }
 
   override update(_renderer: WebGLRenderer, _input: WebGLRenderTarget, deltaTime?: number): void {
-    if (!this.frozen) this.elapsed += Math.min(Math.max(deltaTime ?? 0, 0), 0.1);
+    if (!this.frozen && !this.still) this.elapsed += Math.min(Math.max(deltaTime ?? 0, 0), 0.1);
     const u = this.uniforms;
     const cam = this.camera;
     (u.get("uProjInv")!.value as Matrix4).copy(cam.projectionMatrixInverse);
@@ -169,7 +177,8 @@ export class CloudShadowEffect extends Effect {
     (u.get("uCamPos")!.value as Vector3).setFromMatrixPosition(cam.matrixWorld);
     const d = ATMOS.cloudShadow.drift;
     const s = ATMOS.cloudShadow.scale;
-    (u.get("uDrift")!.value as Vector2).set((d[0] * this.elapsed) / s, (d[1] * this.elapsed) / s);
+    const t = this.still ? 0 : this.elapsed;
+    this.drift.set((d[0] * t) / s, (d[1] * t) / s);
   }
 }
 

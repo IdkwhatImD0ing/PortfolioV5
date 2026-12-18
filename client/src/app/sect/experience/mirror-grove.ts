@@ -1,5 +1,6 @@
 import { BufferAttribute, type InstancedMesh, Matrix4, type Mesh, type Object3D, Vector3 } from "three";
 import { seededRandom } from "@/lib/sect/travel";
+import { pruneLawnPines } from "./reflect/lawn-pines";
 
 // Six broadleaf variants at the foot of the mirror approach. Their
 // second primitive is a common cutout shell, with identical placements.
@@ -132,7 +133,10 @@ export function pruneMirrorGrove(root: Object3D) {
       }
     }
   });
-  if (trees.length) banks.set(root, trees);
+  if (trees.length) {
+    banks.set(root, trees);
+    pruneLawnPines(root);
+  }
 }
 
 export function mirrorTrees(scenes: readonly Object3D[]) {

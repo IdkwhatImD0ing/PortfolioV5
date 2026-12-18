@@ -11,6 +11,12 @@ import type { CloudPuff, Vec3 } from "./types";
  */
 export const PUFF_STRIDE = 14;
 
+// Metres in scene coordinates. The scrolling tile and the fixed ray
+// integral use different grids but must span exactly the same volume.
+export const BANK_FLOOR = -60;
+export const BANK_CEILING = 34;
+export const BANK_DEPTH = BANK_CEILING - BANK_FLOOR;
+
 /**
  * Half-extent of an ellipsoid along a unit direction e: |M^T e|, where M's columns are the
  * semi-axes. This is how far the puff's silhouette reaches along e (exact for a parallel view).

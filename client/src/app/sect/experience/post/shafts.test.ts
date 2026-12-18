@@ -12,6 +12,8 @@ import {
   type OrthographicCamera,
   PerspectiveCamera,
   Scene,
+  Uniform,
+  type Texture,
   type ShaderMaterial,
   Vector3,
   type Vector2,
@@ -23,6 +25,7 @@ import { fogConstantsFromMeta, glslFloat } from "@/lib/sect/glsl";
 import { LUX, shaftScale } from "@/lib/sect/lux";
 import type { SectMeta } from "@/lib/sect/types";
 import { CloudShadowEffect } from "./atmos";
+import { MistVolume } from "./cloud-banks";
 import { castsShafts, SHAFT_LAYER, SHAFTS_FRAGMENT, SHAFTS_SOFT_FRAGMENT, SHAFTS_WIDE_FRAGMENT, SunShaftsEffect } from "./shafts";
 
 const meta = {
@@ -152,6 +155,43 @@ describe("SunShaftsEffect shader", () => {
     cloud.dispose();
   });
 
+  it("uses the current cloud coverage and distance, with no stale mask on the sprite-only path", () => {
+    const sight = {
+      tVapour: new Uniform<Texture | null>(null),
+      tDistance: new Uniform<Texture | null>(null),
+      uVapour: new Uniform(0),
+    };
+    const camera = camAt(0, 52, 0);
+    const world = new Scene();
+    const sun = new SunShaftsEffect(world, camera, fog, undefined, sight);
+    const simple = new SunShaftsEffect(world, camera, fog);
+    const trace = marchOf(sun);
+    const absent = marchOf(simple);
+    sight.uVapour.value = .72;
+    sight.tVapour.value = new DepthTexture(16, 16);
+    sight.tDistance.value = new DepthTexture(16, 16);
+    for (const key of ["tVapour","tDistance","uVapour"] as const) {
+      expect(trace[key]).toBe(sight[key]);
+      expect(absent[key].value).toBe(key === "uVapour" ? 0 : null);
+    }
+    expect(SHAFTS_FRAGMENT).toContain("smoothstep(mist.y,mist.z,t)");
+    sight.uVapour.value = 0;
+    expect(trace.uVapour.value).toBe(0);
+    simple.dispose();
+    sun.dispose();
+    sight.tVapour.value.dispose();
+    sight.tDistance.value.dispose();
+  });
+
+  it("can skip both volumes before upload when the full sun field would be clipped", () => {
+    for (const limit of [0,256,320,511,512,2048]) {
+      expect(MistVolume.supported({
+        MAX_3D_TEXTURE_SIZE: 0x8073,
+        getParameter: (p: number) => p === 0x8073 ? limit : 0,
+      })).toBe(limit >= 512);
+    }
+  });
+
   it("reads depth and leaves at its first test while off, before any texture fetch", () => {
     const e = new SunShaftsEffect(new Scene(), new PerspectiveCamera(), fog);
     const fs = e.getFragmentShader();
@@ -162,6 +202,7 @@ describe("SunShaftsEffect shader", () => {
     expect(fs.indexOf("texture2D( tShaftsWide")).toBeGreaterThan(off);
     expect(fs).toContain(`#define SHAFT_DIM_MAX ${glslFloat(LUX.shafts.dimMax)}`);
     expect(fs).toContain("1.0 - min( take, SHAFT_DIM_MAX )");
+    expect(fs).toContain("min( take, SHAFT_DIM_MAX ) * (1.-luminous)");
     expect(fs).toContain("if ( uShaftDebug > 0.5 )");
     e.dispose();
   });

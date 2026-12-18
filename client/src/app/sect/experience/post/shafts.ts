@@ -51,6 +51,7 @@ import { glslFloat, type FogConstants } from "@/lib/sect/glsl";
 import { LUX, shaftCentre, shaftScale, shaftsStale } from "@/lib/sect/lux";
 import { ATMOS } from "@/lib/sect/post";
 import { getNoiseTexture } from "../materials";
+import type { MistVolume } from "./cloud-banks";
 import { AO_BLUR_FRAGMENT, dataTarget, DEPTH_GLSL, fullscreenMaterial, FullscreenPass } from "./ao";
 
 /** The layer the sun's camera sees: set on every mesh that stands in the light's way. */
@@ -76,13 +77,16 @@ precision highp float;
 ${DEPTH_GLSL}
 uniform highp sampler2D tShadow;
 uniform sampler2D tWeather;
+uniform highp sampler2D tVapour, tDistance;
+uniform float uVapour;
 uniform vec2 uWeatherDrift;
+uniform vec2 uShift;
 uniform mat4 uViewInv;
 uniform mat4 uLight;
 uniform vec3 uSunDir;
 // The air: density at baseY (per metre), baseY, 1 / falloff, the march's reach (metres).
 uniform vec4 uAir;
-uniform float uBias;
+uniform float uBias, uPenumbra;
 // The cloud layer's top (three y, metres).
 uniform float uCloudTop;
 varying vec2 vUv;
@@ -105,6 +109,27 @@ float shBlocker(vec3 s, vec2 offset) {
   float gap = (s.z - depth) * ${glslFloat(LUX.shafts.reach + LUX.shafts.back - 1)};
   return smoothstep(4.0, 24.0, gap);
 }
+// The .0134 rad half-intensity radius seen in the sky is the core.
+// Paths that have already scattered sample a progressively wider cap.
+// March one oblique ray in light space per point on the camera ray,
+// accumulating the solar integral over segments and adjacent pixels.
+// Neighboring depth bands partition unity: a plane casts one shadow
+// at any distance, with penumbra width proportional to its separation.
+float shSolar(vec3 s, vec2 unit, float hard) {
+  vec2 ds = unit * (.0134 / ${glslFloat(2*LUX.shafts.box)});
+  float z0 = textureLod(tShadow, s.xy, 0.).r;
+  vec4 z = vec4(textureLod(tShadow, s.xy+ds*72., 0.).r,
+                textureLod(tShadow, s.xy+ds*225., 0.).r,
+                textureLod(tShadow, s.xy+ds*620., 0.).r,
+                textureLod(tShadow, s.xy+ds*1510., 0.).r);
+  const float depthScale = ${glslFloat(LUX.shafts.reach + LUX.shafts.back - 1)};
+  vec4 gap = (s.z-z)*depthScale;
+  vec4 from = vec4(6.,78.,230.,636.), to = vec4(69.,219.,603.,1496.);
+  vec4 rise = smoothstep(from,to,gap);
+  vec4 fall = 1.-smoothstep(from,to,vec4((s.z-z0)*depthScale,gap.xyz));
+  float occ = dot(vec4(1.-hard, rise.xyz),fall) + rise.w;
+  return 1.-min(occ,1.);
+}
 float shRidge(vec3 p, float t) {
   vec3 s = (uLight * vec4(p,1.)).xyz * .5 + .5;
   vec2 edge = abs(s.xy - .5);
@@ -122,13 +147,26 @@ float shRidge(vec3 p, float t) {
 }
 void main() {
   float z = sectLinearZ( vUv );
-  vec3 pv = sectViewPos( vUv, 1.0 );
+  vec3 pv = sectViewPos( vUv + .5*uShift, 1.0 );
   float stretch = length( pv );
   vec3 rd = normalize( mat3( uViewInv ) * pv );
   vec3 ro = uViewInv[ 3 ].xyz;
   float reach = uAir.w;
   float tEnd = min( z * stretch, reach );
+  // Extinction occurs at a bank's measured depth. A cloud behind
+  // a shaft must not mask the illuminated air in front of it.
+  vec3 mist = vec3(0.,0.,1.);
+  if (uVapour > 0.) {
+    vec2 m = textureLod(tDistance,vUv,0.).rg;
+    float radius = max(5.,1.68*m.y);
+    mist = vec3(textureLod(tVapour,vUv,0.).a*uVapour,m.x-radius,m.x+radius);
+  }
   float jitter = shNoise( gl_FragCoord.xy );
+  // R2 phase across pixels, golden-angle traversal within a ray.
+  // The depth filter gathers a different set of disc samples on each
+  // adjacent ray. The pattern is identical on a still frame.
+  float theta = 6.283185 * fract(dot(gl_FragCoord.xy,vec2(.75487767,.56984029)));
+  vec2 spoke = vec2(cos(theta),sin(theta));
   float lit = 0.0;
   float sum = 0.0;
   float od = 0.0;
@@ -150,13 +188,25 @@ void main() {
     float bank = textureLod(tWeather, valley*.0017 + uWeatherDrift*.28, min(4.,.65+.087*dt)).r;
     float low = 1.-smoothstep(uCloudTop+25.,uCloudTop+310.,p.y);
     sigma *= (.69+.18*bank) + (1.18*low+.22)*smoothstep(.37,.72,bank);
-    float w = exp( - od ) * sigma * dt * ( 1.0 - smoothstep( 0.7 * reach, reach, t ) );
+    float before = exp(-od);
     od += sigma * dt;
+    float intercepted = before - exp(-od);
+    float w = intercepted * ( 1.0 - smoothstep( 0.7 * reach, reach, t ) );
+    w *= 1.-mist.x*smoothstep(mist.y,mist.z,t);
+    spoke = mat2(-.73736888,.67549029,-.67549029,-.73736888) * spoke;
     vec4 lp = uLight * vec4( p, 1.0 );
     vec3 s = lp.xyz * 0.5 + 0.5;
     float vis = 1.0;
     if ( s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z < 1.0 ) {
       vis = step( s.z - uBias, textureLod( tShadow, s.xy, 0.0 ).r );
+      if (uPenumbra > .5) {
+        float radius = sqrt(fract(jitter + float(i)*.41421356));
+        float cap = 1. + 12.6*(1.-before)*radius*radius;
+        vis = shSolar(s, spoke*(cap*radius), vis);
+        // At the back of a humid interval indirect illumination can
+        // approach from either side of a narrow, distant silhouette.
+        vis = mix(.72,vis,.20+.80*before);
+      }
     }
     // A wider penumbra in the distance. Explicit mips avoid shimmer as
     // the step size grows, especially when looking down into a valley.
@@ -258,13 +308,21 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, const in float depth
   // In the lee the warm direct lobe is missing but the sky still
   // illuminates the rock. Emissive fittings are independent light sources.
   float luma = dot(inputColor.rgb, vec3(.2126,.7152,.0722));
-  shade *= 1.-smoothstep(.52,1.1,luma);
-  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) * vec3(1.31,.99,.55) );
+  // The surface shadow is attenuated by intervening cloud. The light
+  // in the air was already integrated up to that cloud in the march.
+  float tr = clamp(inputColor.a,0.,1.);
+  shade *= (1.-smoothstep(.52,1.1,luma)) * tr;
+  take *= .55+.45*tr;
+  // The blocked part of the scattered light can only darken reflected
+  // light. The sky has already integrated cloud transmission to the sun.
+  // Applying a cool surface shadow there turned the solar disc blue.
+  float luminous = smoothstep(.58,1.18,luma);
+  vec3 col = inputColor.rgb * ( 1.0 - min( take, SHAFT_DIM_MAX ) * (1.-luminous) * vec3(1.31,.99,.55) );
   col *= 1. - shade * mix(vec3(.31,.265,.216),vec3(.42,.34,.23),warm);
   col += vec3(.002,.004,.007) * shade;
   // Broad bands of illuminated air carry a little of the key as well.
   float haze = max(share - .63, 0.) * sum.y * .043;
-  float beam = max(delta,0.) * .95 + haze;
+  float beam = (max(delta,0.) * .95 + haze) * (.52+.48*tr) * (1.-.69*luminous);
   outputColor = vec4( col + uShaftColor * ( uShaftGain.x * beam ), inputColor.a );
 }
 `;
@@ -301,7 +359,7 @@ export class SunShaftsEffect extends Effect {
   /** Shadow map redraws so far (for ?debug=1 and the tests). */
   redraws = 0;
 
-  constructor(world: Scene, camera: Camera, fog: FogConstants, drift = new Vector2()) {
+  constructor(world: Scene, camera: Camera, fog: FogConstants, drift = new Vector2(), sight?: MistVolume["sight"]) {
     const c = LUX.shafts;
     super("SectSunShaftsEffect", SHAFTS_EFFECT_FRAGMENT, {
       blendFunction: BlendFunction.SRC,
@@ -360,13 +418,18 @@ export class SunShaftsEffect extends Effect {
       tDepth: new Uniform<Texture | null>(null),
       tShadow: new Uniform<Texture | null>(depth),
       tWeather: new Uniform(getNoiseTexture()),
+      tVapour: sight?.tVapour ?? new Uniform(null),
+      tDistance: sight?.tDistance ?? new Uniform(null),
+      uVapour: sight?.uVapour ?? new Uniform(0),
       uWeatherDrift: new Uniform(drift),
+      uShift: new Uniform(new Vector2()),
       uNearFar: new Uniform(new Vector2(0.5, 9000)),
       uProjInv: new Uniform(new Vector2(1, 1)),
       uViewInv: new Uniform(new Matrix4()),
       uLight: new Uniform(new Matrix4()),
       uSunDir: new Uniform(this.sun.clone()),
       uAir: new Uniform(new Vector4(fog.density * c.air, fog.baseY, 1 / Math.max(fog.falloff, 1), c.maxDist)),
+      uPenumbra: new Uniform(typeof window !== "undefined" && /[?&]penumbra=0\b/.test(window.location.search) ? 0 : 1),
       uBias: new Uniform(c.bias / (c.reach + c.back - 1)),
       uCloudTop: new Uniform(fog.cloudTop),
     });
@@ -477,6 +540,7 @@ export class SunShaftsEffect extends Effect {
     const e = cam.projectionMatrix.elements;
     (u.uNearFar.value as Vector2).set(cam.near, cam.far);
     (u.uProjInv.value as Vector2).set(1 / e[0], 1 / e[5]);
+    (u.uShift.value as Vector2).set(e[8],e[9]);
     (u.uViewInv.value as Matrix4).copy(cam.matrixWorld);
     (u.uAir.value as Vector4).x = this.density * this.look.air * this.hazeScale;
     this.marchPass.draw(renderer, this.targetA);

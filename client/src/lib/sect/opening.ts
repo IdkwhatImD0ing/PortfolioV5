@@ -13,13 +13,14 @@ import type { LookOffset } from "./free-look";
  * whenever that view changes (a new bake of the gate or the backdrop, a new camera path, the gate's
  * entry in journey.ts JOURNEY, the gold look, JOURNEY_ON, or any other look change: materials,
  * grade, sky, moon): the loading screen crossfades from the still to the canvas, so the two must
- * match. docs/sect/lux.md "Loading posters" has the steps.
+ * match. Run scripts/opening-stills.mjs against a production build and compare the resulting
+ * crops to the reference views it saves alongside them before replacing the files.
  *
  * Both are perspective views from the start camera, so each screen's view is a centred crop of one
  * of them at a scale the camera's field of view sets (camera-path.ts fovForAspect):
  * - landscape.webp covers every screen from minAspect to maxAspect wide: the vertical field of view
  *   is the path's fovY on screens wider than 16:9, and the 16:9 horizontal field is kept on narrower
- *   ones (two captures, composited; the corners no such screen sees are filled with a blur).
+ *   ones. One overscan of the camera contains the union of these views, including all four corners.
  * - portrait.webp is the 70 degree view of portrait screens (with the portrait shift, scene.tsx
  *   CameraRig), as wide as the 16:9 horizontal field: every phone sees a centred slice of it.
  * Other shapes get a plain cover fit (a near-square window, an ultrawide screen).

@@ -3,6 +3,10 @@ import {
   type GrassInstances, type GrassTier, type GroundSoup, type Pond, type RockSoup,
 } from "@/lib/sect/grass";
 import { fringeInstances, grassEdgeSteps, rimClumps } from "@/lib/sect/grass-edge";
+import { crossedStone } from "@/lib/sect/causeway-stones";
+import { understorySteps } from "@/lib/sect/understory-placement";
+import { landingFootprint } from "./footgate-poses";
+import { onMusicCourt } from "./reflect/abode-site";
 
 /** Only scratch arrays from collectSoups and cameraPoints. Never send a mesh or atlas texture. */
 export interface GrassInput {
@@ -13,6 +17,8 @@ export interface GrassInput {
   ponds: Pond[];
   cams: Float32Array;
   tier: GrassTier;
+  /** Optional read-only 64 KiB CPU copy. The original stays with the renderer. */
+  bedNoise?: Uint8Array;
 }
 
 export interface Placement {
@@ -21,21 +27,21 @@ export interface Placement {
   rim: number;
 }
 
-// The buried bank continues below the first paving of the mirror bridge.
-// Keep its tufts and edge shrubs clear of the stair between the two rails.
-export function underMirrorSteps(x: number, y: number, z: number): boolean {
-  return y > 68 && y < 70.5 && z > -141 && z < -132 && x > -79.5 && x < -72.45;
-}
-
 /** The worker drains these steps immediately. The fallback pauses between them to let frames through. */
-export function* placeGrass({ id, ground, rock, sheets, ponds, cams, tier }: GrassInput): Generator<unknown, Placement> {
+export function* placeGrass({ id, ground, rock, sheets, ponds, cams, tier, bedNoise }: GrassInput): Generator<unknown, Placement> {
+  const landing = landingFootprint(id);
   const opts = {
     ponds, sheets: sheets.length ? sheetIndex(sheets) : null,
-    excluded: id === "mirror" ? underMirrorSteps : undefined,
+    excluded: id === "abode"
+      ? (x: number, y: number, z: number) => !!landing?.(x, y, z) || onMusicCourt(x, y, z)
+      : id === "arena" || id === "mission"
+        ? (x: number, y: number, z: number) => !!landing?.(x, y, z) || crossedStone(x, y, z)
+        : landing,
   };
   const index = camIndex(cams);
   yield;
   const tufts = yield* scatterSteps(ground, index, { tier, ...opts });
+  if (bedNoise) yield* understorySteps(tufts, id, bedNoise);
   yield;
   // The fringe and bushes share the edge cache. A malformed boundary needn't cost the lawn.
   try {

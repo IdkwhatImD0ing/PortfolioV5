@@ -67,6 +67,15 @@ describe("fitRing", () => {
     expect((Math.acos(fit.normal[1]) * 180) / Math.PI).toBeCloseTo((0.2 * 180) / Math.PI, 1);
   });
 
+  it("keeps the forge on its axis when the atlas repeats a section of wire", () => {
+    const wire = ring([107.6764,104.5,-329.76886], 13, Math.PI / 15);
+    const fit = fitRing([...wire, ...wire.slice(2,23), ...wire.slice(9,15)])!;
+    expect(fit.radius).toBeCloseTo(13,6);
+    expect(fit.center[0]).toBeCloseTo(107.6764,6);
+    expect(fit.center[1]).toBeCloseTo(104.5,6);
+    expect(fit.center[2]).toBeCloseTo(-329.76886,6);
+  });
+
   it("gives up on too few or degenerate points", () => {
     expect(fitRing([[0, 0, 0]])).toBeNull();
     expect(fitRing(Array.from({ length: 8 }, () => [1, 2, 3] as V3))).toBeNull();

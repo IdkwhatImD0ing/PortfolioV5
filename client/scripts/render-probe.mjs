@@ -31,7 +31,7 @@
 //                       window.__sectLadder.down()): what a slow machine ends up drawing
 //   --headed            show the window
 //   --clean             hide the metrics overlay for matched comparison plates
-//   --settle            wait for pending live lighting and the neighbouring first bridge area
+//   --settle            wait for visible chunks, outstanding uploads and live-light handovers
 //   --still             use the reduced-motion pose at the requested camera frame
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -143,6 +143,47 @@ function readInfo() {
   const s = window.__sect;
   const i = s.info();
   const ctx = s.gl.getContext();
+  // Read the actual shared uniforms on a drawn material. A requested look
+  // or tier alone doesn't describe the journey, the live blend or the grade.
+  // Layout in lib/sect/look-gpu.ts, LOOK_SLOT.grade = 6 and frame = 10.
+  const exposure = { renderer: s.gl.toneMappingExposure, standIn: s.ctx?.exposure };
+  const lighting = {};
+  s.scene.traverseVisible((object) => {
+    if (!object.isMesh) return;
+    for (const m of Array.isArray(object.material) ? object.material : [object.material]) {
+      const u = s.gl.properties.get(m)?.uniforms;
+      const v = u?.uSectLook?.value;
+      if (u?.uGateTransport) {
+        lighting[m.name] = {
+          transport: u.uGateTransport.value, indirect: u.uGateBounce.value,
+          lacquer: u.uGatePosts?.value, reflection: u.uGateReflection?.value,
+          parallax: u.uGateParallax?.value,
+        };
+      }
+      if (v?.length >= 68 && !exposure.frame) {
+        exposure.surface = { enabled: !!v[35], gain: v[32], contrast: v[33], grade: Array.from(v.slice(24, 40)) };
+        exposure.frame = { amount: v[40], gain: v[41], contrast: v[42], grade: Array.from(v.slice(40, 68)) };
+      }
+      if (u?.uSectLiveExposure && !exposure.live) {
+        exposure.live = {
+          gain: u.uSectLiveGain.value, multiplier: u.uSectLiveExposure.value,
+          saturation: u.uSectLiveSat.value, mix: u.uSectLiveMix.value,
+          centre: u.uSectLiveCentre.value.toArray(), sun: u.uSectLiveSunE.value.toArray(),
+          key: u.uSectLiveKeyE.value.toArray(), ambient: u.uSectLiveAmbient.value,
+        };
+      }
+    }
+  });
+  exposure.proofClean = new URLSearchParams(location.search).get("proof") === "clean";
+  // A still camera alone does not guarantee a matched sky. Record the
+  // live coordinates shared by cloud shade and volumetric scattering.
+  const post = window.__sectPost;
+  exposure.weather = post?.cloudShadow?.drift?.toArray() ?? null;
+  exposure.cloudShade = post?.cloudShadow?.strength ?? null;
+  exposure.haze = post?.sunHaze?.uniforms.get("uStrength")?.value ?? null;
+  exposure.sun = post?.sunHaze?.uniforms.get("uSource")?.value?.toArray() ?? null;
+  exposure.samples = post?.temporal?.source()?.count ?? 0;
+  exposure.frameGradeInPost = false;
   const dbg = ctx.getExtension("WEBGL_debug_renderer_info");
   const units = new Set([ctx.SAMPLER_2D, ctx.SAMPLER_2D_SHADOW, ctx.SAMPLER_3D, ctx.SAMPLER_CUBE,
     ctx.SAMPLER_CUBE_SHADOW, ctx.SAMPLER_2D_ARRAY, ctx.SAMPLER_2D_ARRAY_SHADOW, ctx.INT_SAMPLER_2D, ctx.UNSIGNED_INT_SAMPLER_2D]);
@@ -153,10 +194,15 @@ function readInfo() {
     for (let j = 0; j < count; j++) {
       const u = ctx.getActiveUniform(program, j);
       if (u && units.has(u.type)) used += u.size;
+      // EffectPass prefixes and capitalizes the uniforms it merges.
+      if (u && /uFrameGrade/i.test(u.name)) exposure.frameGradeInPost = true;
     }
     return used;
   });
   return {
+    exposure,
+    lighting,
+    muted: localStorage.getItem("sect.music.muted"),
     maxActiveSamplers: Math.max(0, ...active),
     samplerLimit: ctx.getParameter(ctx.MAX_TEXTURE_IMAGE_UNITS),
     camera: s.camera.matrixWorld.toArray(),
@@ -185,8 +231,15 @@ function readBuffers() {
   const gl = window.__sect.gl;
   const ctx = gl.getContext();
   const list = [];
+  // On High, sample the current lit sub-frame (alpha is reciprocal
+  // depth here) and the resolved view that actually reaches the lens.
+  // The other three history slots can still belong to a previous shot.
+  const resolve = window.__sectPost?.temporal;
+  const source = resolve?.source();
+  const lit = source?.frames[source.slot];
   for (const rt of gl.__probe ?? []) {
-    if ((rt.texture?.name ?? "") !== "EffectComposer.Buffer") continue;
+    const name = rt.texture?.name ?? "";
+    if (name !== "EffectComposer.Buffer" && rt !== lit && !(source?.pattern && rt === resolve.result)) continue;
     const fbo = gl.properties.get(rt).__webglFramebuffer;
     if (!fbo) continue;
     const w = rt.width;
@@ -229,7 +282,7 @@ function readBuffers() {
       const m = Math.max(r, g, b);
       if (m > max) max = m;
     }
-    list.push({ w, h, samples: rt.samples, readError: err, nan, inf, neg, zero, aLow, aHigh, aNot1, max, box: x1 >= 0 ? [x0, y0, x1, y1] : null, where, alphaWhere });
+    list.push({ name, w, h, samples: rt.samples, readError: err, nan, inf, neg, zero, aLow, aHigh, aNot1, max, box: x1 >= 0 ? [x0, y0, x1, y1] : null, where, alphaWhere });
   }
   return list;
 }
@@ -308,25 +361,32 @@ for (const frame of frames) {
     await page.evaluate(watchTargets);
     if (process.argv.includes("--still")) await page.evaluate(() => {
       window.__sect.store.reducedMotion = true;
+      // Keep pre-change comparison builds still as well.
+      const weather = window.__sectPost?.cloudShadow;
+      if (weather) { weather.frozen = true; weather.elapsed = 0; }
       window.__sect.store.wakeUntil = performance.now() + 10000;
     });
     await page.waitForTimeout(waitMs);
-    if (process.argv.includes("--settle") && frame >= 93 && frame <= 217) {
-      await page.waitForFunction(() => ["gate", "mirror"].every(id =>
-        window.__sect.info().stream?.resident?.some(s => s.id === id && s.ready)
-      ), null, { timeout: 20000 });
-      await page.waitForTimeout(750);
-    }
     if (process.argv.includes("--settle")) {
-      // report.live means a handover is pending, including the shadow
-      // renders and the fade from the baked image. Keep a still view awake
-      // so a reduced-motion capture doesn't stop midway through the fade.
-      await page.waitForFunction(() => {
+      // A cold jump can start on the previous area's last metres. At 1332
+      // the camera already faces the Abode, but only Formation is required
+      // to enter. Wait through the neighbouring uploads and lighting fades.
+      // A speculative download alone doesn't block a settled view.
+      const bridge = frame >= 93 && frame <= 217;
+      await page.waitForFunction(({ bridge }) => {
         const { store } = window.__sect;
-        store.wakeUntil = performance.now() + 1500;
-        return !store.report?.live;
-      }, null, { timeout: 30000 });
-      await page.waitForTimeout(400);
+        const now = performance.now();
+        store.wakeUntil = now + 1500;
+        const stream = window.__sect.info().stream;
+        const pending = stream && (
+          stream.loading.some(id => !stream.filling.includes(id)) ||
+          stream.resident.some(s => !s.ready || s.handover) ||
+          (bridge && !["gate", "mirror"].every(id => stream.resident.some(s => s.id === id && s.ready)))
+        );
+        if (pending || store.report?.live) window.__probeSettledSince = undefined;
+        else window.__probeSettledSince ??= now;
+        return now - window.__probeSettledSince >= (bridge ? 750 : 400);
+      }, { bridge }, { timeout: 30000, polling: 100 });
     }
     for (let i = 0; i < ladder; i++) {
       await page.evaluate(() => window.__sectLadder?.down());

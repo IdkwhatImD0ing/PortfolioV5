@@ -178,14 +178,20 @@ function cleave(poly: Point[], angle: number, bias: number): [Point[], Point[]] 
   return [a, b];
 }
 
-function fracture(beds: Bed[], low: boolean) {
+function fracture(beds: Bed[], low: boolean, proxy = false) {
   // At most 15 cuts, each adding four corners to the original octagon.
   // Keep the arrays packed during chunk loading as well as on the GPU.
-  const corners = 8 + 15 * 4;
-  const capacity = beds.length * (corners * 8 + 16 * 2);
+  const blocksPerBed = proxy ? 8 : 16;
+  const corners = 8 + (blocksPerBed - 1) * 4;
+  const rings = proxy ? 3 : 8;
+  const capacity = beds.length * (corners * rings + blocksPerBed * 2);
   const points = new Float32Array(capacity * 3);
   const colors = new Float32Array(capacity * 4);
-  const faces = new Uint16Array(beds.length * corners * 16 * 3);
+  const faces = new Uint16Array(beds.length * corners * rings * 6);
+  // From the side the west stair buttress stands proud of the slope.
+  // Keep its chipped lip on Low, especially across the long shaded cut.
+  const west = low && beds===GATE &&
+    !(typeof window!=="undefined" && /[?&]gateLip=0\b/.test(window.location?.search ?? ""));
   let count = 0, indices = 0;
   function tri(a: number, b: number, c: number) {
     faces[indices++] = a;
@@ -199,7 +205,8 @@ function fracture(beds: Bed[], low: boolean) {
     const turn = strike * Math.PI / 180, pitch = dip * Math.PI / 180;
     const c = Math.cos(turn), s = Math.sin(turn), co = Math.cos(pitch), si = Math.sin(pitch);
     // Retain the plant-bearing ledges on both tiers, including their lips.
-    const coarse = low && (z < -80 ? y < 61 : y < 31 || z < 0);
+    const lip = west && x< -38 && y>=30;
+    const coarse = proxy || low && !lip && (z < -300 || (z < -80 ? y < 61 : y < 31 || z < 0));
     const bias = rand(-.45, .34);
     const outline: Point[] = [
       [rand(-.91, -.47), -.91], [rand(.18, .73), -1], [1, rand(-.79, -.27)],
@@ -218,7 +225,7 @@ function fracture(beds: Bed[], low: boolean) {
       cut(b, n === 2 && random() < .4 ? 0 : n - 1);
     }
     const talus = z < -80 && y < 41;
-    cut(outline, talus ? (w < 1.4 ? 1 : w < 3 ? 2 : 3) : w > 2 && random() > .37 ? 4 : 3);
+    cut(outline, proxy ? (y > 65 ? 3 : y > 58 ? 2 : 1) : talus ? (w < 1.4 ? 1 : w < 3 ? 2 : 3) : w > 2 && random() > .37 ? 4 : 3);
     for (const poly of blocks) {
       let u = 0, v = 0;
       for (const [a, b] of poly) { u += a; v += b; }
@@ -226,7 +233,7 @@ function fracture(beds: Bed[], low: boolean) {
       v /= poly.length;
       const rough = rand(.59, 1.06), tilt = rand(-.32, .38), rise = rand(-.3, .28);
       const tint = rand(.83, 1.22), bevel = rand(.13, .36);
-      const moss = v > .35 && random() < .37 ? rand(.17, .39) : 0;
+      const moss = proxy && y > 65 && v > .12 ? rand(.16,.42) : v > .35 && random() < .37 ? rand(.17, .39) : 0;
       const wear = random() ** 2;
       // Local facet slopes transformed by the same pitch and strike as the
       // bed. The existing material expects incident light baked into RGBA.
@@ -245,7 +252,10 @@ function fracture(beds: Bed[], low: boolean) {
         const norm = 1 / Math.sqrt(1 + lateral * lateral + vertical * vertical);
         const key = Math.max(0, (-.94 * (s + c * lateral) + .145 * vertical + .32 * (c - s * lateral)) * norm);
         const sky = .053 + .037 * vertical * norm + light * .038;
-        const warm = key * light;
+        // Diffuse bounce dominates the old ledges under the overhanging
+        // mirror escarpment. Narrower gaps still carry a slice of sun.
+        const inset = y > 42 && z < -109 && z > -171;
+        const warm = key * light * (inset ? .68 : 1);
         const albedo = ao * tint;
         colors[count * 4] = (sky + .36 * warm) * albedo * (1 - .41 * moss);
         colors[count * 4 + 1] = (sky + .21 * warm) * albedo;
@@ -260,7 +270,7 @@ function fracture(beds: Bed[], low: boolean) {
       const base = vertex(u, v, -1.16, .2, 0, 0);
       // Each joint is a sunk wall, narrow broken lip and a less eroded
       // cheek. Chipping only the lip keeps the fractures from opening up.
-      const stride = coarse ? 3 : 4;
+      const stride = proxy && y < 65 ? 2 : coarse ? 3 : 4;
       const edges = poly.length * (coarse ? 1 : 2);
       const first = count;
       for (let i = 0; i < edges; i++) {
@@ -276,7 +286,7 @@ function fracture(beds: Bed[], low: boolean) {
         const crease = .17 + .56 * wear + .27 * random();
         if (!coarse) vertex(p - lip * du, q - lip * dv, d, rand(.77, 1.08), mx + .18 * dx, my + .18 * dy);
         vertex(p - gap * du, q - gap * dv, d - crease * .12, 1 - crease * .27, mx + crease * dx, my + crease * dy);
-        vertex(p, q, d - rand(.14, .28), 1 - .82 * crease, mx + 2 * crease * dx, my + 2 * crease * dy);
+        if (stride > 2) vertex(p, q, d - rand(.14, .28), 1 - .82 * crease, mx + 2 * crease * dx, my + 2 * crease * dy);
         vertex(p, q, -1.04, .34, 3 * dx, 3 * dy);
         const l = first + i * stride, r = first + (i + 1) % edges * stride;
         tri(top, l, r);
@@ -296,8 +306,74 @@ function fracture(beds: Bed[], low: boolean) {
   return g;
 }
 
+/** The first gate looks straight at this broken lip above the treeline.
+ * Keep the painted contours until the full cliff and canopy arrive. */
+export function mirrorCrest() {
+  return fracture([
+    ...MIRROR.filter(bed => bed[1] > 40),
+    // Where the upper eastern rim and the stair meet the untextured
+    // stand-in, continue the rock line into the first patches of trees.
+    [-48.7,67.7,-131.4,4.3,3.2,2.5,-6,23,.32,.73],
+    [-43.1,63.1,-134.8,5.4,4.1,2.56,14,-29,.28,.31],
+    [-41.7,65.3,-141.7,3.3,3.1,2.11,19,12,.37,.17],
+    [-39.8,61.1,-143.2,4.4,4.2,3.22,47,17,.11,.24],
+    [-38.1,56.1,-147.8,4.7,6.1,3.24,5,-12,.24,.11],
+    [-37.6,51.4,-154.2,4.8,6.7,2.95,25,-15,.33,.09],
+    [-34.7,61.4,-161.2,4.8,4.4,3.1,22,17,.23,.19],
+    [-34.1,54.6,-164.6,4.1,4.7,3.1,39,-21,.31,.16],
+    [-32.9,50.8,-171.1,4.9,6.7,3.5,25,26,.19,.04],
+    [-34.5,60.2,-180.7,4.3,3.1,2.1,16,-17,.62,.11],
+    [-39.7,43,-153,4.9,6.1,3.2,31,-18,.34,.09],
+    [-42.7,45,-139,4.3,5.7,3.6,28,31,.23,.12],
+    [-48.4,47.3,-134,4.9,5.4,3.11,17,-23,.26,.16],
+  ], true, true);
+}
+
+// The curving ramp lands between two flutes of the library escarpment.
+// Offset in the last stair's frame. q increases out into the valley.
+const LIBRARY: Bed[] = ([
+  [-10.8,160.55,2.3,3.77,2.88,2.51,-6,-8,.48,.98],
+  [-7.53,161.86,2.62,2.44,2.25,2.61,8,-16,.42,.64],
+  [-5.11,161.41,2.43,1.76,2.58,1.84,11,9,.26,.74],
+  [-10.05,153.4,5.11,4.58,6.1,3.78,-14,-13,.41,.89],
+  [-6.75,155.93,4.69,2.67,3.64,2.91,-7,3,.19,.47],
+  [-4.72,157.08,4.67,1.19,3.41,1.61,8,14,.43,.61],
+  [-6.69,147.41,8.35,3.52,6.65,3.1,7,-12,.62,.73],
+  [-11.7,142.12,8.58,3.72,6.53,3.77,-8,17,.39,.54],
+  [-9.5,138.58,10.6,2.21,4.54,3.2,-11,-9,.41,.83],
+  [-6.31,134.51,13.28,3.13,7.34,3.1,11,-3,.61,.39],
+  [8.42,159.71,2.83,3.41,4.27,3.15,13,-11,.46,.52],
+  [5.41,162.49,2.21,1.88,1.85,1.76,-9,12,.31,.37],
+  [5.91,157.21,4.5,2.48,4.78,2.14,-4,-8,.29,.43],
+  [8.11,151.58,6.14,3.45,5.21,2.91,-9,12,.41,.67],
+  [6.18,144.66,9.54,2.83,6.43,3.42,13,12,.37,.41],
+  [9.43,140.56,9.98,2.61,6.57,3.17,11,4,.45,.51],
+  [6.87,133.41,13.77,3.42,7.57,3.58,6,13,.51,.53],
+] as Bed[]).map(([u,y,q,w,h,d,turn,dip,slope,sun]) => [
+  81.33 + .454*u - .891*q, y, -742.77 + .891*u + .454*q, w,h,d,turn-63,dip,slope,sun,
+]);
+
+// Broken greenstone just short of the anchor stones. Cross the grassy
+// cliff's long triangular ridges with short fissures and shifted caps.
+const FORGE: Bed[] = [
+  [57.3,97.37,-364,2.83,1.57,1.5,-33,18,.46,.31],
+  [57.1,95.7,-367.8,2.29,1.36,1.11,-49,14,.21,.53],
+  [58.6,95.96,-367,1.71,1.2,1.12,-41,31,.47,.27],
+  [60.2,95.64,-368.13,1.98,1.07,1.56,-32,11,.51,.26],
+  [61.4,95.15,-369.4,1.42,.64,1.16,-73,32,.26,.14],
+  [62.7,94.72,-370.3,2.21,.81,.83,-17,12,.48,.46],
+  [64.1,94.6,-370.8,1.54,.69,.78,-37,15,.39,.53],
+  [58.1,94.49,-372.7,2.34,1.76,1.58,-35,31,.64,.51],
+  [60.1,95.43,-373.2,1.85,1.36,1.27,-54,18,.56,.45],
+  [61.9,94.9,-374.4,1.28,.84,1.26,-33,27,.42,.54],
+  [64.5,94.51,-374.8,1.77,.82,1.03,-44,17,.35,.29],
+  [66.9,94.84,-374.1,1.33,.68,.91,-29,8,.48,.36],
+  [69.4,94.54,-374.9,1.46,.68,.8,-37,17,.56,.59],
+];
+
 export function addOutcrops(scenes: readonly Object3D[], id: string, low: boolean) {
-  const beds = id === "gate" ? GATE : id === "mirror" ? MIRROR : null;
+  const beds = id === "gate" ? GATE : id === "mirror" ? MIRROR :
+    id === "forge" ? FORGE : id === "library" ? LIBRARY : null;
   if (!beds) return;
   for (const scene of scenes) {
     const rock = scene.getObjectByName(`bakedcraft${id}rock`) ?? scene.getObjectByName(`baked.craft.${id}.rock`);

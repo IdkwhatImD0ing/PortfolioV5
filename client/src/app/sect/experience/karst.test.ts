@@ -1,8 +1,10 @@
-import { InstancedMesh, Mesh, MeshBasicMaterial, ShaderLib, Texture, Vector3, type WebGLRenderer } from "three";
+import { InstancedMesh, Mesh, MeshBasicMaterial, Raycaster, ShaderLib, Texture, Vector3, type WebGLRenderer } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { jointRelief, karstRelief } from "@/lib/sect/karst";
 import { gatePlums } from "./blossom";
+import { pendantShape } from "./island-joints";
 import { makeKarst } from "./karst";
+import { createDetailUniforms } from "./materials";
 import { ridgeGeometry } from "./ridges";
 
 describe("the surrounding mountains", () => {
@@ -15,6 +17,94 @@ describe("the surrounding mountains", () => {
     const shrine = fins.filter(p => Math.hypot(p.x-520,p.z+1050) < 74);
     expect(shrine.length).toBeGreaterThan(0);
     expect(shrine.every(p => p.y <= 272)).toBe(true);
+  });
+
+  it.each([false,true])("keeps the fractured island beds closed and lights every ledge on Low=%s", low=>{
+    const g=pendantShape(low);
+    const {position:p, normal:n}=g.attributes, ix=g.index!.array;
+    const edge=new Map<number,number>();
+    const a=new Vector3(), b=new Vector3(), c=new Vector3(), average=new Vector3();
+    let reversed=0;
+    for (let i=0;i<ix.length;i+=3) {
+      average.set(0,0,0);
+      for (let k=0;k<3;k++) {
+        const u=ix[i+k], v=ix[i+(k+1)%3];
+        const key=Math.min(u,v)*p.count+Math.max(u,v);
+        edge.set(key,(edge.get(key)??0)+(u<v?1:-1));
+        average.add(c.fromBufferAttribute(n,u));
+      }
+      a.fromBufferAttribute(p,ix[i]);
+      b.fromBufferAttribute(p,ix[i+1]).sub(a);
+      c.fromBufferAttribute(p,ix[i+2]).sub(a);
+      if (!(b.cross(c).dot(average)>0)) reversed++;
+    }
+    expect(reversed).toBe(0);
+    expect(edge.size).toBe(ix.length/2);
+    expect(new Set(edge.values())).toEqual(new Set([0]));
+    g.dispose();
+  });
+
+  it.each([false,true])("covers the exposed terrain seam in the gate turn, at a lower triangle count on Low=%s", low=>{
+    const atlas=new Texture(), sun=new Vector3(-.944,.122,.307);
+    const detail=low ? null : createDetailUniforms(atlas,{time:{value:0},sunDir:sun,rockOctaves:3});
+    const baseline=makeKarst(sun,detail,atlas,false);
+    const weathered=makeKarst(sun,detail,atlas,true);
+    const models=[baseline,weathered].map(m=>m.group.children as Mesh[]);
+    const triangles=models.map(meshes=>meshes.reduce((n,m)=>
+      n+(m instanceof InstancedMesh ? m.count : 1)*m.geometry.index!.count/3,0));
+    expect(models[1].length).toBe(models[0].length);
+    expect(triangles[1]).toBeLessThan(triangles[0]);
+    // Camera position at 116. Both pointed ends and the gap between
+    // them fall within the same broken cell of gate.A1's ground chart.
+    const eye=new Vector3(3.335,49.915,29.542);
+    const stone=models[1].filter(m=>m instanceof InstancedMesh);
+    for (const x of [249,255,260]) for (const y of [12,4,-4]) {
+      const dir=new Vector3(x,y,10).sub(eye);
+      const far=dir.length();
+      const cast=new Raycaster(eye,dir.normalize(),far-36,far);
+      expect(cast.intersectObjects(stone).length).toBeGreaterThan(0);
+    }
+    // Look a further twenty degrees across the east shoulder at 120.
+    // Previously a shaft of light split this little island to the tip.
+    eye.set(3.65,50.23,23.84);
+    for (const z of [57,59,61]) for (const y of [29,33,37,40]) {
+      const dir=new Vector3(242.33,y,z).sub(eye).normalize();
+      expect(new Raycaster(eye,dir,200,260).intersectObjects(stone).length).toBeGreaterThan(0);
+    }
+    // At 124 the last exposed face of gate.A1.c3 was a needle under
+    // the western grove. The new foot spans both sides of its tip.
+    eye.set(3.461,50.92,17.97);
+    for (const z of [43.4,44.22,45.1]) {
+      const dir=new Vector3(-179.75,97.83,z).sub(eye);
+      const far=dir.length();
+      const cast=new Raycaster(eye,dir.normalize(),far-20,far);
+      expect(cast.intersectObjects(stone).length).toBeGreaterThan(0);
+    }
+    baseline.dispose();
+    weathered.dispose();
+    atlas.dispose();
+  });
+
+  it.each([false,true])("keeps the mirror island's roots behind stone from both ends of the stair on Low=%s", low=>{
+    const noise=new Texture(), sun=new Vector3(-.944,.122,.307);
+    const detail=low ? null : createDetailUniforms(noise,{time:{value:0},sunDir:sun,rockOctaves:3});
+    const model=makeKarst(sun,detail,null,true);
+    // Termini of the old roots on mirror.A0, including the extremities
+    // which are exposed against sky as the camera changes direction.
+    const roots=[
+      [-438.59,88,-207.54],[-436.53,91,-201.98],[-455.81,105,-153.34],
+      [-460.77,55.8,-183.68],[-439.67,93,-161.74],[-332.61,123.1,-9.96],
+    ];
+    for (const eye of [new Vector3(-28.224,75.08,-35.66),new Vector3(-71.137,89.255,-127.763)]) {
+      for (const p of roots) {
+        const dir=new Vector3(...p).sub(eye);
+        const far=dir.length();
+        const cast=new Raycaster(eye,dir.normalize(),far-70,far);
+        expect(cast.intersectObjects(model.group.children).length).toBeGreaterThan(0);
+      }
+    }
+    model.dispose();
+    noise.dispose();
   });
 
   it("leaves all the near terraces to the Blender packs", () => {

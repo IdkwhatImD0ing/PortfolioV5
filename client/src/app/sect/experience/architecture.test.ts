@@ -70,7 +70,13 @@ describe("architectural joinery and relief", () => {
     const g = bridgeTrim("gate", paths.gate.rev, false, detail)!.geometry;
     const p = g.getAttribute("position");
     expect(g.index!.array).toBeInstanceOf(Uint16Array);
-    expect(g.index!.count / 3).toBeLessThan(45000);
+    // The central carvings share this draw with the twelve dressed flights.
+    // Bound the combined mesh and keep the simpler silhouette on Low.
+    expect(g.index!.count / 3).toBeLessThan(94_000);
+    expect(p.count).toBeLessThan(57_000);
+    const low = bridgeTrim("gate", paths.gate.rev)!.geometry;
+    expect(low.index!.count / 3).toBeLessThan(45_000);
+    expect(low.getAttribute("railMetric")).toBeUndefined();
     // The first nosing on the right-hand flight recedes in the centre.
     let worn = 0, corner = 0;
     for (let i = 0; i < p.count; i++) {

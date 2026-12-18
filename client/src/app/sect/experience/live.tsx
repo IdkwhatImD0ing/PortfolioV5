@@ -62,6 +62,8 @@ import {
   type WebGLRenderer,
 } from "three";
 import { WorkerBitmapLoader } from "./bitmap-decode";
+import { liveMapCacheFor, type LiveMapCache } from "./live-map-cache";
+import { enableGateFittings, releaseGateFittings } from "./gate-radiance";
 import {
   LIVE_HEADING_START,
   LIVE_VIEW,
@@ -107,6 +109,7 @@ import { gpuQueue } from "./gpu-queue";
 import { idleMovers } from "./idle";
 import { liveCasters, liveFarCasters, LiveShadowMap } from "./live-shadow";
 import { primePrograms } from "./program-prime";
+import { compileViews } from "./compile-views";
 import {
   isLiveCandidate,
   liveAtlasUniforms,
@@ -168,7 +171,8 @@ export interface LiveStats {
 
 /**
  * Live map files counted as they go through the queue (the view table and the small JSON files skip
- * it and are not counted). Each file started ends as one of finished, failed or aborted, so started
+ * it and are not counted). Hits in the HTTP cache or the canvas's compressed file cache still pass
+ * through the queue. Each file started ends as one of finished, failed or aborted, so started
  * is those three plus running.
  */
 export interface LiveDownloads {
@@ -272,6 +276,8 @@ function downloading(f: Fetching): () => void {
 
 /** One start's or preload's downloads: counted, queued and cancelled together. */
 interface LiveLoad {
+  /** Compressed files from earlier stops, when the canvas can afford to hold them. */
+  files: LiveMapCache | null;
   /** Its files not here yet, those waiting in the queue too (liveArriving). */
   fetching: Fetching;
   /** Its turn in the queue (liveFetches): START_PRIORITY or PRELOAD_PRIORITY. */
@@ -333,6 +339,7 @@ function loadMap(url: string, name: string, srgb: boolean, anisotropy: number, l
         try {
           if (typeof createImageBitmap !== "undefined") {
             const loader = new WorkerBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" });
+            loader.liveMaps = load.files;
             // Stops with its load; a bitmap decoded after that is closed (bitmap-decode.ts).
             loader.signal = load.signal;
             // Here: decoding is work on what has arrived.
@@ -717,6 +724,7 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
     return {
       /** Bumped by every start and stop: a start whose number is old gives back what it made. */
       gen: 0,
+      files: null as LiveMapCache | null,
       session: null as Session | null,
       starting: null as LoadedSet | null,
       /** The files the start under way still waits to download (its own, or the held maps' it waits for). */
@@ -761,6 +769,22 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
   const mounted = useRef(false);
   const live = useRef({ on, chunks, post: quality.post });
   live.current = { on, chunks, post: quality.post };
+
+  // Keep files across stops, only while this canvas has High's live lighting.
+  // Forcing light on a lower tier for inspection must leave its memory budget alone.
+  const high = on && quality.liveLight === true && !quality.lowTextures;
+  const gatePresent = chunks.some(s => s.id === "gate" && !s.dropped);
+  useEffect(() => {
+    if (!high) releaseGateFittings();
+    else if (gatePresent) enableGateFittings();
+  }, [high, gatePresent]);
+  useEffect(() => {
+    kit.files = liveMapCacheFor(high);
+    return () => {
+      kit.files?.dispose();
+      kit.files = null;
+    };
+  }, [kit, high]);
 
   /** Takes live light off at once (or stops a start in flight): the bake back, everything freed. */
   const stop = useMemo(
@@ -865,7 +889,7 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
           if (!alive()) return undo();
           if (!index || index.chunk !== stop) return fail(`${stop}: no live maps`);
           const atlases = Object.keys(index.atlases).sort();
-          const load: LiveLoad = { fetching: held.fetching, priority: PRELOAD_PRIORITY, signal: held.abort.signal };
+          const load: LiveLoad = { files: kit.files, fetching: held.fetching, priority: PRELOAD_PRIORITY, signal: held.abort.signal };
           const got = await loadStopMaps(base, manifest.rev, index, atlases, Math.min(8, gl.capabilities.getMaxAnisotropy()), load);
           textures = got.textures;
           view = got.view;
@@ -988,7 +1012,7 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
         }
         if (!taken) {
           const { base, manifest } = ctx.data;
-          const load: LiveLoad = { fetching: own, priority: START_PRIORITY, signal: abort.signal };
+          const load: LiveLoad = { files: kit.files, fetching: own, priority: START_PRIORITY, signal: abort.signal };
           const got = await loadStopMaps(base, manifest.rev, index, atlases, Math.min(8, gl.capabilities.getMaxAnisotropy()), load);
           textures.push(...got.textures);
           view = got.view;
@@ -1031,6 +1055,10 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
         await nextFrame();
         if (!alive()) return undo();
         sunShadow.render(gl, matrix.sun);
+        if (!store.veiled && !store.inked) {
+          await nextFrame();
+          if (!alive()) return undo();
+        }
         SECT_LIVE.tSectLiveShadow.value = shadow.texture;
         SECT_LIVE.tSectLiveShadowB.value = shadow.coarseTexture;
         SECT_LIVE.uSectLiveShadowOn.value = 1;
@@ -1052,25 +1080,23 @@ export function LiveLight({ chunks, ctx, store, quality }: LiveLightProps) {
         }
         warm = warmCopies(target, new Set(bound));
         try {
-          const prev = gl.getRenderTarget();
-          let pending: Promise<unknown>;
-          try {
-            // The copies' shader patch reads the real materials' binding: bound only while they
-            // compile, which is synchronous. Bound any longer, a real material whose program three
-            // works out again before the switch (one drawn on meshes needing two programs does so at
-            // every change between them) would go live at once, with a program still linking.
-            for (const [m, b] of bindings) setMaterialLive(m, b);
-            // As World's warm-up: compile for the composer's (linear) buffer, not the screen.
-            if (live.current.post) {
-              kit.warmTarget ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
-              gl.setRenderTarget(kit.warmTarget);
+          await compileViews([warm.holder], store.veiled || store.inked, alive, group => {
+            const prev = gl.getRenderTarget();
+            try {
+              // Real materials need their live binding only for the
+              // synchronous part. A frame between batches must still
+              // see the previous program while the new one links.
+              for (const [m, b] of bindings) setMaterialLive(m, b);
+              if (live.current.post) {
+                kit.warmTarget ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+                gl.setRenderTarget(kit.warmTarget);
+              }
+              return gl.compileAsync(group, camera, scene);
+            } finally {
+              for (const [m, b] of bindings) if (materialLive(m) === b) setMaterialLive(m, null);
+              gl.setRenderTarget(prev);
             }
-            pending = gl.compileAsync(warm.holder, camera, scene);
-          } finally {
-            for (const [m, b] of bindings) if (materialLive(m) === b) setMaterialLive(m, null);
-            gl.setRenderTarget(prev);
-          }
-          await pending;
+          });
         } catch (e) {
           console.warn("[sect] live light shader warm-up failed", e);
         }

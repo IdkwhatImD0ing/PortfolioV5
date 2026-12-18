@@ -12,13 +12,87 @@ uniform float uFinishScan;
 // The Sun Moon gate uses six shafts and their stone drums, separate from
 // the rectangular plinths. Project the reflection onto the terrace, so the
 // light band follows the visitor and dies where it runs under the roof.
-export const GATE_PARS = /* glsl */ `
-uniform float uTerraceBounce;
+export const STONE_PARS = /* glsl */ `
+uniform sampler2D tDrum;
+uniform float uDrum;
 vec2 gateFoot(vec3 p) {
   float x = abs(p.x);
   float axis = x < 8.955 ? 6.7041 : (x < 13.05 ? 11.20624 : 14.898);
   return vec2(x-axis, p.z-12.);
 }
+// The flat top of the original plinth (2.04 m) shows through the square
+// opening below the added coping (2.077 m). Continue the socket shadow
+// over BOTH surfaces. The bronze lip projects 11 cm beyond its bearing.
+// In the chamfer facing back into the socket, return a little of the
+// red-gold light that is lost between the coarse vertex lighting samples.
+vec3 gateSocket(vec3 c, vec2 q, float h, float up, float bounce) {
+  if (h<2.028 || h>2.081 || up<.35) return c;
+  float d = max(.0,length(q)-.832);
+  float abutment = max(abs(q.x),abs(q.y));
+  float seat = smoothstep(.35,.61,up)*(1.-smoothstep(.954,1.036,abutment));
+  float contact = exp(-15.4*d);
+  float bevel = 1.-smoothstep(.854,.889,abutment);
+  float shadow = 1.-smoothstep(.018,.129,dot(c,vec3(.38,.48,.14)));
+  float rim = smoothstep(.77,.827,abutment)*(1.-smoothstep(.71,.96,up));
+  vec3 amber = vec3(.046,.022,.009)*shadow*bevel*(.34*exp(-5.6*d)+.79*rim);
+  return c*(1.-.435*contact*seat) + amber*seat*bounce;
+}
+// Profiles in arch.paifang and _p_drum_stone. Map across the turned
+// lip as well as on the two faces. The B channel records the fraction
+// of open sky over 12 horizons on the cut surface (drum-stones.mjs).
+vec3 gateDrum(vec3 c, vec3 p, vec3 N, vec2 q, vec3 dx, vec3 dy, float pores) {
+  float h = p.y-40.;
+  float depth = abs(q.y), radius = abs(q.x);
+  vec2 d = vec2(depth-.988,h-1.734);
+  vec2 foot = vec2(depth-1.932,h-.969);
+  bool bead = length(foot)<.338 && radius<.15;
+  if (bead) d=foot;
+  float r = length(d);
+  float wide = bead ? .332 : .766;
+  float band = bead ? .139 : .161;
+  vec2 dir = d/max(.001,r);
+  float axial = radius/band;
+  vec3 n = vec3(0.,dir.y,dir.x*sign(q.y));
+  vec3 up = vec3(0.,dir.x,-dir.y*sign(q.y));
+  float rim = smoothstep(.71,.95,axial);
+  float face = smoothstep(.56,.95,abs(N.x));
+  float angle = atan(dir.y,dir.x+.00001);
+  // Arc length controls the filters. No seam at the back quadrant.
+  float angular = bead ? .47746483 : 1.43239449;
+  vec2 bx = vec2(angular*dot(dx,up)/max(.12,r),dx.x/(6.*band));
+  vec2 by = vec2(angular*dot(dy,up)/max(.12,r),dy.x/(6.*band));
+  vec2 bodyUV = vec2(angle*angular+.5,.83333+clamp(q.x/band,-1.,1.)*.149);
+  vec3 wrap = textureGrad(tDrum,bodyUV,bx,by).rgb;
+  vec2 rate = vec2(.48*sign(q.y),.32)/wide;
+  vec2 st = vec2(.5,.33333) + vec2(.48,.32)*d/wide;
+  vec3 front = textureGrad(tDrum,st,dx.zy*rate,dy.zy*rate).rgb;
+  vec3 engraving = mix(wrap,front,face);
+  vec2 dev = engraving.rg*2.-1.;
+  vec3 relief = mix(dev.x*up+dev.y*vec3(sign(p.x),0.,0.),vec3(0.,dev.y,dev.x*sign(q.y)),face);
+  float width = max(length(dx),length(dy));
+  vec2 grain = vec2(.25*p.x+.41*p.z,.39*h+.08*p.x);
+  float iron = (textureGrad(tFinishScan,grain,vec2(.5*dx.z+.25*dx.x,.39*dx.y),vec2(.5*dy.z+.25*dy.x,.39*dy.y)).r-.5)*uFinishScan;
+  float exposed = smoothstep(-.12,.19,pores+.71*iron);
+  float root = 1.-smoothstep(.957,1.32,depth);
+  float carved = uDrum*(.71+.32*exposed)*(.99-smoothstep(.042,.151,width)*.97);
+  float height = dot(n,N);
+  vec3 curved = mix(N,n,(1.-face)*smoothstep(.69,.93,height)*.69);
+  vec3 bore = normalize(curved+relief*carved*.925);
+  vec3 lamp = normalize(vec3(-.83,.55,.351));
+  float cut = (1.-engraving.b)*carved;
+  float edge = dot(lamp,bore-curved);
+  float damp = .33*root+.16*rim+.27*(1.-smoothstep(.89,1.58,h));
+  float chalk = clamp(.671+iron*1.49+pores*.94-.22*damp,.0,1.);
+  vec3 weather = mix(vec3(.391,.42,.345),vec3(1.02,1.04,1.08),chalk);
+  float lift = mix(.836,1.05,clamp(.5+.5*bore.y,.0,1.));
+  vec3 stone = c*weather*clamp(1.+edge*.88-.89*cut,.19,1.68)*lift;
+  return stone;
+}
+`;
+
+export const GATE_PARS = STONE_PARS + /* glsl */ `
+uniform float uTerraceBounce;
+float gateReceiving = 0.;
 vec3 gateSurface(vec3 c, vec3 p, vec3 N, vec3 V) {
   float h = p.y-40.;
   vec2 q = gateFoot(p);
@@ -38,7 +112,8 @@ vec3 gateSurface(vec3 c, vec3 p, vec3 N, vec3 V) {
   float pores = (stone-.5)*uFinishScan;
   float shaft = (1.-smoothstep(.695,.736,r))*smoothstep(2.74,3.22,h)
     * (1.-smoothstep(14.5,17.4,h)) * smoothstep(.45,.9,dot(N.xz,radial));
-  float base = (1.-smoothstep(2.02,2.17,h)) * (1.-smoothstep(1.9,2.24,r));
+  float seat = (1.-smoothstep(.23,.24,abs(q.x)))*smoothstep(.848,.94,abs(q.y));
+  float base = max((1.-smoothstep(2.02,2.17,h)) * (1.-smoothstep(1.9,2.24,r)),seat*(1.-smoothstep(2.61,2.69,h)));
   float tongue = max(0.,-N.y);
   float side = 1.-abs(N.y);
   // Splash at the water table, dirt inside the rebate under the collar.
@@ -46,6 +121,19 @@ vec3 gateSurface(vec3 c, vec3 p, vec3 N, vec3 V) {
   float joint = exp(-abs(h-2.035)*14.) * (1.-smoothstep(.76,1.1,r));
   vec3 block = c*vec3(.79,.83,.86)*exp2(clamp(2.25*pores,-1.15,.68));
   block *= 1.-.51*salt-.33*joint;
+  // Ground runoff, marks of the chisel under the lips of the square seat.
+  if (base>.0) {
+    float edge = max(abs(q.x),abs(q.y));
+    float sill = exp(-23.*abs(h-.32))+exp(-24.*abs(h-1.734));
+    float still = exp(-9.4*abs(h-.678))*seat;
+    float rain = smoothstep(-.126,.153,pores)*smoothstep(.79,.94,edge);
+    block *= vec3(.873,.907,.915) * (1.-.23*sill-.363*still-.124*rain*side);
+    float lower = length(vec2(abs(q.y)-1.932,h-.969));
+    float upper = length(vec2(abs(q.y)-.988,h-1.734));
+    if (seat>.0 && ((upper<.875 && h>.889) || lower<.336)) {
+      block = gateDrum(block,p,N,q,dx,dy,pores);
+    }
+  }
   c = mix(c,block,base);
   // Sky visibility falls quickly under the projecting eaves, especially on
   // the inward side. The reflected lacquer strip has a 4% normal reflectance.
@@ -76,9 +164,9 @@ vec3 gateSurface(vec3 c, vec3 p, vec3 N, vec3 V) {
   float floorView = (.18 + .82*tongue + .28*side) / (1.+.011*h*h);
   float under = smoothstep(1.8,3.5,h) * (1.-smoothstep(19.,24.,h));
   float sunlit = smoothstep(.07,.32,dot(c,vec3(.42,.46,.12)));
-  c += uTerraceBounce * vec3(.062,.034,.015) * floorView * under * (1.-sunlit)
+  c += (1.-gateReceiving) * uTerraceBounce * vec3(.062,.034,.015) * floorView * under * (1.-sunlit)
      * (.45+2.8*min(c,vec3(.35))) * (1.-.5*joint);
-  return c;
+  return gateSocket(c,q,h,N.y,uTerraceBounce);
 }
 `;
 
@@ -109,9 +197,20 @@ export const TERRACE = /* glsl */ `
     outgoingLight += vec3(.018,.093,.081)*exp(-2.*abs(ring-4.7));
     outgoingLight *= vec3(.91,.934,.963)+.051*lane;
   }
-  // The near overhead fill casts a soft, widening penumbra. This is a
-  // projected disk approximation for the eleven moving pieces only. The
-  // fixed cauldron, hall and rails retain their existing baked shadows.
+`;
+
+export function forgeTerrace(live: boolean) {
+  return /* glsl */ `
+  // On a live material the direct lamps already included occlusion.
+  // Only the residual baked share needs a display-light approximation.
+  if (uOrbit.y>.0) {
+    float baked = ${live ? "1.-sectLiveShare" : "1."};
+    if (baked>.001) {
+      vec2 blocked = artifactShadow(vSectWorld);
+      outgoingLight *= 1.-baked*(vec3(.297,.193,.098)*blocked.x+vec3(.31,.276,.214)*blocked.y);
+    }
+  } else if (uOrbit.y==.0)
+  // The old projected disks remain available on the low tier.
   if (abs(vSectWorld.y-95.) < 1.8 && abs(vSectWorld.x-108.) < 27. && abs(vSectWorld.z+330.) < 22.) {
     float shade = 0.;
     for (int i=0;i<12;i++) {
@@ -126,6 +225,7 @@ export const TERRACE = /* glsl */ `
     outgoingLight *= 1.-vec3(.51,.46,.38)*min(1.,shade);
   }
 `;
+}
 
 // Parallax-free radiance from the forge mouth and the formation's braziers.
 // Use an extended emitter to prevent singular glints on fine moving edges.

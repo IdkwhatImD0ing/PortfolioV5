@@ -196,6 +196,10 @@ describe("the water in the notch", () => {
     expect(s.fall.length).toBe(n * 4);
     expect(s.uvs.length).toBe(n * 2);
     expect(s.colors.length).toBe(n * 3);
+    const row = n / (spec.stream.rows + 1);
+    expect(Number.isInteger(row)).toBe(true);
+    // Sample the shortest one-metre crest wave at least four times.
+    expect(spec.stream.width / (row - 1)).toBeLessThan(.25);
     let last = -1;
     for (let i = 0; i < n; i++) {
       const [x, along, z, w] = [s.fall[i * 4], s.fall[i * 4 + 1], s.fall[i * 4 + 2], s.fall[i * 4 + 3]];
@@ -206,9 +210,12 @@ describe("the water in the notch", () => {
       expect(w).toBeCloseTo(spec.stream.width, 5);
       expect(Math.abs(x)).toBeLessThanOrEqual(spec.stream.width / 2 + 1e-6);
       // Metres along the flow grow toward the crest (rows run from the start to the crest).
-      if (i % 5 === 0) {
+      if (i % row === 0) {
         expect(along).toBeGreaterThan(last);
         last = along;
+      } else {
+        expect(along).toBe(last);
+        expect(x).toBeGreaterThan(s.fall[(i - 1) * 4]);
       }
       // Core layer, the fall's flow.
       expect(s.colors[i * 3 + 1]).toBeCloseTo(spec.stream.flow, 6);

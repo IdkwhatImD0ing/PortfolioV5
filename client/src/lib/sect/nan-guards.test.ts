@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { COURT_PARS } from "./court";
 import { fogChunks, fogConstantsFromMeta, nonFiniteGlsl, POW_BASE_NOTE } from "./glsl";
 import { parseMeta } from "./parse";
 
@@ -12,6 +13,16 @@ import { parseMeta } from "./parse";
 const src = (file: string) => readFileSync(`src/${file}`, "utf8").replace(/\r\n/g, "\n");
 
 describe(POW_BASE_NOTE, () => {
+  it("keeps the bronze inlay lit when both engraved grooves overlap the lip in a pixel", () => {
+    // The two lower corners of the seal at frame 93 had negative red in the HDR buffer.
+    const factors = COURT_PARS.match(/c \*= \(1\.-([.\d]+)\*line-([.\d]+)\*split\)\*\(1\.-occlusion\);/);
+    const lip = COURT_PARS.match(/float occlusion = ([.\d]+)\*/);
+    expect(factors).toBeTruthy();
+    expect(lip).toBeTruthy();
+    const minimum = (1 - Number(factors![1]) - Number(factors![2])) * (1 - Number(lip![1]));
+    expect(minimum).toBeGreaterThan(0);
+  });
+
   it("tests for a NaN or an Inf by its bits, which fast maths cannot fold away", () => {
     expect(nonFiniteGlsl("x", 1)).toBe("( ( floatBitsToUint( x ) & 0x7f800000u ) == 0x7f800000u )");
     expect(nonFiniteGlsl("c", 3)).toBe("any( equal( floatBitsToUint( c ) & uvec3( 0x7f800000u ), uvec3( 0x7f800000u ) ) )");

@@ -159,6 +159,51 @@ describe("the Heart-Mirror's layout (mirror.py, MIRROR_R 3.5)", () => {
     expect(profileRadius(HEART_MIRROR.crest.profile, 1.8)).toBe(0);
   });
 
+  it("keeps every covered cradle ellipse inside the shader's height test, including flipped and grazing views", () => {
+    const C = HEART_MIRROR.cradle;
+    const slices = latheSlices(C.profile);
+    const radii = slices.map(([r]) => r);
+    const widest = Math.max(...radii);
+    const feather = Math.max(1, 1e-3 / Math.min(...radii));
+    const g = heartMirrorGlsl();
+    expect(g).toContain(`float aY = uy + k * un;
+  float yLow = ( ${glslFloat(C.base)} + hgt[0] ) * aY - a * k;
+  float yHigh = ( ${glslFloat(C.base)} + hgt[${slices.length - 1}] ) * aY - a * k;
+  float radius = max( ${glslFloat(widest)} * abs( kk ), 1e-3 ) + w * max( ${glslFloat(feather)}, abs( kk ) ) + 0.001;
+  int slices = q.y >= min( yLow, yHigh ) - radius && q.y <= max( yLow, yHigh ) + radius ? ${slices.length} : 0;
+  for ( int i = 0; i < slices; ++i ) {`);
+    // At either boundary, test the original ellipse distance at xs = 0, its most generous
+    // possible coverage. Moving farther out or shearing the ray sideways cannot increase it.
+    const f = Math.fround;
+    const add = (x: number, y: number) => f(f(x) + f(y));
+    const mul = (x: number, y: number) => f(f(x) * f(y));
+    const tilt = (C.tilt * Math.PI) / 180;
+    const uy = f(Math.cos(tilt));
+    let worst = 0;
+    for (const side of [-1, 1]) {
+      const un = f(side * Math.sin(tilt));
+      const a = f(side * C.axis);
+      for (const k of [-1e4, -12, -0.2, 0, un / uy, -uy / un, 0.29, 0.36, 0.42, 1.7, 12, 1e4].map(f)) {
+        const kk = Math.abs(add(mul(k, uy), -un));
+        const slope = add(uy, mul(k, un));
+        const cy = (h: number) => add(mul(add(C.base, h), slope), -mul(a, k));
+        const ends = [cy(slices[0][1]), cy(slices.at(-1)![1])];
+        const b = (rho: number) => Math.max(mul(kk, rho), f(1e-3));
+        for (const w of [0.001, 0.08, 0.25, 1, 6].map(f)) {
+          const radius = add(add(b(widest), mul(w, Math.max(feather, kk))), 0.001);
+          const lo = f(Math.min(...ends) - radius);
+          const hi = f(Math.max(...ends) + radius);
+          for (const [rho, h] of slices) {
+            const zs = f(f(Math.min(cy(h) - lo, hi - cy(h))) / b(rho));
+            const sdf = mul(zs - 1, Math.min(rho, b(rho)));
+            worst = Math.max(worst, 0.5 - f(sdf / (2 * w)));
+          }
+        }
+      }
+    }
+    expect(worst).toBe(0);
+  });
+
   it("puts the same layout into the shader", () => {
     const g = heartMirrorGlsl();
     expect(g).toContain("struct SectMirrorView");

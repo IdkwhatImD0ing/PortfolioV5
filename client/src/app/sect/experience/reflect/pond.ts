@@ -11,6 +11,7 @@ import {
   Vector2,
   type WebGLRenderer,
 } from "three";
+import { ViewCull } from "../view-cull";
 import { clipRect, narrowProjection, obliqueNearPlane, pondViewport, REFLECT } from "./plan";
 
 /** The open water a planar reflection is rendered for. */
@@ -53,6 +54,7 @@ const _vp = new Matrix4();
 export class PondReflector {
   readonly target: WebGLRenderTarget;
   readonly camera = new PerspectiveCamera();
+  private readonly cull = new ViewCull("pond");
   private readonly image: PondImage = { matrix: new Matrix4(), clamp: new Vector4(), texel: new Vector2(), texels: 0 };
 
   constructor(private readonly scale: number) {
@@ -139,8 +141,10 @@ export class PondReflector {
     gl.autoClear = true;
     try {
       gl.setRenderTarget(this.target);
+      this.cull.begin(scene, this.camera);
       gl.render(scene, this.camera);
     } finally {
+      this.cull.end(scene);
       gl.setRenderTarget(prev);
       gl.autoClear = autoClear;
     }

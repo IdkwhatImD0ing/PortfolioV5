@@ -54,9 +54,10 @@ function det3(m: number[][]): number {
 }
 
 /**
- * The circle through points spread evenly around a ring that is not far from horizontal (a tilted
- * orbit hoop): the least-squares plane y = a x + b z + c, the points' mean as centre. Null for fewer
- * than 6 points or a degenerate (vertical, collinear) set.
+ * The circle through points on a near-horizontal orbit hoop. First fit a
+ * plane y = a x + b z + c, then a circle in that plane. Do not use the
+ * mean as the pivot: atlas cuts duplicate some sides of the tube and can
+ * displace the mean by more than the full diameter of the wire.
  */
 export function fitRing(points: readonly V3[]): RingFit | null {
   const n = points.length;
@@ -86,6 +87,25 @@ export function fitRing(points: readonly V3[]): RingFit | null {
   const len = Math.hypot(a, 1, b);
   const normal: V3 = [-a / len, 1 / len, -b / len];
   const center: V3 = [sx / n, sy / n, sz / n];
+  // In centred orthonormal coordinates the constant term in the circle
+  // equation drops out of both normal equations.
+  const h = Math.hypot(normal[0], normal[1]);
+  const u: V3 = [normal[1]/h, -normal[0]/h, 0];
+  const v: V3 = [-normal[2]*u[1], normal[2]*u[0], -h];
+  let xx = 0, xy = 0, yy = 0, xr = 0, yr = 0;
+  for (const p of points) {
+    const q = sub(p, center);
+    const x = dot(q, u), y = dot(q, v), r = (x*x + y*y)*.5;
+    xx += x*x;
+    xy += x*y;
+    yy += y*y;
+    xr += x*r;
+    yr += y*r;
+  }
+  const det = xx*yy - xy*xy;
+  if (det < 1e-12) return null;
+  const du = (xr*yy - yr*xy)/det, dv = (yr*xx - xr*xy)/det;
+  for (let i=0; i<3; i++) center[i] += u[i]*du + v[i]*dv;
   let radius = 0;
   let planeError = 0;
   for (const p of points) {

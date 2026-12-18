@@ -1417,6 +1417,11 @@ vec3 sectLiveRadiance( vec3 alb, vec3 amb, vec3 n, vec3 v, vec2 sSun, vec2 sKey,
   float vis = bake.x;
   vec2 raw = vec2( max( dot( n, uSectLiveSunDir ), 0.0 ), max( dot( n, uSectLiveKeyDir ), 0.0 ) );
   vec2 nl = min( raw, face * uSectLiveCaps.x );
+  #ifdef SECT_ORBIT
+    // Block only the affected lamp. Static PCSS, the original bake's
+    // visibility bound and the sky all remain intact.
+    nl *= 1. - artifactShadow(vSectWorld);
+  #endif
   vec3 fromSun = uSectLiveSunE * nl.x;
   vec3 fromKey = uSectLiveKeyE * nl.y;
   vec3 own = fromSun * ( sSun.x * ( 1.0 - sSun.y ) ) + fromKey * ( sKey.x * ( 1.0 - sKey.y ) );
@@ -1503,7 +1508,7 @@ vec3 sectLivePost( vec3 c ) {
  * the axis swap it reads back as (-1, -1, 1), about 1.73 long. A real normal is about 1 long (mip
  * levels only shorten it), so anything under 0.5 or over 1.25 is taken as empty.
  */
-export function liveApplyGlsl(tiles = false, paving = false): string {
+export function liveApplyGlsl(tiles = false, paving = false, gate = false): string {
   // Roof tiles (a material of the tiles detail class, which has the tile coordinates vSectUv1, one
   // course to a unit across): the way across the courses on the surface, from screen derivatives
   // taken before the branch, and how many courses a pixel spans.
@@ -1542,10 +1547,26 @@ export function liveApplyGlsl(tiles = false, paving = false): string {
         vec2 lPe;
         vec2 lPid = sectSlab( vSectUv1, lPe );
         vec2 lPs = sign( sectSlabPos( vSectUv1, lPid ) - lPe - 1e-4 );
+        #ifdef GATE_COURT_COURSES
+          // Keep the live bevel on the fitted joints around the bronze
+          // race. The rectangular flags stop at the outermost course.
+          vec2 lSeal = vSectWorld.xz - vec2( 0., 23. );
+          float lRadius = length( lSeal );
+          mat2 lFrame = mat2( 1. );
+          if ( lRadius < 6.12 ) {
+            vec2 lLocal;
+            lFrame = gateCourses( lSeal, lRadius, lPid, lLocal ) * mat2( 1., 0., 0., -1. );
+            lPe = vec2( .6, .4 ) - abs( lLocal );
+            lPs = sign( lLocal );
+          }
+        #endif
         vec3 lPh = sectHash3( lPid + 29.1 );
         // The bevel, thinned as a pixel grows past it.
         vec2 lPb = ( 1.0 - smoothstep( vec2( 0.0 ), vec2( uSectLivePaving.y ), lPe ) ) * lPs * ( uSectLivePaving.z * clamp( uSectLivePaving.y / lPw, 0.0, 1.0 ) );
         vec2 lPg = ( lPh.xy - 0.5 ) * ( 2.0 * uSectLivePaving.x ) + lPb;
+        #ifdef GATE_COURT_COURSES
+          lPg = ( lPg * lFrame ) * smoothstep( .49, .52, abs( lRadius - 5. ) );
+        #endif
         float lPk = uSectLiveSurface.z * smoothstep( 0.55, 0.8, abs( lNg.y ) );
         sectLiveN = normalize( sectLiveN + ( normalize( lPu ) * lPg.x + normalize( lPv ) * lPg.y ) * lPk );
       }`
@@ -1555,7 +1576,10 @@ export function liveApplyGlsl(tiles = false, paving = false): string {
   // For the sky sheen (liveSheenGlsl): roughness, reflectance, how much of the sky the point sees.
   vec3 sectLiveGloss = vec3( 1.0, 0.0, 0.0 );
   {
-    float lFw = length( fwidth( vSectWorld ) );${tilesPre}${pavingPre}
+    float lFw = length( fwidth( vSectWorld ) );${tilesPre}${pavingPre}${gate ? `
+    vec2 lGateWidth = fwidth(vMapUv);
+    vec3 lGateFace = cross(dFdx(vSectWorld),dFdy(vSectWorld));
+    float lGrille = gateGrille(vSectWorld) * uGateTransport;` : ""}
     vec3 lAlb = texture2D( tSectLiveAlbedo, vMapUv ).rgb;
     vec4 lAmbA = texture2D( tSectLiveAmbient, vMapUv );
     vec3 lAmb = lAmbA.rgb;
@@ -1567,7 +1591,12 @@ export function liveApplyGlsl(tiles = false, paving = false): string {
     float lHot = smoothstep( 0.88, 0.98, max( lAmb.r, max( lAmb.g, lAmb.b ) ) );
     lAmb = mix( lAmb, lAmb * lAlb, uSectLiveAmbientIrr );
     vec4 lNtA = texture2D( tSectLiveNormal, vMapUv );
-    vec3 lNt = lNtA.rgb * 2.0 - 1.0;
+    vec3 lNt = lNtA.rgb * 2.0 - 1.0;${gate ? `
+    if (lGrille>.0) {
+      lNt = lGateFace/max(1.e-10,length(lGateFace));
+      lAlb = lGrille>.5 ? vec3(.313,.047,.019) : vec3(.044,.063,.059);
+      lHot = .0;
+    }` : ""}
     // Where the bake's shadow is soft (1 near an edge of it, 0 where it does not change), from the
     // normal map's alpha. 1 everywhere when the map has none.
     float lSoft = mix( 1.0, lNtA.a, uSectLiveClose.z );
@@ -1591,7 +1620,23 @@ export function liveApplyGlsl(tiles = false, paving = false): string {
       float lRefl = mix( uSectLiveSpec.y, uSectLivePaint.w, lPaint );
       float lLa = dot( lAlb, vec3( 0.2126, 0.7152, 0.0722 ) );
       sectLiveGloss = vec3( lRough, lRefl, clamp( dot( lAmb, vec3( 0.2126, 0.7152, 0.0722 ) ) * uSectLiveAmbient / max( lLa, 0.02 ) * uSectLiveSurface.y, 0.0, 1.0 ) );
-      vec3 lTex = sectLivePost( sectLiveRadiance( lAlb, lAmb * uSectLiveAmbient, sectLiveN, lV, lSun, lKey, vec2( lVis, lSoft ), lFace, lRough, lRefl ) );
+      vec3 lIncident = lAmb * uSectLiveAmbient;${gate ? `
+      // In the gate's lit window the Cycles layers already include the
+      // sky and silk. The old packed ambient still reconstructs lBake.
+      if (uGateTransport > 0. && vMapUv.y < .75) {
+        gateReceiving = uGateTransport * sectLiveShare;
+        vec3 glow = gateIncident(vMapUv, lGateWidth);
+        if (lGrille>.0) {
+          // Use the forward half-space to favour daylight entering through
+          // the mouth of the recess. Fall back into shadow against the jamb.
+          vec3 face = normalize(mix(lNg,vec3(0.,0.,1.),.34));
+          vec3 p = vSectWorld + vec3(0.,0.,.18);
+          vec3 field = gateDetailLight(glow,p,face);
+          glow = mix(glow,field*(.48+.68*lGrille),.9);
+        }
+        lIncident = mix(lIncident, lAlb * glow * (.25*uSectLiveAmbient), uGateTransport);
+      }` : ""}
+      vec3 lTex = sectLivePost( sectLiveRadiance( lAlb, lIncident, sectLiveN, lV, lSun, lKey, vec2( lVis, lSoft ), lFace, lRough, lRefl ) );
       vec3 lBake = sectLivePostBy( sectLiveBaked( lAlb, lAmb * uSectLiveAmbient, lFace, lVis ), uSectLiveBakePost );
       // As three's color_fragment multiplies the baked texel (vColor is a vec4 in three r186).
       #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
@@ -1603,7 +1648,7 @@ export function liveApplyGlsl(tiles = false, paving = false): string {
       vec2 lW = lFace * vec2( dot( uSectLiveSunE, vec3( 0.2126, 0.7152, 0.0722 ) ), dot( uSectLiveKeyE, vec3( 0.2126, 0.7152, 0.0722 ) ) );
       float lLeft = lW.x + lW.y > 1e-5 ? ( lW.x * lSun.y + lW.y * lKey.y ) / ( lW.x + lW.y ) : 1.0;
       float lTrust = 1.0 - ( 1.0 - lLeft ) * smoothstep( 0.2, 0.6, 4.0 * lVis * ( 1.0 - lVis ) );
-      lTex *= sectLiveDetail( sectTexel, lBake, lTrust );
+      lTex *= ${gate ? "mix( sectLiveDetail( sectTexel, lBake, lTrust ), vec3(1.), gateReceiving*.82 )" : "sectLiveDetail( sectTexel, lBake, lTrust )"};
       sectTexel = mix( sectTexel, lTex, sectLiveShare );
     }
   }`;

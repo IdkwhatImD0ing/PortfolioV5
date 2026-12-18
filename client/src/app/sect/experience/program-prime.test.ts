@@ -163,8 +163,13 @@ describe("program-prime", () => {
     const src = readFileSync(path.resolve(__dirname, "scene.tsx"), "utf8");
     const warm = src.slice(src.indexOf("const warm = async (s: LoadedSet)"), src.indexOf("warming.current.add(s);"));
     const compile = warm.indexOf("gl.compileAsync(root, camera, scene)");
-    const early = warm.indexOf("if (s !== live.current.global) keepPrograms(gl, materialsOf(s.scenes));");
-    const wait = warm.indexOf("await Promise.all(pending);");
+    // The covered path submits entire roots together. The visible path
+    // returns one promise per group and may be cancelled between groups.
+    const batch = warm.indexOf("await compileViews(s.scenes,");
+    const early = warm.indexOf("if (s !== live.current.global) keepPrograms(gl, materialsOf([root]));");
+    const wait = warm.indexOf("return pending;", compile);
+    expect(batch).toBeGreaterThan(0);
+    expect(compile).toBeGreaterThan(batch);
     expect(compile).toBeGreaterThan(0);
     expect(early).toBeGreaterThan(compile);
     expect(wait).toBeGreaterThan(early);

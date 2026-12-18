@@ -15,9 +15,10 @@ export function cragShadows(live: Live) {
   };
 }
 
-/** Share the bedrock program. Only the approach cliffs stream these maps. */
+/** Share the bedrock program and the same two maps on the exposed cliffs. */
 export function cragUniforms(name: string) {
-  const approach = name === "baked.craft.gate.rock" || name === "baked.craft.mirror.rock";
+  const approach = name === "baked.craft.gate.rock" || name === "baked.craft.mirror.rock" ||
+    name === "baked.craft.formation.rock" || name === "baked.craft.arena.rock";
   const split = approach ? finishScan("split") : null;
   const lichen = approach ? finishScan("lichen") : null;
   return {

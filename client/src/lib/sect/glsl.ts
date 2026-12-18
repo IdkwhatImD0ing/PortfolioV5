@@ -533,7 +533,12 @@ float sectHazeDepth( float y0, float dy, float t ) {
 float sectCloudDepth( float y0, float dy, float t ) {
   float b = 1.0 / SECT_CLOUD_SCALE;
   float od = SECT_CLOUD_DENSITY * exp( clamp( - ( y0 - SECT_CLOUD_TOP ) * b, - 80.0, 80.0 ) ) * sectExpIntegral( dy * b, t );
-  return min( od, 80.0 );
+  // Between the low rocks the main body of stratus sits around -24 m.
+  // Keep the film's original envelope near the steps, and in the deep
+  // distance where the sea meets the horizon. At intermediate ranges a
+  // second bright sheet at y=0 used to turn shaded islets into holes.
+  float basin = smoothstep(123.,351.,t)*(1.-smoothstep(1510.,2590.,t));
+  return min( od*mix(1.,.095,basin), 80.0 );
 }
 // Haze colour along rd; cool (0..1) scales the cooling away from the sun.
 vec3 sectHazeColorCool( vec3 base, vec3 rd, float cool ) {
@@ -549,17 +554,47 @@ vec3 sectHazeColorCool( vec3 base, vec3 rd, float cool ) {
 vec3 sectHazeColor( vec3 base, vec3 rd ) {
   return sectHazeColorCool( base, rd, 1.0 );
 }
+// Below the skyline, only diffuse skylight reaches the air sheltered by
+// the mountain. The western light reaches across the intervening valleys
+// and catches the low layer of water droplets. Use a common source term
+// for the surveyed scenery, islets, trees and the three outer ranges.
+float sectBacklight(vec3 rd) {
+  // Above the watershed the incident light sees less mountain and
+  // more open sky. Under an overcast horizon the same shadow has much
+  // lower contrast. Use the spectral separation of key and sky as the
+  // measure of direct light throughout the changing time of day.
+  float clear = smoothstep(.06,.42,SECT_SUN_FOG.r - SECT_SUN_FOG.b);
+  float shoulder = smoothstep(.116,.323,rd.y);
+  float scatter = smoothstep(.52,.974,dot(rd,SECT_SUN_DIR));
+  return uSectLook[5].z * mix(.40,1.,clear) * scatter * (1.-.71*shoulder);
+}
+vec3 sectValleyAir(vec3 openAir, vec3 base, float y, float range, float facing) {
+  float spill = smoothstep(1220.,3340.,range);
+  float basin = 1.-smoothstep(-29.,122.,y);
+  vec3 ambient = base * vec3(.164,.255,.404);
+  float lit = mix(.019+.224*spill, .97, basin*basin);
+  return mix(openAir, mix(ambient,openAir,lit), facing);
+}
 // A linear surface colour seen through optical depth od of haze along rd. The aerial shifts come in
 // with depth (far: 0 at hand, 1 once the haze is thick), so the scenery at hand keeps the plain warm
 // veil while far ridges go bluer and paler: each channel fades at its own rate, the haze cools away
 // from the sun, and what still shows loses colour toward the haze's hue.
-vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od ) {
+vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od, float y, float range ) {
   float far = 1.0 - exp( - od / SECT_AERIAL_DEPTH );
   vec3 h = sectHazeColorCool( base, rd, far );
+  // A low island and the hillside behind it share the same air column.
+  // The warmer, multiply scattered light collects around the cloud top.
+  float basin = smoothstep(123.,351.,range) * (1.-smoothstep(1490.,2460.,range));
+  float sheltered = basin * (1.-smoothstep(31.,120.,y)) * smoothstep(-46.,-3.,y);
+  sheltered *= 1.-.49*smoothstep(618.,1440.,range);
+  h = sectValleyAir(h,base,y+52.*sheltered,range,sectBacklight(rd)*smoothstep(71.,196.,range));
   vec3 tr = exp( - od * mix( vec3( 1.0 ), SECT_EXTINCTION, far ) );
   float g = SECT_DESATURATE * ( 1.0 - tr.g );
   col = mix( col, h * ( dot( col, SECT_LUMA ) / max( dot( h, SECT_LUMA ), 1e-4 ) ), g );
   return col * tr + h * ( 1.0 - tr );
+}
+vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od ) {
+  return sectAerial(col,base,rd,od,0.,0.);
 }
 ${DITHER_GLSL}
 ${SCREEN_CLIP_GLSL}${LOOK_GRADE_FUNCTIONS}
@@ -686,7 +721,7 @@ ${FOG_FUNCTIONS}
     vec3 sectBase = sectEncoded ? sectSrgbDecode( fogColor ) : fogColor;
   #endif
   sectC = mix( sectC, SECT_CLOUD_FOG, 1.0 - exp( - sectCloudDepth( cameraPosition.y, sectRd.y, sectT ) ) );
-  sectC = sectAerial( sectC, sectBase, sectRd, sectHazeDepth( cameraPosition.y, sectRd.y, sectT ) );
+  sectC = sectAerial( sectC, sectBase, sectRd, sectHazeDepth( cameraPosition.y, sectRd.y, sectT ), vFogWorldPos.y, sectT );
   // A colour that is not a number would be a black pixel no cloud can cover, and bloom would spread
   // it into a block (POW_BASE_NOTE): it takes the haze's colour, the least wrong one there is.
   if ( ${nonFiniteGlsl("sectC", 3)} ) sectC = sectBase;

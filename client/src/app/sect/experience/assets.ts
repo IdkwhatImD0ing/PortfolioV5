@@ -71,18 +71,55 @@ import {
   type WetRock,
 } from "./materials";
 import { WorkerBitmapLoader, workerDecodePlugin } from "./bitmap-decode";
-import { addBridgeTrim } from "./bridges";
+import { addBridgeTrimSliced } from "./bridges";
+import { addCauseway } from "./causeway";
+import { addBalustrades } from "./balustrade-stone";
+import { addGateUnderstory } from "./understory-garden";
+import { addCausewayRocksSliced } from "./causeway-rocks";
+import { addIceFire } from "./island-icefire";
+import { glacierEnabled, retireLibraryIce } from "./glacier";
+import { installMeltwater } from "./glacier-melt";
 import { addOutcrops } from "./rock-outcrops";
 import { pruneMirrorGrove } from "./mirror-grove";
+import { settleArenaBank, settleMirrorBanks } from "./mirror-banks";
 import { gatePlums } from "./blossom";
 import { addNeedles } from "./needles";
 import { gateCollars } from "./gate-collars";
+import { addGateBay } from "./gate-bay";
+import { lightGateInscription } from "./gate-inscription";
+import { fitGateBlades } from "./gate-blades";
+import { addRoofCraft } from "./ridge";
+import { addFootgate } from "./footgate";
+import { addCourtDrift } from "./court-drift";
+import { addGatePosts } from "./gate-posts";
+import { installGateScreens } from "./gate-screens";
 import { addArchitecturalDetail } from "./architecture";
+import { addStelesEntrance } from "./steles-entrance";
+import { addScripturePavilion } from "./scripture";
+import { addMoonrise } from "./moonrise";
+import { addPeakShrines } from "./peak-shrines";
 import { addCaldera } from "./caldera";
 import { addPineBoughsSliced, pruneBridgeGrove } from "./pine-boughs";
-import { dressMirrorPond } from "./reflect/bank";
-import { dressKoiPool } from "./reflect/koi";
+import { addGardenSliced } from "./reflect/garden";
+import { addLibraryBorder } from "./reflect/library-border";
+import { pruneLibraryGrove } from "./reflect/library-grove";
+import { pruneLibraryTrees } from "./library-trees";
+import { prepareArenaBeds } from "./reflect/arena-bank";
+import { pruneSpanTrees } from "./span-trees";
+import { addArenaGarden } from "./reflect/arena-beds";
+import { addFormationBeds } from "./reflect/formation-beds";
+import { INLAY_URL, inlaysAvailable, installInlays, reserveInlays } from "./reflect/dial-inlays";
+import { pruneMountainGrove } from "./reflect/mountain-grove";
+import { pruneOrchard } from "./reflect/orchard";
 import { IDLE_ON, planIdleSliced, type IdlePlan } from "./idle";
+import { prepareForgeCaster } from "./forge-shadow";
+import { installKilns, KILN_CASTINGS } from "./forge-kilns";
+import { installRelics, RELICS } from "./forge-relics";
+import { installJian, JIAN } from "./arena-jian";
+import { DUEL, installDuelCourt } from "./arena-inlay";
+import { installRegistry, REGISTRY_URL } from "./mission-hall";
+import { FAR_ENTRIES, fitEntries } from "./far-entries";
+import { installMount, MOUNT_URL } from "./scroll-mount";
 import { lookMeta } from "./look-switch";
 import { REFLECT } from "./reflect/plan";
 import {
@@ -91,6 +128,7 @@ import {
   prepareScene,
   prepareSceneSliced,
   releaseAfterGpuUpload,
+  sliceBudget,
   triangleCount,
   type HotspotEntry,
   type PrepareResult,
@@ -260,6 +298,9 @@ export interface LoadedSet {
   cardMaterials: MeshBasicMaterial[];
   /** Backdrop meshes standing in for an area, by area id (global set only in practice). */
   proxies: Map<string, Mesh[]>;
+  /** A complete copy of the altar, or a switch on the corresponding original draws. */
+  ownsInlays?: boolean;
+  hideInlays?: (hidden:boolean) => void;
   pond: PondReflection | null;
   litMaterials: number;
   waterfallMeshes: number;
@@ -268,6 +309,8 @@ export interface LoadedSet {
   tris: number;
   /** Textures to upload before the set is first drawn. */
   textures: Texture[];
+  /** The opening's queued uploads finished. Grass may sample its atlases while shaders link. */
+  uploaded?: boolean;
   /** Textures uploaded and shaders compiled: the set may be drawn. */
   ready: boolean;
   /** Set by the render loop: drawn this frame. */
@@ -722,6 +765,35 @@ function worldPositions(mesh: Mesh): Float32Array {
 const POND_HOTSPOT = "mirror-pond";
 const MIRROR_HOTSPOT = "mirror";
 
+/**
+ * The Still Pond hotspot contains the open water and a separate sloping basin.
+ * The latter gets a wet lip but cannot reflect. Check even the wider analytic
+ * path (within 7 cm, |normal.y| > 0.97), with a margin for the decoded mesh.
+ * Changed exports, shared materials or uncertain geometry keep the full shader.
+ */
+function isPondBank(mesh: Mesh, pond: readonly Mesh[], level: number, revision?: string): boolean {
+  if (revision !== "0824c1bcdb5dea2e" && revision !== "ec48abc02476a314") return false;
+  const mat = mesh.material;
+  if (Array.isArray(mat) || mat.name !== "baked.mirror_A0.detail.ground" || mat.userData.detail !== "ground") return false;
+  const { index, attributes } = mesh.geometry;
+  if (attributes.position.count !== 389 || index?.count !== 1506 || Math.abs(level - 69.81985) > 0.001) return false;
+  if (pond.some((m) => m !== mesh && m.material === mat)) return false;
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bank") === "0") return false;
+  const p = worldPositions(mesh);
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  let crosses = false;
+  for (let i = 0; i < index.count; i += 3) {
+    a.fromArray(p, index.getX(i) * 3);
+    b.fromArray(p, index.getX(i + 1) * 3);
+    c.fromArray(p, index.getX(i + 2) * 3);
+    if (Math.min(a.y, b.y, c.y) > level + 0.075 || Math.max(a.y, b.y, c.y) < level - 0.075) continue;
+    const normal = b.sub(a).cross(c.sub(a));
+    if (!(Math.abs(normal.y) < 0.96975 * normal.length())) return false;
+    crosses = true;
+  }
+  return crosses;
+}
+
 /** The Heart-Mirror's face material (materials.ts MIRROR_FACE). */
 const MIRROR_FACE_MAT = /\.glow\.mirror_face$/i;
 
@@ -776,6 +848,7 @@ export function addPondReflection(
   exposure: number,
   detail: DetailUniforms | null,
   cards: ReadonlySet<Material>,
+  revision?: string,
 ): PondReflection | null {
   const pond = hotspotMeshes.get(POND_HOTSPOT);
   if (!pond || pond.length === 0) return null;
@@ -822,7 +895,10 @@ export function addPondReflection(
     const u = createWaterUniforms(surface);
     uniforms.push(u);
     // Re-patched with the water; a rock or ground copy keeps its detail.
-    patchMaterial(mat, { lit: true, exposure, highlight: hotspots.get(POND_HOTSPOT)?.uniform, water: u, detail: bakedDetail(mat, detail) });
+    patchMaterial(mat, {
+      lit: true, exposure, highlight: hotspots.get(POND_HOTSPOT)?.uniform, water: u,
+      pondBank: isPondBank(m, pond, best.level, revision), detail: bakedDetail(mat, detail),
+    });
   }
   const face = mirrorFace(mirror, pondBox.getCenter(new Vector3()).toArray());
   return { level: best.level, box: pondBox, water, uniforms, mirrorMeshes: mirror, mirror: face };
@@ -1316,6 +1392,20 @@ export async function prepareSetScenes(
       }
       if (id === "gate") pruneBridgeGrove(root);
       if (id === "mirror") pruneMirrorGrove(root);
+      if (id === "mirror" || id === "global") settleMirrorBanks(root, id, ctx.data.manifest.rev);
+      if (id === "arena" || id === "global") settleArenaBank(root, id, ctx.data.manifest.rev);
+      if (id === "library" && ctx.data.manifest.baked) {
+        await pruneLibraryGrove(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+        await pruneLibraryTrees(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      }
+      if ((id === "arena" || id === "mission") && ctx.data.manifest.baked) {
+        if (id === "arena") await prepareArenaBeds(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+        await pruneSpanTrees(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal }, id);
+      }
+      if (id === "abode") await pruneOrchard(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      if ((id === "abode" || id === "summit") && ctx.data.manifest.baked) {
+        await pruneMountainGrove(root, id, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      }
       prepared.push(await prepareSceneSliced(root, prepareOpts(ctx), { budgetMs: ctx.sliceMs, ...opts.slice, signal }));
     }
     // Nothing after this waits: a load cancelled by now never comes back as a set.
@@ -1349,6 +1439,38 @@ export async function loadSet(
   const decorative = (f: string) => /_trees|_water|(^|\/)water\.glb/i.test(f);
   const retries = opts.retries ?? (id === "global" ? FILE_RETRY_MS : []);
   let bytes = 0;
+  const inlays = data.manifest.baked && inlaysAvailable(data.manifest.rev);
+  const dial = id === "formation" && inlays
+    ? loadGlb(INLAY_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const fittings = id === "forge" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]kilns=0\b/.test(window.location.search))
+    ? loadGlb(KILN_CASTINGS, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const mobiles = id === "forge" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]relics=0\b/.test(window.location.search))
+    ? loadGlb(RELICS, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const blade = id === "arena" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]jian=0\b/.test(window.location.search))
+    ? loadGlb(JIAN, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const court = id === "arena" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]duel=0\b/.test(window.location.search))
+    ? loadGlb(DUEL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const registry = id === "mission" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]registry=0\b/.test(window.location.search))
+    ? loadGlb(REGISTRY_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const slip = id === "scroll" && ctx.detail && data.manifest.rev?.["scroll.glb.gz"] === "279985d06dd3f666" &&
+    !(typeof window !== "undefined" && /[?&]slip=0\b/.test(window.location.search))
+    ? loadGlb(MOUNT_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const far = id === "global" && data.manifest.baked && data.manifest.rev?.["backdrop.glb.gz"] === "b9cf5644c6db8fb6" &&
+    !(typeof window !== "undefined" && /[?&]far=0\b/.test(window.location.search))
+    ? loadGlb(FAR_ENTRIES, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
   const results = await Promise.all(
     urls.map((url, i) =>
       withRetries(() => loadGlb(fetchUrls[i], opts.signal, opts.onBytes ? opts.onBytes(url) : () => {}, opts.calm), retries, opts.signal, files[i])
@@ -1369,9 +1491,36 @@ export async function loadSet(
   // The area's own scene (its trees and water come in files of their own).
   const main = results.find((g, i) => g !== null && !decorative(files[i]))?.scene ?? null;
   const scenes = gltfs.map((g) => g.scene);
+  let entries: ReturnType<typeof fitEntries> = false;
+  if (far && main) {
+    const sites = await far;
+    if (sites) {
+      bytes += sites.bytes;
+      if (!opts.signal?.aborted) entries = fitEntries(main, sites.gltf.scene);
+      if (!entries) disposeObjects([sites.gltf.scene]);
+    }
+  }
   // It checks the signal before it starts (a load cancelled now frees the decoded scenes there), and
   // so do the two waits below: a cancelled load never comes back as a set.
   const prepared = await prepareSetScenes(ctx, id, scenes, { signal: opts.signal, calm: opts.calm });
+  let ownsInlays = false;
+  if (dial && main) {
+    const cast = await dial;
+    if (cast) {
+      bytes += cast.bytes;
+      ownsInlays = !opts.signal?.aborted && installInlays(main, cast.gltf.scene);
+      if (!ownsInlays) disposeObjects([cast.gltf.scene]);
+    }
+  }
+  if (fittings && main) {
+    const kilns = await fittings;
+    if (kilns) {
+      bytes += kilns.bytes;
+      if (opts.signal?.aborted || !installKilns(main, kilns.gltf.scene, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([kilns.gltf.scene]);
+      }
+    }
+  }
   const waterfallMeshes = prepared.reduce((a, r) => a + r.waterfallMeshes, 0);
   const mine = data.meta.waterfalls.filter((w) => (w.chunk ?? "global") === id);
   if (waterfallMeshes === 0) {
@@ -1383,6 +1532,7 @@ export async function loadSet(
     if (pours) scenes.push(pours);
   }
   prepareWaterSheets(scenes, ctx.sheetMaterial);
+  if (data.manifest.baked) installMeltwater(id, scenes, main, ctx.sheetMaterial, !ctx.detail, data.manifest.rev);
   const hotspotMeshes = new Map<string, Mesh[]>();
   const proxies = new Map<string, Mesh[]>();
   for (const r of prepared) {
@@ -1390,6 +1540,50 @@ export async function loadSet(
     for (const [area, list] of r.proxies) proxies.set(area, [...(proxies.get(area) ?? []), ...list]);
   }
   const cardMaterials = prepared.flatMap((r) => r.cardMaterials);
+  if (entries) entries(proxies);
+  if (slip && main) {
+    const frame = await slip;
+    if (frame) {
+      bytes += frame.bytes;
+      if (opts.signal?.aborted || !installMount(main, frame.gltf.scene)) disposeObjects([frame.gltf.scene]);
+    }
+  }
+  if (registry && main) {
+    const wood = await registry;
+    if (wood) {
+      bytes += wood.bytes;
+      if (opts.signal?.aborted || !installRegistry(main, wood.gltf.scene, hotspotMeshes, ctx.hotspotMap, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([wood.gltf.scene]);
+      }
+    }
+  }
+  if (mobiles && main) {
+    const cast = await mobiles;
+    if (cast) {
+      bytes += cast.bytes;
+      if (opts.signal?.aborted || !installRelics(main, cast.gltf.scene, hotspotMeshes, ctx.hotspotMap, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([cast.gltf.scene]);
+      }
+    }
+  }
+  if (court && main) {
+    const floor = await court;
+    if (floor) {
+      bytes += floor.bytes;
+      if (opts.signal?.aborted || !installDuelCourt(main, floor.gltf.scene)) {
+        disposeObjects([floor.gltf.scene]);
+      }
+    }
+  }
+  if (blade && main) {
+    const casting = await blade;
+    if (casting) {
+      bytes += casting.bytes;
+      if (opts.signal?.aborted || !installJian(main, casting.gltf.scene, hotspotMeshes, ctx.hotspotMap)) {
+        disposeObjects([casting.gltf.scene]);
+      }
+    }
+  }
   // What is left runs a frame after the prepare's last slice, and the bookkeeping a frame after the
   // idle plan (on a 4x-slowed phone the three together froze a rest for 170-200 ms). A load
   // cancelled in between is freed here, like one cancelled during the prepare.
@@ -1399,14 +1593,72 @@ export async function loadSet(
     opts.signal.throwIfAborted();
   }
   const pond = data.manifest.baked
-    ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials))
+    ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials),
+        id === "mirror" ? data.manifest.rev?.[files[0]] : undefined)
     : null;
-  if (main && pond) dressMirrorPond(main, pond, hotspotMeshes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
-  if (main && id === "abode" && data.manifest.baked) dressKoiPool(main, hotspotMeshes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
+  if (main && data.manifest.baked && id === "gate") {
+    await addGateUnderstory(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, data.manifest.rev?.[files[0]],
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && data.manifest.baked && (id === "mirror" || id === "abode" || id === "summit")) {
+    await addGardenSliced(main, id, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, scenes,
+      { pond, hotspots: hotspotMeshes, highlights: ctx.hotspotMap });
+  }
+  if (main && data.manifest.baked) {
+    await addPeakShrines(main, id, !ctx.detail, data.manifest.rev, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  // Match the original stone indices before planIdle extracts fluttering cloth.
+  if (main && data.manifest.baked && data.manifest.rev) {
+    await addBalustrades(main, id, data.manifest.rev, ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
   const idle = id === "global" ? undefined : await planIdleSliced(id, main, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
-  if (main && data.manifest.baked && data.manifest.rev) addBridgeTrim(main, id, data.manifest.rev, proxies, ctx.detail);
+  if (id === "forge" && ctx.detail && !opts.signal?.aborted) {
+    const ring = idle?.rigid.find(r => r.name === "forge.ring");
+    if (ring) {
+      const build = prepareForgeCaster(ring);
+      const budget = sliceBudget(ctx.sliceMs);
+      let until = performance.now() + budget();
+      while (!build.next().done) {
+        if (performance.now() < until) continue;
+        await yieldToBrowser();
+        if (opts.signal?.aborted) break;
+        until = performance.now() + budget();
+      }
+    }
+  }
+  if (main && data.manifest.baked && data.manifest.rev) {
+    await addBridgeTrimSliced(main, id, data.manifest.rev, proxies, ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+    addCauseway(main, id, data.manifest.rev, ctx.detail, proxies);
+  }
   if (main && data.manifest.baked) {
     await addPineBoughsSliced(scenes, id, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+    await addCausewayRocksSliced(scenes, id, !ctx.detail, ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, { proxies, rev: data.manifest.rev });
+    if (id === "global") await addIceFire(main, proxies, data.manifest.rev, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "arena" && data.manifest.baked) {
+    await addArenaGarden(main, scenes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "formation" && data.manifest.baked) {
+    await addFormationBeds(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "steles" && data.manifest.baked) {
+    await addStelesEntrance(main, !ctx.detail, data.manifest.rev?.[files[0]], { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && data.manifest.baked && (id === "global" || id === "abode" || id === "summit")) {
+    await addMoonrise(main, id, !ctx.detail, {
+      proxies, rev: data.manifest.rev, sheetMaterial: ctx.sheetMaterial,
+      targets: hotspotMeshes, highlights: ctx.hotspotMap, signal: opts.signal, budgetMs: ctx.sliceMs,
+    });
+  }
+  if (main && id === "library" && data.manifest.baked) {
+    await addScripturePavilion(main, !ctx.detail, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
+    await addLibraryBorder(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, scenes,
+      hotspotMeshes.get("library-pond"), ctx.hotspotMap.get("library-pond")?.uniform);
   }
   if (!opts.signal?.aborted) await yieldToBrowser();
   if (opts.signal?.aborted) {
@@ -1418,18 +1670,32 @@ export async function loadSet(
   if (main && data.manifest.baked) {
     addOutcrops(scenes, id, !ctx.detail);
     addArchitecturalDetail(main, id, ctx.detail);
+    addFootgate(main, !ctx.detail, id);
   }
-  if (main && id === "library" && data.manifest.baked) addCaldera(main);
+  if (main && id === "library" && data.manifest.baked) {
+    addCaldera(main, data.manifest.rev);
+    if (glacierEnabled(data.manifest.rev)) retireLibraryIce(main);
+  }
   if (main && id === "gate" && data.manifest.baked) {
-    main.add(...gateCollars(), gatePlums(!ctx.detail, ctx.waterfallMaterial.uniforms.uTime));
+    main.add(...gateCollars(!ctx.detail), gatePlums(!ctx.detail, ctx.waterfallMaterial.uniforms.uTime));
+    addGateBay(main, !ctx.detail, ctx.waterfallMaterial.uniforms.uTime);
+    addRoofCraft(main, !ctx.detail, hotspotMeshes.get("gate"), ctx.hotspotMap.get("gate")?.uniform);
+    installGateScreens(main, !ctx.detail, hotspotMeshes.get("gate"), ctx.hotspotMap.get("gate")?.uniform);
+    if (ctx.detail) lightGateInscription(main);
+    if (ctx.detail) fitGateBlades(hotspotMeshes.get("gate-swords"));
+    if (ctx.detail) addGatePosts(main, ctx.hotspotMap.get("gate")?.uniform);
+    if (ctx.detail) addCourtDrift(main);
     addNeedles(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
   }
   for (const s of scenes) s.visible = false;
   // Its falls' rock is wet while it is shown.
   ctx.wetRock?.track(id, scenes);
+  const hideInlays = inlays && main ? reserveInlays(main,id) : undefined;
   // Everything above has read what it needs: the UVs and colours go once they are on the GPU.
   releaseAfterGpuUpload(scenes);
   return {
+    ownsInlays,
+    hideInlays,
     idle,
     id,
     need,
@@ -1509,6 +1775,7 @@ function sharedResources(ctx: WorldContext): Set<Material | Texture> {
  */
 export function retireSet(set: LoadedSet): void {
   set.dropped = true;
+  set.uploaded = false;
   set.ready = false;
   set.drawn = false;
   set.far = false;

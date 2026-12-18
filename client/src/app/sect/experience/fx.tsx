@@ -25,6 +25,7 @@ import {
   WebGLRenderTarget,
   type Object3D,
 } from "three";
+import { CRANE_VERTEX, craneAttitude, craneShape } from "@/lib/sect/crane";
 import { craneFlights, cranePose, PETAL_STRIDE, PETAL_WIND, petalSeeds } from "@/lib/sect/fx";
 import { fogLibrary, SCREEN_GRADE_GLSL, SCREEN_GRADE_PARS, type FogConstants } from "@/lib/sect/glsl";
 import { breathe } from "@/lib/sect/idle";
@@ -223,88 +224,37 @@ export function Petals({ count, store, sunDir }: { count: number; store: SectSto
 export function craneMaterial(fog: FogConstants, fogColor: string): ShaderMaterial {
   return new ShaderMaterial({
     name: "sect.cranes",
-    transparent: true,
-    depthWrite: false,
+    side: DoubleSide,
     fog: false,
+    toneMapped: false,
     uniforms: {
       uColor: { value: new Color(SECT_LOOK.cranes.color) },
       uDark: { value: new Color(SECT_LOOK.cranes.dark) },
       uCrown: { value: new Color(SECT_LOOK.cranes.crown) },
-      // The land's haze and the look's numbers (materials.ts), so far cranes fade as the land does.
       uFogColor: sharedHazeColor(fogColor),
       ...SECT_LOOK_GPU,
     },
-    vertexShader: /* glsl */ `
-attribute vec3 iPos;
-attribute float iFlap;
-attribute float iHeading;
-varying vec2 vUv;
-varying float vFlap;
-varying float vAlong;
-varying vec3 vDir;
-varying float vDist;
-void main() {
-  vec3 toC = iPos - cameraPosition;
-  float dist = length( toC );
-  vec3 f = toC / max( dist, 1e-3 );
-  vec3 r = normalize( cross( f, vec3( 0.0, 1.0, 0.0 ) ) );
-  vec3 u = cross( r, f );
-  // A crane spans about 2.2 m; drawn larger far away (they read as birds at 200-400 m, like the style
-  // frame's), but near true size close up, where a 9 m wing would fill the view.
-  float k = mix( 0.3, 1.0, smoothstep( 40.0, 220.0, dist ) );
-  vec3 wp = iPos + ( r * position.x * 4.6 + u * position.y * 2.3 ) * k;
-  vUv = position.xy;
-  vFlap = iFlap;
-  // The flight direction across the screen (lib/sect/fx.ts cranePose: heading 0 flies toward -z):
-  // the neck reaches that way and the legs trail behind, shortened when the bird flies at the camera.
-  vAlong = dot( vec3( - sin( iHeading ), 0.0, - cos( iHeading ) ), r );
-  vDir = f;
-  vDist = dist;
-  gl_Position = projectionMatrix * viewMatrix * vec4( wp, 1.0 );
-}
-`,
+    vertexShader: CRANE_VERTEX,
     fragmentShader: /* glsl */ `
-uniform vec3 uColor;
-uniform vec3 uDark;
-uniform vec3 uCrown;
+uniform vec3 uColor, uDark, uCrown;
 uniform vec3 uFogColor;
-varying vec2 vUv;
-varying float vFlap;
-varying float vAlong;
-varying vec3 vDir;
-varying float vDist;
+varying vec3 vWorld;
+varying vec2 vKind;
 ${fogLibrary(fog)}
 void main() {
-  float x = abs( vUv.x );
-  // Wings: the arm rises with the beat to the wrist, where the hand bends sharply back down toward
-  // the tip (a gull-wing M in the downstroke, near flat at the top of the beat). Broad at the body,
-  // thinning toward the tips.
-  float wrist = 0.4;
-  float y = vFlap * min( x, wrist ) * 1.15 + max( x - wrist, 0.0 ) * ( vFlap * 0.45 - 0.42 ) - 0.04 * x;
-  float th = mix( 0.2, 0.045, smoothstep( 0.05, 1.0, x ) );
-  float dy = vUv.y - y;
-  float wing = ( 1.0 - smoothstep( th * 0.65, th, abs( dy ) ) ) * step( x, 1.0 );
-  // A red-crowned crane's black: the trailing edge of the inner wing (its secondaries) and, as the
-  // paintings draw them, the wing tips.
-  float black = max( smoothstep( -0.1 * th, -0.45 * th, dy ) * ( 1.0 - smoothstep( 0.55, 0.75, x ) ), smoothstep( 0.72, 0.9, x ) );
-  // The body, then the long black neck and head ahead of it, the legs trailing behind (both along
-  // the flight direction; a bird flying at the camera shows little of either).
-  float s = sign( vAlong + 1e-4 );
-  float reach = mix( 0.06, 1.0, abs( vAlong ) );
-  float ax = vUv.x * s;
-  float body = 1.0 - smoothstep( 0.075, 0.12, length( vec2( vUv.x * 1.5, vUv.y + 0.02 ) ) );
-  float neck = ( 1.0 - smoothstep( 0.022, 0.042, abs( vUv.y - 0.01 ) ) ) * step( 0.0, ax ) * step( ax, 0.5 * reach );
-  float head = 1.0 - smoothstep( 0.035, 0.055, length( vec2( ax - 0.52 * reach, vUv.y - 0.015 ) ) );
-  float legs = ( 1.0 - smoothstep( 0.012, 0.028, abs( vUv.y + 0.03 ) ) ) * step( - 0.48 * reach, ax ) * step( ax, 0.0 );
-  float a = max( max( wing, body ), max( max( neck, head ), legs * 0.85 ) ) * smoothstep( 10.0, 25.0, vDist );
-  if ( a < 0.05 ) discard;
-  // Undersides in shade, upper wing edges catching the low sun; the black parts, then the crown.
-  vec3 col = uColor * ( 0.62 + 0.38 * smoothstep( -0.2, 0.3, vUv.y ) );
-  col = mix( col, uDark, max( black * wing * ( 1.0 - body ), max( neck, max( head, legs ) ) * ( 1.0 - body ) ) );
-  col = mix( col, uCrown, head * ( 1.0 - smoothstep( 0.0, 0.03, length( vec2( ax - 0.53 * reach, vUv.y - 0.04 ) ) ) ) );
-  float od = sectHazeDepth( cameraPosition.y, vDir.y, vDist );
-  col = mix( col, sectHazeColor( uFogColor, vDir ), 1.0 - exp( - od ) );
-  gl_FragColor = vec4( col, a );
+  vec3 toBird = vWorld - cameraPosition;
+  float range = max(1.e-4,length(toBird));
+  vec3 ray = toBird / range;
+  vec3 normal0 = cross(dFdx(vWorld),dFdy(vWorld));
+  vec3 n = normal0 * inversesqrt(max(1.e-20,dot(normal0,normal0)));
+  float sun = dot(n,SECT_SUN_DIR);
+  vec3 feather = vKind.x < .5 ? uColor : vKind.x < 1.5 ? uDark : vKind.x < 2.5 ? uCrown : vec3(.268,.161,.072);
+  float day = smoothstep(.01,.37,dot(uFogColor,SECT_LUMA));
+  vec3 light = mix(vec3(.031,.044,.086),vec3(.599,.642,.774),day)*(.602+.263*n.y);
+  light += day*(max(sun,0.)+.391*max(-sun,0.))*vec3(1.11,.733,.498);
+  vec3 col = vKind.y * feather * light;
+  col = sectAerial(col,uFogColor,ray,sectHazeDepth(cameraPosition.y,ray.y,range));
+  gl_FragColor = vec4( col, 1. );
 ${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
 }
@@ -316,8 +266,8 @@ ${SCREEN_GRADE_GLSL}
 // Forge fire
 
 /** Sparks rising from the cauldron, and how high they go (m). */
-const SPARKS = 72;
-const SPARK_HEIGHT = 11;
+const SPARKS = 138;
+const SPARK_HEIGHT = 7.4;
 
 /** A fire material's shape: how high sparks rise, their size and sideways wander, the glow's size per radius. */
 interface FireShape {
@@ -329,7 +279,7 @@ interface FireShape {
   hot: string;
 }
 
-const FORGE_FIRE: FireShape = { rise: SPARK_HEIGHT, sparkSize: 0.13, wander: 0.35, glowSize: 2.6, core: "#ff9a45", hot: "#ffd27a" };
+const FORGE_FIRE: FireShape = { rise: SPARK_HEIGHT, sparkSize: 0.028, wander: 0.46, glowSize: 2.38, core: "#f0550a", hot: "#ffc861" };
 
 /**
  * The cauldron glow's strength (1 as it always was): flames.tsx lowers it while its flames stand
@@ -383,6 +333,7 @@ void main() {
   // Fires flicker out of step (0 for a fire at the origin: the forge as it always was).
   vPhase = dot( iFire.xyz, vec3( 0.37, 0.11, 0.53 ) );
   float radius = iFire.w;
+  vec2 trail = vec2(0.);
   vec3 c;
   float size;
   if ( iSeed.w < -1.5 ) {
@@ -396,16 +347,33 @@ void main() {
     size = radius * uGlowSize;
     vLife = 0.0;
   } else {
-    float life = fract( uTime * ( 0.16 + 0.12 * iSeed.z ) + iSeed.w );
-    float ang = iSeed.x * 6.2831853 + uTime * 0.6 * ( iSeed.z - 0.5 );
-    float r = radius * ( 0.15 + 0.7 * iSeed.y ) * ( 1.0 + life * 0.9 );
-    c = iFire.xyz + vec3( cos( ang ) * r, life * uRise, sin( ang ) * r );
-    c.x += sin( uTime * 2.3 + iSeed.w * 19.0 ) * uWander * life;
-    size = uSparkSize * ( 1.0 - life * 0.55 ) * uSparks;
+    // Vary the launch site at each emission. The track bends as the
+    // eddy decays. Project a short interval of travel onto the sensor,
+    // so a receding spark is foreshortened like the rest of the scene.
+    float rate = .69 + .81 * iSeed.z;
+    float age = uTime * rate + iSeed.w;
+    float life = fract(age);
+    float phi = 6.2831853 * iSeed.x + floor(age)*2.399963;
+    vec2 arc = vec2(cos(phi),sin(phi));
+    float r = radius * (.064 + .715*sqrt(iSeed.y));
+    float lift = uRise * (.32 + .68*iSeed.y*iSeed.y);
+    float slope = .23+iSeed.z;
+    float spin = 9.*life+phi;
+    vec2 drift = vec2(.41,.02) + arc * slope;
+    vec2 roll = vec2(cos(spin),sin(spin));
+    vec2 xz = arc*r + life*(drift+roll*uWander);
+    c = iFire.xyz + vec3(xz.x,lift*life*(1.51-.51*life),xz.y);
+    vec2 lateral = (drift+uWander*(roll+9.*life*vec2(-roll.y,roll.x)))*rate;
+    vec3 velocity=vec3(lateral.x,lift*(1.51-1.02*life)*rate,lateral.y);
+    trail = vec2(dot(right,velocity),dot(up,velocity))*(.007+.009*iSeed.w)*uSparks;
+    size = uSparkSize * (.86 + .58*iSeed.x) * (1. - life*.34) * uSparks;
     vLife = life;
   }
   vec4 wp = modelMatrix * vec4( c, 1.0 );
-  wp.xyz += ( right * position.x + up * position.y ) * size;
+  float lng = length(trail);
+  vec2 dir = lng < .0001 ? vec2(0.,1.) : trail/lng;
+  vec2 px = dir*position.y*(size+lng) + vec2(dir.y,-dir.x)*position.x*size;
+  wp.xyz += right*px.x + up*px.y;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `,
@@ -429,8 +397,10 @@ void main() {
     float flicker = 0.85 + 0.1 * sin( uTime * 7.3 + vPhase ) + 0.06 * sin( uTime * 13.1 + 1.7 + vPhase * 2.3 );
     col = uCore * exp( - q * q * 4.5 ) * 1.25 * flicker * uGlow;
   } else {
-    float a = ( 1.0 - smoothstep( 0.2, 1.0, q ) ) * pow( max( 1.0 - vLife, 0.0 ), 1.4 );
-    col = mix( uHot, uCore, vLife ) * a * 3.0;
+    float a = exp(-3.74*q*q) * (1. + .53*vUv.y) * smoothstep(.0,.047,vLife);
+    float heat = pow(max(.0,1.-vLife),1.23);
+    float pulse = .71+.26*sin(vKind*71.+uTime*17.);
+    col = mix(uCore,uHot,heat*heat)*a*pulse*heat*5.2;
   }
   // Linear light, added unencoded (as the moon's halo, materials.ts createGlowMaterial): straight
   // onto the sRGB screen (the Low tier) an encoded glow's faint edge is many times too bright.
@@ -447,16 +417,17 @@ void main() {
 export function ForgeFire({ set, store, post }: { set: LoadedSet | null; store: SectStore; post: boolean }) {
   const built = useMemo(() => {
     if (!set) return null;
-    const box = new Box3();
-    for (const root of set.scenes) {
-      root.updateMatrixWorld(true);
-      root.traverse((o) => {
-        const m = o as Mesh;
-        if (m.isMesh && /\.glow\.ember$/i.test((m.material as { name?: string }).name ?? "")) box.expandByObject(m);
-      });
-    }
+    // The packed .ember material includes the two chimney tops and
+    // three kiln linings. Only the ding's circular molten surface defines
+    // *this* light. The old still-frame particles above it are replaced.
+    const bowl = set.hotspotMeshes.get("forge") ?? [];
+    const molten = bowl.find(m => !Array.isArray(m.material) && /\.glow\.molten$/i.test(m.material.name));
+    if (!molten) return null;
+    molten.updateWorldMatrix(true, false);
+    const box = new Box3().setFromObject(molten,true);
     if (box.isEmpty()) return null;
     const size = box.getSize(new Vector3());
+    const fixed = bowl.filter(m => !Array.isArray(m.material) && /\.glow\.ember$/i.test(m.material.name));
     const quad = new PlaneGeometry(2, 2);
     const geo = new InstancedBufferGeometry();
     geo.setIndex(quad.getIndex());
@@ -479,15 +450,19 @@ export function ForgeFire({ set, store, post }: { set: LoadedSet | null; store: 
     geo.instanceCount = SPARKS + 1;
     const material = fireMaterial(FORGE_FIRE, FORGE_FIRE_GLOW);
     const mesh = new Mesh(geo, material);
-    // On the bowl: the embers' footprint, just above their lowest point (the cauldron's rim).
-    mesh.position.set((box.min.x + box.max.x) / 2, box.min.y + 0.5, (box.min.z + box.max.z) / 2);
+    mesh.position.set((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2);
     mesh.updateMatrixWorld(true);
     mesh.frustumCulled = false;
     mesh.renderOrder = 7;
     mesh.name = "sect.forgefire";
     mesh.visible = false;
-    return { mesh, material, quad };
+    return { mesh, material, quad, fixed };
   }, [set]);
+  useEffect(() => {
+    const fixed = built?.fixed.filter(m => m.visible);
+    fixed?.forEach(m => { m.visible = false; });
+    return () => fixed?.forEach(m => { m.visible = true; });
+  }, [built]);
   // Before the effect that frees the piece: its program is kept first (usePrimed).
   const primed = usePrimed(built?.mesh ?? null, post);
   useEffect(
@@ -679,13 +654,10 @@ export function Cranes({ areas, store, fog, fogColor }: { areas: Vec3[]; store: 
   const built = useMemo(() => {
     const flights = craneFlights(areas, SECT_LOOK.cranes.count);
     if (flights.length === 0) return null;
-    const quad = new PlaneGeometry(2, 2);
-    const geo = new InstancedBufferGeometry();
-    geo.setIndex(quad.getIndex());
-    geo.setAttribute("position", quad.getAttribute("position"));
+    const geo = craneShape();
     const pos = new InstancedBufferAttribute(new Float32Array(flights.length * 3), 3);
     pos.setUsage(DynamicDrawUsage);
-    const flap = new InstancedBufferAttribute(new Float32Array(flights.length), 1);
+    const flap = new InstancedBufferAttribute(new Float32Array(flights.length * 4), 4);
     flap.setUsage(DynamicDrawUsage);
     const heading = new InstancedBufferAttribute(new Float32Array(flights.length), 1);
     heading.setUsage(DynamicDrawUsage);
@@ -698,12 +670,11 @@ export function Cranes({ areas, store, fog, fogColor }: { areas: Vec3[]; store: 
     mesh.frustumCulled = false;
     mesh.renderOrder = 6;
     mesh.name = "sect.cranes";
-    return { mesh, material, quad, flights, pos, flap, heading };
+    return { mesh, material, flights, pos, flap, heading };
   }, [areas, fog, fogColor]);
   useEffect(
     () => () => {
       built?.mesh.geometry.dispose();
-      built?.quad.dispose();
       built?.material.dispose();
     },
     [built],
@@ -713,8 +684,9 @@ export function Cranes({ areas, store, fog, fogColor }: { areas: Vec3[]; store: 
     const t = store.reducedMotion ? 0 : state.clock.elapsedTime;
     built.flights.forEach((f, i) => {
       const { p, heading } = cranePose(f, t);
-      built.pos.setXYZ(i, p[0], p[1], p[2]);
-      built.flap.setX(i, Math.sin(t * 3.4 + f.phase * 5) * 0.45);
+      const { roll, pitch, arm, hand, bob } = craneAttitude(f, t);
+      built.pos.setXYZ(i, p[0], p[1] + bob, p[2]);
+      built.flap.setXYZW(i, arm, hand, roll, pitch);
       built.heading.setX(i, heading);
     });
     built.pos.needsUpdate = true;

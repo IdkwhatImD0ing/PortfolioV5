@@ -9,9 +9,19 @@ import { needleMaterial, setNeedleUV } from "./needles";
 import { bridgeGrove } from "./bridge-grove";
 import { mirrorBudget, mirrorGrove, mirrorTrees } from "./mirror-grove";
 import { gateBoughs, gatePlumes } from "./gate-boughs";
+import { rimFork, rimForkBudget } from "./island-fork";
 import { fernBudget, ledgeFerns } from "./ledge-ferns";
+import { causewayBudget, causewayPlants } from "./causeway-plants";
+import { SCROLL_GROVE } from "./causeway-scroll";
+import { hasLibraryTrees, RIM_CORNERS, RIM_FEET } from "./library-trees";
+import { cliffBudget, cliffTrees, pineTrees, plantShade, treeBudget } from "./pine-trees";
+import { CASCADE_CARDS, CASCADE_PINES } from "./reflect/cascade-pines";
+import { hasLedgeTrees, ledgeScrub, ledgeTrees, registerLedgeTrees } from "./ledge-trees";
+import { arenaBank, ARENA_CARDS, arenaLip, hasArenaTrees, MISSION_CARDS, MISSION_LIP } from "./span-trees";
 export { pruneBridgeGrove } from "./bridge-grove";
 import { stairBank } from "./stair-bank";
+import { gateSlopes } from "./gate-slopes";
+import { slopePines, slopeSprays } from "./gate-slopes-pines";
 import { sliceBudget, yieldToBrowser, type SliceOptions } from "./prepare";
 
 // Trunk stations measured in the packed trees.near.library batch. Follow
@@ -33,14 +43,6 @@ const ELDER: Point[] = [
   [-5.05, 320.1, -1535.42], [-4.64, 322.64, -1536.51], [-5.31, 324.18, -1537.49],
   [-5.46, 326.22, -1538.12], [-6.27, 327.88, -1538.76], [-6.06, 329.25, -1539.53],
   [-6.73, 330.77, -1540.35], [-7.98, 332.42, -1541.6], [-8.69, 333.48, -1542.98],
-];
-
-// Three old round sprites against the sky beyond the pavilions. Their
-// section of the loaded library tree file begins at vertex 32928.
-const RIM: Point[][] = [
-  [[161.08, 164.56, -727.41], [161.34, 166.1, -727.49], [161.33, 167.6, -727.1], [161.69, 169.4, -726.86], [162.11, 170.95, -726.71]],
-  [[175.72, 163.04, -761.13], [175.89, 164.14, -761.16], [176.53, 165.64, -760.94], [176.67, 166.75, -761.05], [177.48, 168.91, -760.63]],
-  [[177.16, 160.1, -762.8], [177.72, 161.28, -762.93], [178.37, 162.77, -763.31], [179.56, 163.55, -763.17], [180.01, 165.21, -763.7]],
 ];
 
 // A small outcrop seen side-on crossing the first bridge. Two of its
@@ -80,7 +82,11 @@ const TIP_FACES = [0, 1, 2, 2, 1, 3, 2, 3, 0, 1, 0, 4, 4, 0, 3, 4, 3, 1];
 // lifetimes. Suppress only the records for cards actually replaced on
 // this set. The backdrop's proxy is left intact for the unloaded area.
 export function markModeledPines(data: VegData, id: string) {
-  const feet = id === "summit" ? [[-5.25, 320.6, -1536.12]] : id === "library" ? RIM.map(p => p[0]) :
+  const feet = id === "summit" ? [[-5.25, 320.6, -1536.12]] : id === "library" ? RIM_FEET :
+    id === "abode" ? CASCADE_PINES :
+    id === "arena" ? ARENA_CARDS.map(q=>q.slice(4)) : id === "mission" ? MISSION_CARDS.map(q=>q.slice(4)) :
+    id === "scroll" ? SCROLL_GROVE.map(q=>q.slice(4,7)) :
+    id === "mirror" ? [[-131.28, 70, -189.98]] :
     id === "gate" ? [...PERCH.map(p => p[0]), [77.3, 42.02, -35.42], ...SHOULDER.map(t => t[2])] : [];
   for (const [x, y, z] of feet) {
     for (let i = 0; i < data.count; i++) {
@@ -99,16 +105,28 @@ function retireSprites(mesh: Mesh, id: string) {
   if (!index || !position) return false;
   const p = new Vector3();
   const landmarks = id === "summit" ? [[48, -5.18, 316.35, -1533.77]] :
+    id === "abode" ? CASCADE_CARDS :
+    id === "arena" ? ARENA_CARDS : id === "mission" ? MISSION_CARDS :
+    id === "scroll" ? SCROLL_GROVE :
     id === "gate" ? [[37224, 74.73, 41.67, -33.43], [37236, 79.83, 41.6, -35.53], [37524, 81.74, 41.12, -32.77],
       [37536, 77.74, 42.06, -29.2], ...SHOULDER.map(([i, p]) => [i, ...p])] :
-    [[32928, 157.9, 163.98, -726.58], [32940, 177.5, 161.97, -761.18], [32952, 174.97, 160.61, -761.86]];
+    RIM_CORNERS;
   for (const [i, x, y, z] of landmarks) {
     if (i + 12 > position.count || i * 1.5 + 18 > index.count) return false;
     p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
     if (Math.abs(p.x - x) + Math.abs(p.y - y) + Math.abs(p.z - z) > 0.32) return false;
     for (let j = i * 1.5; j < i * 1.5 + 18; j++) if (index.getX(j) < i || index.getX(j) >= i + 12) return false;
   }
-  for (const [i] of landmarks) index.array.fill(i, i * 1.5, i * 1.5 + 18);
+  if (id === "arena" || id === "mission") {
+    // Sorted, non-overlapping panels. Retain every other triangle in
+    // place and submit a shorter index before the first GPU upload.
+    for (let j = 0; j<landmarks.length; ++j) {
+      const at = landmarks[j][0]*1.5;
+      const end = j+1<landmarks.length ? landmarks[j+1][0]*1.5 : index.count;
+      index.array.copyWithin(at-j*18,at+18,end);
+    }
+    mesh.geometry.setIndex(new BufferAttribute(index.array.subarray(0,index.count-landmarks.length*18),1));
+  } else for (const [i] of landmarks) index.array.fill(i, i * 1.5, i * 1.5 + 18);
   return true;
 }
 
@@ -118,7 +136,7 @@ function retireSprites(mesh: Mesh, id: string) {
 export async function addPineBoughsSliced(
   scenes: readonly Object3D[], id: string, time: { value: number }, low: boolean, slice: SliceOptions = {},
 ) {
-  if (slice.signal?.aborted || id === "global") return;
+  if (slice.signal?.aborted) return;
   const now = slice.now ?? (() => performance.now());
   const budget = sliceBudget(slice.budgetMs);
   const pause = slice.pause ?? yieldToBrowser;
@@ -141,35 +159,56 @@ export async function addPineBoughsSliced(
 /** One solid batch and one wind-driven alpha-tested batch. Upper shoots
  * bend towards the sky. Old bare forks and branch collars remain still. */
 function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: number }, low: boolean) {
-  if (id === "global") return;
+  const backdrop = id === "global";
+  if (backdrop && (hasLedgeTrees(scenes) ||
+      (typeof window !== "undefined" && /[?&]islets=0\b/.test(window.location.search)))) return;
   const trees: Mesh[] = [];
   const shelves: Mesh[] = [];
   const undergrowth: Mesh[] = [];
   const bridge = id === "gate" && scenes.some(scene => scene.userData.bridgeGrove);
   const banks = id === "mirror" ? mirrorTrees(scenes) : [];
+  const courtyard = id === "library" && scenes.some(hasLibraryTrees);
+  const bank = id === "arena" && scenes.some(hasArenaTrees);
+  let crossing = false;
+  let cascade = false;
   let elder = false;
   let rimTrees = false;
+  let scrollTrees = false;
   let perch = false;
   let root: Object3D | undefined;
   for (const scene of scenes) scene.traverse((o) => {
     const m = o as Mesh;
     if (!m.isMesh || Array.isArray(m.material) || (m as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh) return;
-    if (m.material.name === "trees.needle." + id) {
+    if (backdrop) {
+      if (m.name === "treescardsfar" && m.material.name === "trees.cards.backdrop" &&
+          (m.material as MeshBasicMaterial).map) root = scene;
+    } else if (m.material.name === "trees.needle." + id) {
       trees.push(m);
       root = scene;
     } else if (m.material.name === "baked.craft." + id + ".rock") {
       shelves.push(m);
     } else if (id === "gate" && m.material.name === "baked.craft.gate") {
       undergrowth.push(m);
-    } else if ((id === "summit" || id === "library" || id === "gate") && m.material.name === "trees.cards." + id && retireSprites(m, id)) {
+    } else if ((id === "summit" || id === "abode" || id === "library" || id === "gate" || id === "scroll" ||
+                id === "arena" || id === "mission") && m.material.name === "trees.cards." + id && retireSprites(m, id)) {
       root = scene;
+      crossing = id === "arena" || id === "mission";
+      cascade = id === "abode";
       elder = id === "summit";
       rimTrees = id === "library";
+      scrollTrees = id === "scroll";
       perch = id === "gate";
     }
   });
   if (!root && banks.length) root = scenes[0];
+  if (!root && bank) root = scenes.find(hasArenaTrees);
   if (!root) return;
+  const cliffs = backdrop ? ledgeTrees(low) : [
+    ...cascade ? CASCADE_PINES : [],
+    ...bank ? arenaBank(low) : [],
+    ...crossing ? (id === "arena" ? arenaLip(low) : MISSION_LIP) : [],
+  ];
+  const scrub = backdrop ? ledgeScrub(low) : [];
   const rng = seededRandom(9203 + id.charCodeAt(0));
   const rand = (lo: number, hi: number) => lo + rng() * (hi - lo);
   const night = id === "summit" || id === "abode";
@@ -179,19 +218,23 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
   const plumes = undergrowth.length === 1 ? gatePlumes(undergrowth[0]) : undefined;
   const plumeBudget = plumes ? plumes.starts.length * 8 * (low ? 3 : 9) + (low ? 56 : 140) : 0;
   const shoulderBudget = perch ? (low ? 200 : 600) : 0;
-  const ferns = shelves.length ? fernBudget(id, low) : 0;
-  const max = ferns + plumeBudget + groveBudget + shoulderBudget + (shelves.length ? (low ? 6400 : 16000) : (low ? 1950 : 6600));
+  const ferns = shelves.length ? fernBudget(id, low) + causewayBudget(id, low) : 0;
+  const max = backdrop ? 0 : ferns + plumeBudget + groveBudget + shoulderBudget + (shelves.length ? (low ? 6400 : 16000) : (low ? 1950 : 6600));
   // Keep a small reserve for the exposed bushes below the lookout.
   let limit = max - ferns - plumeBudget - (groveBudget || (perch ? (low ? 134 : 390) : 0));
-  const pos = new Float32Array(max * 12), uv = new Uint8Array(max * 8);
-  const green = new Uint8Array(max * 12), index = max > 16384 ? new Uint32Array(max * 6) : new Uint16Array(max * 6);
+  const forkEnd = max + (id === "gate" ? rimForkBudget(shelves, low) : 0);
+  const slopes = id === "gate" && shelves.length && gateSlopes(scenes);
+  const capacity = forkEnd + (id === "library" ? treeBudget(courtyard,rimTrees,low) : cliffBudget(cliffs,scrub,low))
+    + (slopes ? slopeSprays(low) : 0);
+  const pos = new Float32Array(capacity * 12), uv = new Uint8Array(capacity * 8);
+  const green = new Uint8Array(capacity * 12), index = capacity > 16384 ? new Uint32Array(capacity * 6) : new Uint16Array(capacity * 6);
   const dir = new Vector3(), lateral = new Vector3(), up = new Vector3(0, 1, 0);
   let count = 0;
 
   // A spray grows out of a particular branch, at its own azimuth and
   // elevation. It never turns towards the camera. The brightest needles
   // are at the outer edge, backed by a dark mass of last year's growth.
-  function shoot(p: Vector3, a: number, rise: number, size: number, sun: number) {
+  function shoot(p: Vector3, a: number, rise: number, size: number, sun: number, direct?: number, tone = 1) {
     if (count === limit) return;
     const s = Math.sin(a), c = Math.cos(a), twist = rand(-1.15, 1.15);
     // Rotate the perpendicular (-s,0,c) directly around the shoot axis.
@@ -210,6 +253,17 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
       pos[3 * v] = p.x + h * dir.x + across * lateral.x;
       pos[3 * v + 1] = p.y + h * dir.y + across * lateral.y;
       pos[3 * v + 2] = p.z + h * dir.z + across * lateral.z;
+      if (direct !== undefined) {
+        // The cliff receives a cooler fill from the open valley. Keep
+        // some of the needle's olive pigment even in that blue light.
+        const ambient = shade * (tip ? 1.16 : .32);
+        const key = direct * (tip ? .83 + .28 * across * lateral.x / size : .037);
+        const tint = cliffs.length ? 1.07*tone+.13 : tone;
+        green[3*v] = (2 + 8 * ambient + 41 * key) * tint;
+        green[3*v+1] = 3 + 17 * ambient + 44 * key;
+        green[3*v+2] = (2 + (cliffs.length ? 6.1 : 8) * ambient + 8 * key) / tint;
+        continue;
+      }
       const lit = shade * (tip ? 1.32 : .36);
       const rim = elder && p.z < -1534 && tip ? Math.min(3, Math.max(0, dir.y - .27) * (.86 + .31 * c) * shade) : 0;
       green[3 * v] = night ? 1 + 7 * lit + 33 * rim : 3 + 13 * lit + tip * 76 * tips;
@@ -293,8 +347,7 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
     }
   }
   if (elder) yield* pine(ELDER, true);
-  if (id === "library" && trees.length) for (const stations of TERRACE) yield* pine(stations, false);
-  if (rimTrees) for (const stations of RIM) yield* pine(stations, false, true);
+  if (id === "library" && !courtyard && trees.length) for (const stations of TERRACE) yield* pine(stations, false);
   if (perch) for (const stations of PERCH) yield* pine(stations, false, true);
 
   // Wind-pruned saplings on the shoulder, with a low lateral leader and
@@ -495,7 +548,20 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
   if (ferns) {
     limit = max;
     yield* ledgeFerns(id, low, limb, shoot);
+    if (causewayBudget(id, low)) yield* causewayPlants(low, limb, shoot, id);
   }
+  if (forkEnd > max) {
+    limit = forkEnd;
+    const start = bark.length;
+    yield* rimFork(low, limb, shoot);
+    // These branches grow on the shaded side of the sunset pine.
+    for (let i = start; i < bark.length; i++) bark[i] *= .54;
+  }
+  limit = capacity;
+  const shade = courtyard || rimTrees
+    ? yield* pineTrees(courtyard,rimTrees,low,wood,bark,faces,shoot) : undefined;
+  if (cliffs.length) yield* cliffTrees(cliffs,scrub,low,wood,bark,faces,shoot);
+  if (slopes) yield* slopePines(low,limb,shoot);
   if (!count) return;
   yield;
   if (wood.length) {
@@ -505,7 +571,7 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
     g.setIndex(faces);
     const mat = new MeshBasicMaterial({ name: "pine.bark", vertexColors: true, side: DoubleSide });
     prepareBakedMaterial(mat);
-    if (!low && (id === "gate" || id === "mirror")) weatherBark(mat);
+    if (courtyard || (!low && (id === "gate" || id === "mirror"))) weatherBark(mat,low);
     const branches = new Mesh(g, mat);
     branches.name = id + ".boughs";
     root.add(branches);
@@ -520,18 +586,34 @@ function* pineSteps(scenes: readonly Object3D[], id: string, time: { value: numb
   const mesh = new Mesh(g, needleMaterial(time));
   mesh.name = id + ".shoots";
   root.add(mesh);
-  if (elder || rimTrees || perch) root.userData.replacedPines = id;
+  if (shade) plantShade(scenes,shade);
+  if (backdrop) registerLedgeTrees(root);
+  if (elder || rimTrees || perch || scrollTrees || crossing || cascade) root.userData.replacedPines = id;
   return mesh;
 }
 
 // Break up the smooth trunk at arm's length. The grain runs up the tree,
 // with islands of the same lichen as the ledge it grows from. Both maps
 // are shared with the cliff and already resident for this set.
-function weatherBark(mat: MeshBasicMaterial) {
+function weatherBark(mat: MeshBasicMaterial, low: boolean) {
   const patch = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => key + "|pineBark";
+  mat.customProgramCacheKey = () => key + (low ? "|pineGrain" : "|pineBark");
   mat.onBeforeCompile = (shader, renderer) => {
     patch.call(mat, shader, renderer);
+    if (low) {
+      // The lighter tier skips the two rock scans. Stretch the existing
+      // weather pattern along the bole and break it up with shorter scars.
+      shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", /* glsl */ `
+        vec2 grainUV = vec2(dot(vSectWorld.xz,vec2(1.08,-.79)), vSectWorld.y*.21);
+        float fissure = texture2D(tWetNoise,grainUV).r-.5;
+        vec2 scars = vec2(vSectWorld.z+.73*vSectWorld.x,vSectWorld.y);
+        float split = texture2D(tWetNoise,scars*.94).r-.5;
+        float relief = 3.2*fissure+2.3*split;
+        outgoingLight *= exp2(clamp(relief,-1.35,1.13));
+        #include <opaque_fragment>
+      `);
+      return;
+    }
     const split = finishScan("split"), scale = finishScan("lichen");
     shader.uniforms.tBark = split.tFinishScan;
     shader.uniforms.uBark = split.uFinishScan;

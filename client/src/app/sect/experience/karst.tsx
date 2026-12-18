@@ -6,6 +6,10 @@ import {
 } from "three";
 import { jointRelief, karstRelief, type Crag } from "@/lib/sect/karst";
 import { seededRandom } from "@/lib/sect/travel";
+import { backdropTile, packedAtlasEnabled } from "./island-atlas";
+import { cragTransform, islandCrowns, pendantShape } from "./island-joints";
+import { quartzLight, quartzShading, quartzSurface } from "./island-quartz";
+import { hasLedgeTrees, modeledLedgeTree } from "./ledge-trees";
 import { sandstone } from "./sandstone";
 import { getNoiseTexture, type DetailUniforms, patchMaterial, SECT_PULL } from "./materials";
 import { drawable, type LoadedSet } from "./assets";
@@ -58,18 +62,22 @@ function rockShape(sides: number, pendant = false) {
   return geometry;
 }
 
-function stone(detail: DetailUniforms | null, sun: Vector3) {
+// Ordinary walls use the live sun vector. The two sectors of cut stone
+// share a second program using the baked sky and sun at each corner.
+function stone(detail: DetailUniforms | null, sun?: Vector3, weathered = true) {
   const mat = new MeshBasicMaterial({ vertexColors: true });
   mat.name = "sect.sandstone";
   mat.userData.detail = "rock";
   patchMaterial(mat, { lit: false, exposure: 1 });
   sandstone(mat, detail, getNoiseTexture(), SECT_PULL.uSectPullAmount, sun);
+  if (!sun) quartzShading(mat);
+  if (!detail && weathered) quartzSurface(mat);
   return mat;
 }
 
 // Existing Blender backdrop atlas. Two crossed, rooted profiles per pine and
 // smaller, wider shrubs on the broken lips. No new foliage texture or loader.
-function ledges(crags: readonly Crag[]) {
+function ledges(crags: readonly Crag[], packed: boolean, weathered: boolean, trees: boolean) {
   const random = seededRandom(35167);
   const p: number[] = [], uv: number[] = [], index: number[] = [];
   for (const c of crags) {
@@ -84,15 +92,18 @@ function ledges(crags: readonly Crag[]) {
       const along = (random() - 0.5) * c.width * 0.88;
       const x = c.x + Math.cos(c.angle) * lip - Math.sin(c.angle) * along;
       const z = c.z + Math.sin(c.angle) * lip + Math.cos(c.angle) * along;
-      const y = c.y - .019 * c.height - h * .11;
+      const y = c.y - .019 * c.height - h * (packed && !pine ? .34 : .11);
       const start = random() * Math.PI;
-      const cell = pine ? 321 + 3 * Math.floor(random() * 24) : 129 + 3 * Math.floor(random() * 26);
+      const sample = random();
+      if (weathered && c.mirrorWall) continue;
+      if (trees && modeledLedgeTree(x, z)) continue;
       for (let k = 0; k < 2; k++) {
         const a = start + k * (Math.PI / 2);
         const dx = Math.cos(a) * radius, dz = Math.sin(a) * radius;
         const i = p.length / 3;
         p.push(x-dx,y,z-dz, x+dx,y,z+dz, x+dx,y+h,z+dz, x-dx,y+h,z-dz);
-        const u = ((cell + k) % 32) / 32, v = Math.floor((cell + k) / 32) / 21;
+        const cell = backdropTile(pine ? "pine" : "shrub", sample, k, packed);
+        const u = (cell % 32) / 32, v = Math.floor(cell / 32) / 21;
         const pad = 1 / 2048, end = 1 / 32 - pad;
         const top = v + 1 / 1344, bottom = v + 63 / 1344;
         uv.push(u+pad,bottom, u+end,bottom, u+end,top, u+pad,top);
@@ -107,56 +118,71 @@ function ledges(crags: readonly Crag[]) {
   return g;
 }
 
-export function makeKarst(sun: Vector3, detail: DetailUniforms | null, atlas: Texture | null) {
+export function makeKarst(
+  sun: Vector3, detail: DetailUniforms | null, atlas: Texture | null,
+  weathered = typeof window === "undefined" || !/[?&]islets=0\b/.test(window.location.search),
+  trees = false,
+) {
+  const packed = weathered && packedAtlasEnabled();
   const group = new Group();
   group.name = "sect.karst";
   const rocks = rockShape(detail ? 15 : 9);
-  const hanging = rockShape(detail ? 12 : 8, true);
-  const mat = stone(detail, sun);
+  const hanging = weathered ? null : rockShape(detail ? 12 : 8, true);
+  const beds = weathered ? stone(detail) : null;
+  const mat = stone(detail, sun, weathered);
   const leaves = new MeshBasicMaterial({ map: atlas, color: 0x91a5a2, side: DoubleSide, alphaTest: 0.33 });
   leaves.name = "trees.cards.karst";
   patchMaterial(leaves, { lit: false, exposure: 1 });
   const matrix = new Matrix4();
   const color = new Color();
   const batches = new Map<number, Crag[]>();
-  for (const c of [...karstRelief(), ...jointRelief()]) {
-    const sector = c.pendant ? (c.z < -600 ? 2 : 1) : Math.floor((c.z + 96) / 350);
+  for (const c of [...karstRelief(), ...jointRelief(weathered)]) {
+    // Keep opposite walls of the valley in separate bounds for side views.
+    // The wind-bent pines share their parent wall's foliage batch.
+    const east = weathered ? c.x > 0 : c.z < -600;
+    const sector = c.pendant ? (east ? 2 : 1) : Math.floor((c.z + 96) / 350);
     if (!batches.has(sector)) batches.set(sector, []);
     batches.get(sector)!.push(c);
   }
   for (const batch of batches.values()) {
-    const mesh = new InstancedMesh(batch[0].pendant ? hanging : rocks, mat, batch.length);
+    const pendant = batch[0].pendant;
+    const geometry = !pendant ? rocks : hanging ?? quartzLight(pendantShape(!detail), batch[0].x > 0, batch.length);
+    // Preserve the original per-sector angles and plant seeds beyond
+    // the resculpted wall. Only the visible stones need GPU instances.
+    const count = weathered ? batch.reduce((n, c) => n + (c.mirrorWall ? 0 : 1), 0) : batch.length;
+    const mesh = new InstancedMesh(geometry, pendant && beds ? beds : mat, count);
+    let instance = 0;
     batch.forEach((c, i) => {
-      const x = Math.cos(c.angle), z = Math.sin(c.angle);
-      // Local -Y travels down and out. Turn the faults around the vertical
-      // between adjacent outcrops, keeping the foot embedded in the slope.
-      const a = c.angle + Math.sin(i * 2.4) * 0.43 + (i % 2) * Math.PI;
-      const lean = Math.cos(i * 3.6) * c.width * (c.lip ? .43 : .76);
-      const s = Math.sin(a), t = Math.cos(a);
-      matrix.set(
-        t * c.depth, -x * c.spread + z * lean, -s * c.width, c.x,
-        0, c.height, 0, c.y,
-        s * c.depth, -z * c.spread - x * lean, t * c.width, c.z,
-        0, 0, 0, 1,
-      );
-      mesh.setMatrixAt(i, matrix);
-      mesh.setColorAt(i, color.setScalar(c.light));
+      if (weathered && c.mirrorWall) return;
+      cragTransform(matrix, c, i);
+      mesh.setMatrixAt(instance, matrix);
+      mesh.setColorAt(instance, color.setScalar(c.light));
+      instance++;
     });
     // A sphere transformed by max scale can underbound a sheared instance.
     mesh.computeBoundingBox();
     mesh.boundingSphere = mesh.boundingBox!.getBoundingSphere(new Sphere());
+    // This box contains every transformed instance. The stone shader
+    // changes the light and surface normals but leaves the corners fixed.
+    mesh.userData.sectKarst = true;
     group.add(mesh);
-    if (atlas) group.add(new Mesh(ledges(batch), leaves));
+    if (atlas) {
+      const grove = weathered && batch[0].pendant
+        ? islandCrowns(batch, !detail, packed)
+        : ledges(batch, packed, weathered, trees);
+      group.add(new Mesh(grove, leaves));
+    }
   }
   return {
     group,
     dispose() {
       for (const m of group.children) {
         if (m instanceof InstancedMesh) m.dispose();
-        else if (m instanceof Mesh) m.geometry.dispose();
+        if (m instanceof Mesh && m.geometry !== rocks && m.geometry !== hanging) m.geometry.dispose();
       }
       rocks.dispose();
-      hanging.dispose();
+      hanging?.dispose();
+      beds?.dispose();
       mat.dispose();
       leaves.dispose();
     },
@@ -167,7 +193,8 @@ export function Karst({ sun, detail, backdrop }: {
   sun: Vector3; detail: DetailUniforms | null; backdrop: LoadedSet;
 }) {
   const atlas = backdrop.cardMaterials.find((m) => m.name === "trees.cards.backdrop")?.map ?? null;
-  const range = useMemo(() => makeKarst(sun, detail, atlas), [sun, detail, atlas]);
+  const trees = hasLedgeTrees(backdrop.scenes);
+  const range = useMemo(() => makeKarst(sun, detail, atlas, undefined, trees), [sun, detail, atlas, trees]);
   // The backdrop owns the atlas, including its GPU upload and retirement.
   useFrame(() => { range.group.visible = drawable(backdrop); });
   useEffect(() => () => range.dispose(), [range]);

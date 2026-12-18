@@ -32,7 +32,7 @@ export const REFLECT = {
       /** The bake under the reflection, darkened and cooled: a deep pond (linear RGB scale). */
       deep: [0.42, 0.5, 0.55] as const,
       /** Ripple slope (the normal's lean) and how far off the reflected things are taken to be (m). */
-      slope: 0.00135,
+      slope: 0.00295,
       reach: 25,
       /** The ripples calm out between these distances from the camera (m). */
       calm: [70, 220] as const,

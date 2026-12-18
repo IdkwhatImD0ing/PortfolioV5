@@ -11,8 +11,7 @@
  * scales an over-range colour down by its largest channel instead, which keeps its hue, and lets
  * only very hot cores drift toward white. Colours already in range pass through unchanged.
  *
- * SunHazeEffect: a broad warm glow toward the sun's screen position (also when the sun is just off
- * screen), the golden in-scatter of the style frames.
+ * SunHazeEffect meters the visible solar disc before applying lens glare.
  *
  * DitherEffect (last): about one 8-bit step of triangular noise, added in the sRGB space the pass
  * encodes to, so the long sky and haze gradients do not band on the 8-bit screen. All effects
@@ -34,11 +33,11 @@ import {
   Color,
   HalfFloatType,
   type Camera,
+  type PerspectiveCamera,
   type Scene,
   type Texture,
   Uniform,
-  Vector2,
-  Vector3,
+  type Vector3,
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from "three";
@@ -48,9 +47,13 @@ import { LUX, LUX_OFF, type LuxDebug, type LuxFeatures } from "@/lib/sect/lux";
 import { ATMOS, type AtmosFeatures, type PipelineShape } from "@/lib/sect/post";
 import { ContactShadeEffect } from "./post/ao";
 import { CloudShadowEffect, glowPrefilter, HoldFocusEffect } from "./post/atmos";
+import { MistVolume } from "./post/cloud-banks";
 import { FinishEffect } from "./post/finish";
 import { FrameGradeEffect } from "./post/grade";
 import { SunShaftsEffect } from "./post/shafts";
+import { SunHazeEffect } from "./post/aperture";
+import { temporalDesktop } from "./post/temporal";
+import { ExposurePass, TemporalResolve } from "./post/shutter";
 
 const HUE_CLIP_FRAGMENT = /* glsl */ `
 void mainImage( const in vec4 inputColor, const in vec2 uv, out vec4 outputColor ) {
@@ -86,53 +89,7 @@ export class HueClipEffect extends Effect {
   }
 }
 
-const SUN_HAZE_FRAGMENT = /* glsl */ `
-uniform vec3 uFwd;
-uniform vec3 uRight;
-uniform vec3 uUp;
-uniform vec2 uTan;
-uniform vec3 uSunDir;
-uniform vec3 uColor;
-uniform float uStrength;
-void mainImage( const in vec4 inputColor, const in vec2 uv, out vec4 outputColor ) {
-  // The view ray through this pixel, and how close it points to the sun: a broad warm glow on the
-  // sun's side of the frame (also when the sun itself is off screen).
-  vec3 ray = normalize( uFwd + ( uv.x * 2.0 - 1.0 ) * uTan.x * uRight + ( uv.y * 2.0 - 1.0 ) * uTan.y * uUp );
-  float c = max( dot( ray, uSunDir ), 0.0 );
-  float glow = ( pow( c, 10.0 ) * 0.9 + pow( c, 3.0 ) * 0.35 ) * uStrength;
-  float l = dot( inputColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-  // Screen-like: lifts the darks and mids toward gold, leaves bright areas alone.
-  outputColor = vec4( inputColor.rgb + uColor * glow * ( 1.0 - min( l, 1.0 ) * 0.7 ), inputColor.a );
-}
-`;
-
-export class SunHazeEffect extends Effect {
-  constructor(sunDir: Vector3, color: string, strength: number) {
-    super("SectSunHazeEffect", SUN_HAZE_FRAGMENT, {
-      blendFunction: BlendFunction.SRC,
-      uniforms: new Map<string, Uniform>([
-        ["uFwd", new Uniform(new Vector3(0, 0, -1))],
-        ["uRight", new Uniform(new Vector3(1, 0, 0))],
-        ["uUp", new Uniform(new Vector3(0, 1, 0))],
-        ["uTan", new Uniform(new Vector2(1, 1))],
-        ["uSunDir", new Uniform(sunDir.clone().normalize())],
-        ["uColor", new Uniform(new Color(color))],
-        ["uStrength", new Uniform(strength)],
-      ]),
-    });
-  }
-
-  /** The camera's basis and field of view; call before each render. */
-  updateFromCamera(camera: Camera, aspect: number): void {
-    const u = this.uniforms;
-    (u.get("uFwd")!.value as Vector3).set(0, 0, -1).applyQuaternion(camera.quaternion);
-    (u.get("uRight")!.value as Vector3).set(1, 0, 0).applyQuaternion(camera.quaternion);
-    (u.get("uUp")!.value as Vector3).set(0, 1, 0).applyQuaternion(camera.quaternion);
-    const fov = (camera as Camera & { fov?: number }).fov ?? 50;
-    const ty = Math.tan(((fov * Math.PI) / 180) / 2);
-    (u.get("uTan")!.value as Vector2).set(ty * aspect, ty);
-  }
-}
+export { SunHazeEffect };
 
 const DITHER_FRAGMENT = /* glsl */ `
 uniform float uAmount;
@@ -162,8 +119,11 @@ export class DitherEffect extends Effect {
  */
 export class OverlayPass extends Pass {
   private readonly onDepth: (t: Texture | null) => void;
+  cloudPhase?: () => number;
 
-  constructor(scene: Scene, camera: Camera, onDepth: (t: Texture | null) => void) {
+  private depth: Texture | null = null;
+
+  constructor(scene: Scene, camera: Camera, onDepth: (t: Texture | null) => void, private readonly banks: MistVolume | null = null) {
     super("SectOverlayPass", scene, camera);
     this.needsSwap = false;
     this.needsDepthTexture = true;
@@ -171,15 +131,22 @@ export class OverlayPass extends Pass {
   }
 
   override setDepthTexture(depthTexture: Texture): void {
+    this.depth = depthTexture;
     this.onDepth(depthTexture);
   }
 
   override render(renderer: WebGLRenderer, inputBuffer: WebGLRenderTarget): void {
     const auto = renderer.autoClear;
     renderer.autoClear = false;
-    renderer.setRenderTarget(this.renderToScreen ? null : inputBuffer);
-    renderer.render(this.scene, this.camera);
-    renderer.autoClear = auto;
+    let share;
+    try {
+      if (!this.renderToScreen) share = this.banks?.draw(renderer, inputBuffer, this.scene, this.camera, this.depth, this.cloudPhase?.());
+      renderer.setRenderTarget(this.renderToScreen ? null : inputBuffer);
+      renderer.render(this.scene, this.camera);
+    } finally {
+      if (share) share.value = 0;
+      renderer.autoClear = auto;
+    }
   }
 }
 
@@ -254,6 +221,7 @@ export interface PipelineLook {
 
 export interface Pipeline {
   composer: EffectComposer;
+  temporal: TemporalResolve | null;
   sunHaze: SunHazeEffect;
   /** Drifting cloud shade (High and Medium), or null. */
   cloudShadow: CloudShadowEffect | null;
@@ -290,7 +258,11 @@ export function createPipeline(
   const clean = typeof window !== "undefined" && /[?&]proof=clean\b/.test(window.location.search);
   const composer = new EffectComposer(gl, { frameBufferType: HalfFloatType, multisampling: o.msaa });
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new OverlayPass(overlay, camera, onDepth));
+  const banks = o.lux?.features.shafts && o.atmos && typeof window !== "undefined" && !/[?&]banks=0\b/.test(window.location.search)
+    && MistVolume.supported(gl.getContext() as WebGL2RenderingContext)
+    ? MistVolume.acquire(overlay, o.atmos.fog) : null;
+  const air = new OverlayPass(overlay, camera, onDepth, banks);
+  composer.addPass(air);
   const sunHaze = new SunHazeEffect(o.sunDir, o.sunHaze.color, o.sunHaze.strength);
   const effects: Effect[] = [];
   // Contact shade first: it belongs to the surfaces, under everything the air and the lens add.
@@ -312,11 +284,12 @@ export function createPipeline(
   const cloudShadow = o.atmos?.features.cloudShadows ? new CloudShadowEffect(camera, o.atmos.fog) : null;
   if (cloudShadow) effects.push(cloudShadow);
   // The sun's shafts after the surfaces' shade and before bloom: light in the air, under the lens.
-  const shafts = lux.shafts && o.atmos ? new SunShaftsEffect(scene, camera, o.atmos.fog, cloudShadow?.drift) : null;
+  const shafts = lux.shafts && o.atmos ? new SunShaftsEffect(scene, camera, o.atmos.fog, cloudShadow?.drift, banks?.sight) : null;
   if (shafts) {
     shafts.debug = o.lux?.debug === "shafts";
     effects.push(shafts);
   }
+  const lighting = effects.length;
   // A look's grade of the frame as drawn, before the bloom adds its halos (a lantern's halo keeps
   // its colour under a night grade) and the sun's haze and the lens.
   if (o.grade && !clean) effects.push(new FrameGradeEffect());
@@ -334,9 +307,21 @@ export function createPipeline(
   effects.push(new HueClipEffect());
   const dither = o.dither ?? SECT_LOOK.dither;
   if (dither > 0) effects.push(new DitherEffect(dither));
-  composer.addPass(new EffectPass(camera, ...effects));
+  // Resolve a finite set of independently lit views on High. The lower
+  // tiers keep the single merged effect pass.
+  const plates = temporalDesktop(o.msaa, !!o.lux?.debug)
+    ? new ExposurePass(camera as PerspectiveCamera, ...effects.splice(0, lighting)) : null;
+  if (plates) {
+    air.cloudPhase = () => plates.cloudPhase;
+    composer.addPass(plates);
+    plates.needsSwap = false;
+  }
+  const temporal = plates ? new TemporalResolve(camera as PerspectiveCamera, () => plates, ...effects) : null;
+  if (temporal) composer.addPass(temporal);
+  else composer.addPass(new EffectPass(camera, ...effects));
   return {
     composer,
+    temporal,
     sunHaze,
     cloudShadow,
     holdFocus,
@@ -357,6 +342,7 @@ export function createPipeline(
     },
     setLux(live) {
       if (ao) ao.suspended = !live.ao;
+      if (banks) banks.coarse = !live.shafts;
       if (shafts) shafts.suspended = !live.shafts;
       if (finish) finish.suspended = !live.finish;
     },
@@ -366,12 +352,14 @@ export function createPipeline(
       // a handful of small programs, and pre-warming the other variant in the shader warm-up was
       // not judged safe to add here.
       composer.multisampling = live.msaa;
+      if (temporal) temporal.active = live.msaa > 0;
       if (bloom) bloom.suspended = !live.bloom;
       if (cloudShadow) cloudShadow.suspended = !live.cloudShadows;
       if (holdFocus) holdFocus.suspended = !live.holdFocus;
     },
     dispose() {
       onDepth(null);
+      banks?.release(overlay);
       composer.dispose();
     },
   };

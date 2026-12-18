@@ -4,6 +4,35 @@ import type { DetailUniforms } from "./materials";
 import { cragShadows, cragUniforms, CRAG_PARS } from "./crags";
 import { finishScan } from "./finish-maps";
 import { SCAN_PARS } from "@/lib/sect/surface-response";
+import { CROWN_FINISH, CROWN_PARS } from "./reflect/rock-crown";
+import { stoneGrain } from "./sandstone-grain";
+
+const WEATHER = /* glsl */ `
+      float stain = texture2D(uRockField, vec2(dot(p.xz, vec2(.12,-.083)), p.y*.014)).r;
+      float crack = texture2D(uRockField, vec2(dot(p.xz, vec2(.046,.059)), dot(p, vec3(.015,.174,-.011)))).r;
+      float relief = (stain - .5) * .84 + (crack - .5) * .94;
+      float weather = smoothstep(.55,.88,stain-crack*.22);`;
+
+// Low crosses a broad dipping joint with a finer fracture, at the scale
+// of the near chips and flakes on High. Each of the two reads returns
+// relative brightness and the measured slope across the joint.
+const LOW_STONE = /* glsl */ `
+      // Both projections dip into the horizontal shelves. Ease off a
+      // field where its projected plane turns edge-on to the stone.
+      vec2 bed = vec2(dot(p,vec3(.075,-.005,-.035)),dot(p,vec3(.012,-.081,.037)));
+      vec2 dip = vec2(dot(p,vec3(-.128,.053,-.128)),dot(p,vec3(-.141,-.175,.068)));
+      vec2 wall = texture2D(uRockField,bed).rg-.5;
+      vec2 chip = texture2D(uRockField,dip).rg-.5;
+      vec3 face = normalize(cross(dFdx(p),dFdy(p))+vec3(0.,1.e-10,0.));
+      wall *= clamp(3.5*abs(dot(face,vec3(.406,.422,.811))),.14,1.);
+      chip *= clamp(3.5*abs(dot(face,vec3(-.425,.604,.674))),.14,1.);
+      vec3 key = mix(vec3(.36,.31,-.89),vec3(-.944,.122,.303),uKarstDay);
+      vec3 slope = vec3(.905,-.06,-.422)*wall.g + vec3(-.679,.28,-.679)*chip.g;
+      float rake = dot(slope,key-face*dot(face,key));
+      float joint = dot(vec2(wall.r,chip.r),vec2(.62,.38));
+      float weather = smoothstep(.13,.47,.43*face.y-1.18*joint);
+      float relief = 3.18*wall.r + 2.91*chip.r + 2.63*rake +
+        .21*face.y - .55 - .46*smoothstep(.06,.22,-joint);`;
 
 /** The vertex bakes and the instanced spires share the scan and the night grade.
  * Only the latter need light computed on the fly. */
@@ -14,7 +43,12 @@ export function sandstone(
 ) {
   const patch = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => key + (sun ? "|sandstone" : "|bedrock") + (detail ? "|scan" : "") + (shadows ? "|shadow" : "") + "|strata4";
+  const summit = mat.name === "baked.craft.summit.rock";
+  const crown = summit || mat.name === "baked.craft.library.rock";
+  const grain = !detail && mat.name.startsWith("baked.craft.") &&
+    !(typeof window!=="undefined" && /[?&]lowRock=0\b/.test(window.location?.search ?? ""));
+  mat.customProgramCacheKey = () => key + (sun ? "|sandstone" : "|bedrock") + (detail ? "|scan" : "") +
+    (shadows ? "|shadow" : "") + (crown ? "|crown" : "|strata4") + (grain ? "|grain" : "");
   // One directional calculation per vertex. These are sheared instances, so
   // use the cofactor columns of their basis to transport the normals.
   mat.onBeforeCompile = (shader, renderer) => {
@@ -30,9 +64,10 @@ export function sandstone(
     `);
     }
     // No atlas under this stone. Low keeps only the two mip-filtered fields.
-    shader.uniforms.uRockField = { value: noise };
+    shader.uniforms.uRockField = { value: grain ? stoneGrain() : noise };
     // Unlike the neighbouring rocks, these faces have no second, night bake.
     shader.uniforms.uKarstDay = day;
+    if (crown) shader.uniforms.uUpperLamps = { value: summit };
     if (detail) {
       Object.assign(shader.uniforms, finishScan("stone"), cragUniforms(mat.name));
       if (shadows) Object.assign(shader.uniforms, shadows);
@@ -53,14 +88,12 @@ export function sandstone(
       uniform vec3 uStoneSun;
       ${STONE_RELIEF_GLSL}
       #endif
+      ${crown ? CROWN_PARS : ""}
     ` + shader.fragmentShader.replace("#include <opaque_fragment>", /* glsl */ `
       vec3 p = vSectWorld;
       // Water descends across the dipping beds. Each field has its own
       // direction and period, so displacements stay coherent around corners.
-      float stain = texture2D(uRockField, vec2(dot(p.xz, vec2(.12,-.083)), p.y*.014)).r;
-      float crack = texture2D(uRockField, vec2(dot(p.xz, vec2(.046,.059)), dot(p, vec3(.015,.174,-.011)))).r;
-      float relief = (stain - .5) * .84 + (crack - .5) * .94;
-      float weather = smoothstep(.55,.88,stain-crack*.22);
+      ${grain ? LOW_STONE : WEATHER}
       #ifdef KARST_SCAN
       vec3 dx = dFdx(p), dy = dFdy(p);
       vec3 facet = cross(dx, dy);
@@ -110,6 +143,7 @@ export function sandstone(
         dFdx(fracture), dFdy(fracture)).rgb - .5;
       float chipMask = (1. - smoothstep(.14,.54,pixel)) * smoothstep(.14,.48,abs(dot(facet.xz,vec2(.66,.75))));
       chips += chipMask * (3.4*fine.x + .74*fine.z + .36*fine.y);
+      ${crown && detail ? "crownLight(p,dx,dy,facet,l,warp,smoothstep(.52,.86,abs(facet.y)),bedLod,nearWeight,micro,stone,chips,grain);" : ""}
       relief += (grain*.73 + .37*facet.y - .19 + chips*uFinishScan) * uScanMix;
       // Water darkens the joints, with a little green on upward-facing ledges.
       weather *= mix(1., clamp(.6 + .93 * facet.y - stone.y, .21, 1.), uScanMix);
@@ -159,9 +193,18 @@ export function sandstone(
       float night = (1.-uKarstDay) * smoothstep(226.,317.,p.y);
       float skyView = smoothstep(-.47,.52,micro.y+.31*relief);
       float moon = smoothstep(-.24,.78,dot(l,micro));
+      // The formation's outer shoulders sit below the high moon band.
+      // The top of each stone sees the evening sky between the pines.
+      if (p.y>202. && p.y<231. && abs(p.z+1195.)<92.) {
+        float rim = abs(length(p.xz-vec2(65.,-1195.))-72.);
+        float view = (1.-smoothstep(7.,17.,rim))*smoothstep(202.,218.,p.y);
+        outgoingLight += view*vec3(.031,.047,.061)*(.26+.74*skyView)
+          * exp2(clamp(.57*relief+stone.g,-1.5,1.));
+      }
       outgoingLight += night * vec3(.094,.132,.175) * (.15+.75*moon) *
         (.29+.71*skyView) * exp2(clamp(relief*.63,-.8,.8));
       #endif
+      ${crown ? CROWN_FINISH : ""}
       #include <opaque_fragment>
     `);
   };

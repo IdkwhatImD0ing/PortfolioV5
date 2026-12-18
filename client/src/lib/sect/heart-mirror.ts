@@ -328,6 +328,14 @@ function cradleGlsl(): string {
   const C = HEART_MIRROR.cradle;
   const p = C.profile;
   const slices = latheSlices(p);
+  // The slice centres vary linearly with height, so the first and last bound them even when
+  // the projection flips. A covered ellipse needs |q.y - cy| <= b + w * max(1, b / rho)
+  // because length(xs, zs) >= |zs|. Bound both terms over the whole profile and allow 1 mm
+  // for rounding. Only the ellipse loop can be skipped. The side-on outline still contributes.
+  // A dynamic trip count also reduces the time Chrome on D3D11 spends linking the pond shader.
+  const radii = slices.map(([r]) => r);
+  const maxRadius = Math.max(...radii);
+  const minFeather = Math.max(1, 1e-3 / Math.min(...radii));
   const arr = (i: 0 | 1) => `float[${slices.length}]( ${slices.map((s) => f(s[i])).join(", ")} )`;
   return `float sectMirrorCradle( vec2 q, float w, float k, SectMirrorView m, out vec2 lean, out float behind ) {
   const float rho[${slices.length}] = ${arr(0)};
@@ -345,7 +353,12 @@ function cradleGlsl(): string {
   float cover = sectMirrorSpan( x0, - r0, r0, w ) * sectMirrorSpan( h0, ${f(p[0][1])}, ${f(p[p.length - 1][1])}, w );
   behind = 0.0;
   lean = sectMirrorLean( vec2( 0.85 * x0 / max( r0, 0.05 ), - 0.45 * sk ) );
-  for ( int i = 0; i < ${slices.length}; i ++ ) {
+  float aY = uy + k * un;
+  float yLow = ( ${f(C.base)} + hgt[0] ) * aY - a * k;
+  float yHigh = ( ${f(C.base)} + hgt[${slices.length - 1}] ) * aY - a * k;
+  float radius = max( ${f(maxRadius)} * abs( kk ), 1e-3 ) + w * max( ${f(minFeather)}, abs( kk ) ) + 0.001;
+  int slices = q.y >= min( yLow, yHigh ) - radius && q.y <= max( yLow, yHigh ) + radius ? ${slices.length} : 0;
+  for ( int i = 0; i < slices; ++i ) {
     float y = ${f(C.base)} + hgt[i];
     float cy = y * ( uy + k * un ) - a * k;
     float b = max( abs( kk ) * rho[i], 1e-3 );

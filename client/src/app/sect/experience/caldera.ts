@@ -1,5 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, type Object3D, Vector3 } from "three";
 import { seededRandom } from "@/lib/sect/travel";
+import { magmaEnabled, temperLava } from "./island-magma";
 
 // World-space sockets on the basalt half of library.baked.A0.c0, surveyed
 // from the shipping GLB. Last column caps half width to 71% of the measured
@@ -85,10 +86,11 @@ function basalt(lava: Vector3[]) {
   return geometry;
 }
 
-export function addCaldera(main: Object3D) {
+export function addCaldera(main: Object3D, rev?: Readonly<Record<string, string>>) {
   const rock = main.getObjectByName("bakedcraftlibraryrock") ?? main.getObjectByName("baked.craft.library.rock");
   const flow = main.getObjectByName("librarybakedA0glowmolten") ?? main.getObjectByName("library.baked.A0.glow.molten");
   if (!(rock instanceof Mesh) || !(flow instanceof Mesh)) return;
+  if (magmaEnabled(rev)) temperLava(flow);
   const attr = flow.geometry.getAttribute("position");
   flow.updateWorldMatrix(true, false);
   const lava = [];

@@ -15,9 +15,11 @@ import { BANK, bankRadius } from "@/lib/sect/still-pond";
 import type { LoadedSet, PondReflection } from "../assets";
 import { SECT_MIRROR, SOFT_DEPTH, type WaterUniforms } from "../materials";
 import { isolateForReflection, reflectView } from "./isolate";
+import { KoiMirror } from "./koi-mirror";
 import { PondReuse, REFLECT, type ReflectTier } from "./plan";
 import { PondReflector, type PondImage } from "./pond";
 import { MirrorProbe } from "./probe";
+import { advancePondSurface } from "./pond-surface";
 import type { SpanTimer } from "./timer";
 
 /** Called only after the regular click picker has rejected drags, obscured
@@ -79,6 +81,7 @@ export interface ReflectStatus {
 export class SectReflections {
   private readonly planar: PondReflector;
   private readonly probe: MirrorProbe;
+  private readonly koi?: KoiMirror;
   /** Pond uniforms pointed at the planar image last frame. */
   private readonly fed = new Set<WaterUniforms>();
   private readonly drawing = new Vector2();
@@ -92,17 +95,19 @@ export class SectReflections {
   private readonly reuse = new PondReuse();
   /** GPU time of the passes (?debug=1 only). */
   timer: SpanTimer | null = null;
-  /** Inspection switches (?debug=1): either pass off. */
-  readonly enabled = { pond: true, mirror: true };
+  /** Inspection switches for the big pond, sky mirror and small pools. */
+  readonly enabled = { pond: true, mirror: true, pools: true };
   readonly status: ReflectStatus;
 
   constructor(readonly tier: ReflectTier) {
     this.planar = new PondReflector(REFLECT.pond.scale[tier]);
     this.probe = new MirrorProbe(REFLECT.mirror.size[tier]);
+    if (tier === "high") this.koi = new KoiMirror();
     this.status = { tier, pond: false, pondTexels: 0, face: -1, complete: false, fade: 0, cpuMs: 0, allocated: false, settling: false };
   }
 
   update(f: ReflectFrame): ReflectStatus {
+    this.koi?.update(f,this.enabled.pools,this.timer);
     const st = this.status;
     st.pond = false;
     st.pondTexels = 0;
@@ -154,7 +159,10 @@ export class SectReflections {
       st.settling = sched.face >= 0 || face >= 0 || (sched.complete && sched.fade < 1);
     }
     let img: PondImage | null = null;
-    if (this.enabled.pond && !f.lean && pond.box.distanceToPoint(f.camera.position) <= REFLECT.pond.maxDistance && this.frustum.intersectsBox(pond.box)) {
+    const distance = pond.box.distanceToPoint(f.camera.position);
+    const visible = distance <= REFLECT.pond.maxDistance && this.frustum.intersectsBox(pond.box);
+    if (visible && distance <= 130) advancePondSurface(pond, f.time);
+    if (this.enabled.pond && !f.lean && visible) {
       f.gl.getDrawingBufferSize(this.drawing);
       img = this.planar.aim(f.camera, { level: pond.level, min: pond.water.min, max: pond.water.max }, this.drawing);
     }
@@ -306,6 +314,7 @@ export class SectReflections {
     this.fed.clear();
     if (SECT_MIRROR.tSectMirrorEnv.value === this.probe.target.texture) SECT_MIRROR.tSectMirrorEnv.value = null;
     SECT_MIRROR.uSectMirrorEnvOn.value = 0;
+    this.koi?.dispose();
     this.planar.dispose();
     this.probe.dispose();
   }

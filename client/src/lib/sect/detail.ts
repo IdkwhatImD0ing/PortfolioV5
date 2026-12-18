@@ -39,6 +39,7 @@ import { glslFloat, glslVec3 } from "./glsl";
 import { unitTint } from "./look";
 import { RANGE_LOOK, type RangeLook } from "./range-look";
 import type { Tier } from "./runtime";
+import { understoryEnabled, understoryGroundGlsl } from "./understory-field";
 
 /**
  * The bake's own rock photo and how the bake maps it (blender/xianxia-sect/sect/lib/materials.py: rock_cliff is
@@ -862,7 +863,9 @@ function groundLayersGlsl(look: DetailLook, rock: boolean): string {
   const patchRead = rock
     ? `textureGrad( tSectGroundNoise, ${patch}, dx * ${patchScale}, dy * ${patchScale} )`
     : `texture2D( tSectGroundNoise, ${patch} )`;
+  const beds = !rock && understoryEnabled();
   return /* glsl */ `
+${beds ? understoryGroundGlsl() : ""}
 // The patches and clumps on colour col at p, seen along v (unit, camera to p) from dist metres.
 // The clumps' factor is exactly 1 once they have faded out, so that layer is skipped there; its
 // reads name their mip level from derivatives taken before the branch (the same levels as ever).
@@ -874,6 +877,7 @@ vec3 sectGroundLayers( vec3 col, vec3 p, vec3 v, float dist${rock ? ", float mos
   vec4 sectGb = vec4( dFdx( sectQb ), dFdy( sectQb ) );
   ${tint}
   float sectW = mix( ${glslFloat(c.grazingKeep)}, 1.0, smoothstep( ${glslFloat(c.grazing[0])}, ${glslFloat(c.grazing[1])}, abs( v.y ) ) );
+  ${beds ? "col = understorySoil(col, p, dist);" : ""}
   float sectCf = ( 1.0 - smoothstep( ${glslFloat(c.fadeNear)}, ${glslFloat(c.fadeFar)}, dist ) ) * uSectGroundLayers
     * mix( ${glslFloat(c.patchy[0])}, ${glslFloat(c.patchy[1])}, ${patchRead}.a );
   if ( sectCf > 0.0 ) col *= mix( 1.0, sectClump( p, sectW, sectGa, sectGb ), sectCf );

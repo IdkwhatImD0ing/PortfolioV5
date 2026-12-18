@@ -23,9 +23,11 @@ import { CARD_LOOK } from "@/lib/sect/card-shading";
 import { fetchUrl } from "@/lib/sect/parse";
 import type { Quality } from "@/lib/sect/runtime";
 import type { Vec3 } from "@/lib/sect/types";
+import { woodedValley } from "@/lib/sect/valley";
 import { parseVeg, parseVegIndex, parseVegParam, shellInstanceSteps, vegBoughUniform, vegChunkId, vegShellsOn, type ShellInstances, type VegIndex } from "@/lib/sect/veg";
 import type { LoadedSet, WorldContext } from "./assets";
 import { markModeledPines } from "./pine-boughs";
+import { showValleyCards } from "./reflect/valley-floor";
 import { sliceBudget, yieldToBrowser } from "./prepare";
 import { wake, type SectStore } from "./store";
 import {
@@ -152,7 +154,10 @@ interface Built {
 /** Takes a set's shells and trunks away (freed) and, unless the set is going too, shows its cards again. */
 function unbuild(b: Built): void {
   disposeShellMeshes(b.meshes);
-  if (!b.set.dropped) setCardFarCut(b.hidden, 0, 0);
+  if (!b.set.dropped) {
+    setCardFarCut(b.hidden, 0, 0);
+    showValleyCards(b.set.scenes, true);
+  }
   b.meshes = [];
   b.hidden = [];
 }
@@ -289,9 +294,18 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
         kit.built.set(set, { set, meshes: [], hidden: [] });
         return;
       }
-      const material = createVegMaterial(kit.uniforms, `sect.veg.${id}`, live.current.coverage);
+      // From the steep summit walk, the card crossover otherwise leaves
+      // a horizontal belt of flat sprites between two banks of real crowns.
+      // Share the same shorter range between those cards and both shell draws.
+      const ridge = woodedValley(id, window.location.search);
+      const uniforms = {
+        ...kit.uniforms,
+        uVegNear: ridge ? { value: new Vector2(16, 29) } : kit.uniforms.uVegNear,
+        uVegValley: { value: ridge ? 1 : 0 },
+      };
+      const material = createVegMaterial(uniforms, `sect.veg.${id}`, live.current.coverage);
       const made = inst.batches.map((batch) => createShellMesh(batch, material));
-      const trunks = inst.trunks.count > 0 ? createTrunkMesh(inst.trunks, createVegTrunkMaterial(kit.uniforms, `sect.veg.${id}.trunks`, live.current.coverage)) : null;
+      const trunks = inst.trunks.count > 0 ? createTrunkMesh(inst.trunks, createVegTrunkMaterial(uniforms, `sect.veg.${id}.trunks`, live.current.coverage)) : null;
       // One representative per cold program. All crown batches in this chunk share a material.
       const cold = kit.warmed ? [] : [made[0]];
       if (trunks) {
@@ -321,7 +335,8 @@ export function VegShells({ global, chunks, ctx, store, quality }: VegShellsProp
         m.updateMatrixWorld(true);
       }
       const hidden = farCardMeshes(set.scenes, set.hotspotMeshes);
-      setCardFarCut(hidden, CARD_LOOK.farCut.from, CARD_LOOK.farCut.to);
+      setCardFarCut(hidden, uniforms.uVegNear.value.x, uniforms.uVegNear.value.y);
+      if (ridge && hidden.length) showValleyCards(set.scenes, false);
       kit.built.set(set, { set, meshes: made, hidden });
       kit.stats.chunks[id] = {
         status: got.status,

@@ -28,6 +28,8 @@ listed under "Kept beside the code".
 
 ## The scene (`blender/xianxia-sect/`)
 
+- [The mountain flight](scene/flight.md) covers the gate light transport, reflections, moving shadows, cloud banks, browser checks and performance comparisons across eleven stops.
+- [The timber halls](scene/hall-flight.md), [the bridges](scene/bridge-flight.md) and [the water](scene/water-flight.md) include construction details and instructions for reproducing the studies. [Flight references](scene/flight-references.md) lists the photographs, technical sources and credits.
 - [`scene/web-research.md`](scene/web-research.md): How does a Blender scene become a real-time web page? The first pipeline recipe: bake, pack, load, draw.
 - [`scene/architecture-audit.md`](scene/architecture-audit.md): Can a visitor walk from every stop to the next? The walking-route audit that the area scripts cite by section.
 - [`scene/asset-research.md`](scene/asset-research.md): Which ready-made rocks, trees and grass could replace the procedural ones, and under what licences?

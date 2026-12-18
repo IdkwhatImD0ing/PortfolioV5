@@ -111,8 +111,15 @@ describe("streamed pine boughs", () => {
   // Only the position/index streams are needed. Check both asset tiers
   // and the far shell cache without decoding the atlas or using WebGL.
   describe.each([
+    { id: "abode", ranges: [
+      288,324,342,378,396,414,432,450,504,522,540,558,612,666,684,702,720,738,756,774,
+    ] },
     { id: "summit", ranges: [72] },
-    { id: "library", ranges: [49392, 49410, 49428] },
+    { id: "library", ranges: [
+      ...Array.from({length:21},(_,i)=>49320+18*i),
+      ...Array.from({length:25},(_,i)=>70128+18*i),
+      ...Array.from({length:21},(_,i)=>76644+18*i),77202,77220,
+    ] },
     { id: "gate", ranges: [51084, 51102, 51120, 51138, 51174, 51192, 51228, 51246, 51264, 51282,
       55206, 55224, 55242, 55260, 55278, 55836, 55854, 56286, 56304] },
   ])("replacing sprites in $id", ({ id, ranges }) => {
@@ -134,7 +141,8 @@ describe("streamed pine boughs", () => {
       }
       const g = new BufferGeometry();
       const pos = new InterleavedBuffer(new Int16Array(decode(part.attributes.POSITION)), 4);
-      const idx = new Uint16Array(decode(part.indices));
+      const Index = data.accessors[part.indices].componentType === 5125 ? Uint32Array : Uint16Array;
+      const idx = new Index(decode(part.indices));
       const saved = idx.slice();
       g.setAttribute("position", new InterleavedBufferAttribute(pos, 3, 0, true));
       g.setIndex(new BufferAttribute(idx, 1));

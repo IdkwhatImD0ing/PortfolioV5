@@ -99,6 +99,7 @@ import type { SectMeta } from "@/lib/sect/types";
 import { distanceFade, fxTier } from "@/lib/sect/water";
 import type { LoadedSet } from "./assets";
 import { FORGE_FIRE_GLOW } from "./fx";
+import { volumeFlame } from "./flame-volume";
 import { getNoiseTexture, ADD_LIGHT, SECT_LOOK_GPU, sharedHazeColor, SOFT_DEPTH } from "./materials";
 import { keepShaderProgramsBeforeFree, materialsOf, primePrograms, programsReady } from "./program-prime";
 import type { SectStore } from "./store";
@@ -841,7 +842,20 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
       group.add(mouths);
     }
 
-    const cardData = flameCards(sources, tier);
+    // At the forge only, the great ding gets the ray-integrated series.
+    // Its smaller furnace mouths and distant fires keep their cheaper
+    // cards, with the same time, depth, fade and reduced-motion rules.
+    const large = tierName === "high" && set?.id === "forge" &&
+      !(typeof window !== "undefined" && /[?&]plume=0\b/.test(window.location.search));
+    const source = large ? sources.findIndex(s => s.kind === "bed" && s.style === "cauldron") : -1;
+    const bed = sources[source];
+    let plume: Mesh | null = null;
+    if (bed?.kind === "bed") {
+      plume = volumeFlame(bed, source, N,
+        { uOn: src.uOn, ...SOFT_DEPTH, ...SECT_LOOK_GPU }, SOFT_PARS + fogLibrary(fog) + AIR_GLSL);
+      group.add(plume);
+    }
+    const cardData = flameCards(sources, plume ? { ...tier, cauldronCards: 0 } : tier);
     let cards: Mesh | null = null;
     if (cardData.length > 0) {
       const geo = new InstancedBufferGeometry();
@@ -884,7 +898,9 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
       mouths,
       cards,
       embers,
-      meshes: [light, mouths, cards, embers].filter((m): m is Mesh => m !== null),
+      plume,
+      source,
+      meshes: [light, mouths, cards, embers, plume].filter((m): m is Mesh => m !== null),
       /** Embers that stay with reduced motion: the blazes' glows. */
       glows: blazes.length > 0,
       src,
@@ -899,7 +915,7 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
        */
       primed: false,
     };
-  }, [fires, fog, meta.fog.color, tier]);
+  }, [fires, fog, meta.fog.color, tier, tierName, set]);
 
   // What the cleanup below compiles the kept copies with (read when it runs, not when it was made).
   const keepWith = useRef({ gl, camera, post: quality.post });
@@ -1014,6 +1030,15 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
         if (on[i] > 0) any = true;
       }
     } else on.fill(0);
+    // Formation can own the eighth fire originally exported with Abode.
+    // Its carving is then outside the draw range of the original batch.
+    if (set.hideInlays) {
+      for (const c of fires.carvings) {
+        if (c.mesh.geometry.drawRange.count === 0) {
+          for (const i of c.sources) on[i] = 0;
+        }
+      }
+    }
     // A carving shows while its fire is not drawn (out of view, far, switched off); never both.
     for (const c of fires.carvings) {
       let w = 0;
@@ -1029,6 +1054,7 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
     if (built.light) built.light.visible = any && !still && SOFT_DEPTH.uHasDepth.value > 0.5 && show.light;
     if (built.mouths) built.mouths.visible = any && show.mouths;
     if (built.cards) built.cards.visible = any && show.flames;
+    if (built.plume) built.plume.visible = any && show.flames && on[built.source] > .002;
     if (built.embers) built.embers.visible = any && (!still || built.glows) && show.embers;
     for (const m of built.meshes) {
       if (!m.visible) continue;
@@ -1046,7 +1072,7 @@ export function Flames({ set, meta, store, fog, quality, overlay, debug = false 
       const s = fires.sources[i];
       if (s.kind === "bed" && s.style === "cauldron") cauldron = Math.max(cauldron, on[i]);
     }
-    if (fires.cauldron) FORGE_FIRE_GLOW.value = 1 + (FLAMES.cauldronGlow - 1) * cauldron;
+    if (fires.cauldron) FORGE_FIRE_GLOW.value = 1 + ((built.plume ? .12 : FLAMES.cauldronGlow) - 1) * cauldron;
     for (const g of fires.glow) {
       let sum = 0;
       let w = 0;

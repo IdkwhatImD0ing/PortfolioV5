@@ -17,15 +17,15 @@ describe("Approach outcrops", () => {
   it("ignores proxies, absent materials and unrelated chunks", () => {
     const root = new Group();
     const rock = new Mesh();
-    rock.name = "bakedcraftlibraryrock";
+    rock.name = "bakedcraftarenarock";
     root.add(rock);
-    for (const id of ["global", "gate", "mirror", "library"]) {
+    for (const id of ["global", "gate", "mirror", "forge", "library", "arena"]) {
       expect(addOutcrops([root], id, false)).toBeUndefined();
     }
     expect(root.children).toHaveLength(1);
   });
 
-  it.each(["gate", "mirror"])("borrows the %s rock shader for one indexed, repeatable batch", (id) => {
+  it.each(["gate", "mirror", "forge", "library"])("borrows the %s rock shader for one indexed, repeatable batch", (id) => {
     const g = cliffs(id), low = cliffs(id, true);
     for (const mesh of [g, low]) {
       const p = mesh.getAttribute("position"), c = mesh.getAttribute("color");
@@ -36,7 +36,12 @@ describe("Approach outcrops", () => {
       expect(mesh.index!.array.every(i => i < p.count)).toBe(true);
       expect(mesh.index!.array).toBeInstanceOf(Uint16Array);
     }
-    expect(g.index!.count / 3).toBeLessThan(id === "gate" ? 52000 : 36000);
+    const limit = id === "library" || id === "forge" ? 15_000 : id === "gate" ? 52_000 : 36_000;
+    expect(g.index!.count / 3).toBeLessThan(limit);
+    if (id === "library") {
+      g.computeBoundingBox();
+      expect(g.boundingBox!.max.y).toBeLessThan(164.5);
+    }
     expect(low.index!.count).toBeLessThan(.72 * g.index!.count);
     const repeat = cliffs(id).getAttribute("position").array;
     expect(g.getAttribute("position").array.every((x, i) => x === repeat[i])).toBe(true);

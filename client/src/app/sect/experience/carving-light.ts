@@ -31,6 +31,10 @@ const mineral = /* glsl */ `
   gloss += 0.26 * pow( clamp( dot( skyReflect, sun ), 0.0, 1.0 ), 39.0 );
 `;
 
+// Keep the original pale ink view for the two diagnostic switches.
+// On Low the existing mineral field replaces the detailed chart and
+// four local probes. The stone and the raised faces retain their colour.
+const paleTablet = typeof window !== "undefined" && /[?&](?:jade|registry)=0\b/.test(window.location?.search ?? "");
 const tablet = /* glsl */ `
 {
   ${face}
@@ -39,9 +43,10 @@ const tablet = /* glsl */ `
   float d = dot( p.xz, vec2( 0.634739, 0.772726 ) );
   float upper = step( 4.45, p.y );
   float h = p.y - mix( 2.84, 5.75, upper );
-  float x = abs( mod( u + ( 1.0 - upper ) * 2.9, 5.8 ) - 2.9 );
-  float edge = min( 2.6 - x, 1.10 - abs( h ) );
+  float x = mod( u + ( 1.0 - upper ) * 2.9, 5.8 ) - 2.9;
+  float edge = min( 2.6 - abs( x ), 1.10 - abs( h ) );
   ${mineral}
+  ${paleTablet ? /* glsl */ `
   // Ink and cinnabar relief stand 40 mm proud of the jade. The two
   // suspension cords continue past its top. Leave both alone.
   float panel = step( 0.0, edge + 0.005 ) * ( 1.0 - smoothstep( 30.375, 30.395, d ) );
@@ -52,6 +57,25 @@ const tablet = /* glsl */ `
   jade += vec3( 0.31, 0.157, 0.044 ) * inlay;
   jade += vec3( 0.20, 0.16, 0.095 ) * skim * exp( -7.8 * max( 0.0, edge ) );
   outgoingLight = mix( outgoingLight, jade, panel );
+  ` : /* glsl */ `
+  if ( edge > -.011 ) {
+    float day = 1.075 - .126 * upper - .097 * h - .006 * u;
+    if ( d > 30.373 ) {
+      float centre = upper > .5 ? ( u < -5.8 ? 1.352 : ( u > 5.8 ? .695 : 1.304 ) ) : ( u > 2.9 ? .993 : 1.304 );
+      vec2 seal = vec2( x + centre, h + .446 ) / .168;
+      float facing = smoothstep( .23, .91, dot( facet, vec3( .634739, .0, .772726 ) ) );
+      vec3 leaf = mix( vec3( .927, .442, .115 ), vec3( 1.16, .874, .469 ), smoothstep( .042, .543, h ) );
+      if ( h < -.209 ) leaf = vec3( .946, .795, .479 );
+      if ( dot( seal, seal ) < 1.42 ) leaf = vec3( .639, .066, .014 ) * ( .93 + .49 * seal.y );
+      outgoingLight = leaf * ( .711 + .104 * cloud + gloss ) * ( .143 + .857 * facing ) * day;
+    } else {
+      vec3 ground = vec3( .006, .034, .026 ) + outgoingLight * vec3( .014, .061, .039 );
+      vec3 jade = ground * ( .65 + .71 * cloud + .563 * vein );
+      jade += vec3( .021, .133, .085 ) * exp( -10.8 * abs( edge - .237 ) );
+      outgoingLight = ( jade + vec3( .675, .772, .81 ) * gloss ) * day;
+    }
+  }
+  `}
 }
 `;
 
@@ -138,6 +162,7 @@ const blades = /* glsl */ `
   float polish = side < 0.0 ? 1.0 - smoothstep( 0.114, 0.142, dist ) :
     step( 0.0, u ) * ( 1.0 - smoothstep( 0.046, 0.054, abs( z ) ) );
   float hilt = step( 11.08, h );
+  if ( side < 0.0 && x > .79 ) hilt = max( hilt, step( 10.82, h ) );
   if ( side > 0.0 ) hilt = max( hilt, step( 10.30, h ) * step( 0.22, abs( z ) ) );
   float gold = max( hilt, 1.0 - step( 2.23, h ) );
   float s = clamp( ( 11.40 - h ) / 9.05, 0.0, 1.0 );
@@ -173,6 +198,33 @@ const blades = /* glsl */ `
   float arch = step( refl.z, -0.04 ) * smoothstep( -0.5, 1.0, gatePoint.y ) *
     ( 1.0 - smoothstep( 11.0, 16.0, gatePoint.y ) );
   env = mix( env, vec3( 0.157, 0.024, 0.013 ), arch * ( 1.0 - smoothstep( 0.2, 1.6, pillar ) ) );
+  #ifdef HAS_STEEL_PROBE
+    // Fine directional abrasion dies out across the hone. The polish of
+    // the raised fittings breaks into warmer, rougher fields of tarnish.
+    vec2 sw = vec2(u+.38*z,h-.24*z);
+    // Only R in joinery is stone grain. The long G/B fibres are pine.
+    float scuff = (texture2D(tFinishScan,sw*vec2(.83,.119)).r-.5)*uFinishScan;
+    float patina = (texture2D(tFinishScan,sw*vec2(.29,.22)).r-.5)*uFinishScan;
+    float buff = (texture2D(tFinishScan,vec2(z+.74*u,h+z*.43)*1.15).r-.5)*uFinishScan;
+    float oxide = smoothstep(-.083,.172,scuff+.73*patina+.51*buff)*(.76+.24*gold);
+    float etch = (.24*patina+.57*scuff+.19*buff)*(1.-.67*polish);
+    // The long blade has a gently convex grind. The hone rolls away
+    // faster, then narrows to the width of a single polished edge.
+    float bend = side<0. ? sign(u)*(x-.32)*.29 : .128*(u+.05);
+    float burnish = max(0.,1.-smoothstep(.0,.14,dist));
+    float run = .084*flatSide*sin(1.12*h+.6*side)+.046*patina;
+    if (side<0.) bend += sign(u)*burnish*.21;
+    vec3 hammer = vec3(.21*etch,.16*buff,.083*patina);
+    vec3 grind = vec3(bend+.119*etch,run+.045*buff,-.21*side*bend);
+    vec3 perturbed = normalize(n+mix(grind,hammer,gold));
+    refl = reflect(-eye,perturbed);
+    rough = mix(.168+.083*gold,.132,polish)+.098*oxide+.053*abs(etch);
+    if (uSteel>.0) {
+      vec3 captured = bladeMirror(vSectWorld,refl,rough);
+      float scale = 1.04+.63*smoothstep(.18,.78,captured.r);
+      env = mix(env,captured*scale,uSteel*(.98-.113*gold));
+    }
+  #endif
   vec3 flash = min( sectEnvSun( refl, rough ), vec3( 2.4, 1.88, 1.08 ) );
   float iron = ( 1.0 - gold ) * step( 0.0, side ) * ( 1.0 - polish );
   vec3 f0 = mix( vec3( 0.60, 0.665, 0.742 ), vec3( 0.152, 0.172, 0.204 ), iron );
@@ -192,6 +244,38 @@ const blades = /* glsl */ `
   float border = 1.0 - smoothstep( 0.008, 0.034, abs( rim - 0.246 ) );
   float arc = 1.0 - smoothstep( 0.009, 0.038, abs( h - 11.675 + x * x * 0.305 ) );
   if ( side < 0.0 ) metal *= 1.0 - 0.67 * max( border, arc * smoothstep( 0.20, 0.32, x ) );
+  #ifdef HAS_STEEL_PROBE
+    float socket = 1.-smoothstep(.02,.38,h-2.74);
+    float wear = max(0.,1.-.64*polish);
+    metal = mix(metal, spec*(.944+.18*polish) + outgoingLight*.075, uSteel*(1.-gold)*.94);
+    metal *= exp2(etch*1.02+patina*.86+buff*.74-.27*oxide*wear-.49*socket);
+    metal = mix(metal,metal*vec3(.37,.602,.553),oxide*gold*.69);
+    // Patina gathers on either side of a raised chasing bead.
+    float cut = abs(rim-.246);
+    float raised = (1.-smoothstep(.003,.025+.17*fwidth(cut),abs(cut-.034)));
+    metal += vec3(.15,.079,.024)*raised*step(side,0.)*gold*(1.-oxide);
+    metal += vec3(.019,.052,.049)*exp(-14.*x)*float(side<0.)*(1.-gold);
+    // Paired chased eyes between the guard's turned ends. A dark chased
+    // trough, a convex bead and the raised ridge turning into the brow.
+    float y = h - 11.5 + .252*x*x;
+    vec2 lid = vec2(x-.682,y-.032-.042*sin(5.45*x));
+    float eyeCut = length(lid*vec2(.615,1.17));
+    float target = abs(eyeCut-.118);
+    float rolled = abs(y-.202-.034*cos(13.*x));
+    float pipe = min(target,rolled);
+    float fw = max(fwidth(y),.006);
+    float chin = smoothstep(.26,.33,x)*(1.-smoothstep(1.18,1.38,x));
+    float button = 1.-smoothstep(.017,.052+fw*.3,eyeCut);
+    float chase = (1.-smoothstep(.0,.026+fw*.45,pipe))*.028/(.021+fw*.41);
+    float glint = 1.-smoothstep(.004,.018+fw*.38,abs(pipe-.038));
+    if (side<0. && h<12. && h>10.77 && abs(z)>.227) {
+      metal *= 1.-.68*chin*max(chase,button);
+      metal += vec3(.268,.17,.057)*glint*chin*(.52+.48*abs(n.z))*(1.-.81*oxide);
+    }
+    float gem = abs(length(vec2(u,h-15.))-.161);
+    if (side<0. && h>14.35) metal *= 1.-.8*exp(-53.*gem);
+    if (side>0. && h>11.30 && h<11.45) metal *= vec3(.193,.234,.267);
+  #endif
   outgoingLight = metal * ( 0.7 + 0.3 * smoothstep( 2.58, 3.39, h ) );
 }
 `;
@@ -220,6 +304,44 @@ const weaponMount = /* glsl */ `
   float turns = sin( h * 51.57 + u * 2.9 );
   turns *= 1.0 - smoothstep( 0.034, 0.092, fwidth( h ) );
   outgoingLight *= 1.0 + 0.17 * turns * step( 11.55, h );
+  #ifdef HONED_STONE
+    // An octagonal stone bed. Position in the die's own coordinate system
+    // keeps the tablet and the gold couplets on all three faces intact.
+    vec3 n = cross(dFdx(vSectWorld), dFdy(vSectWorld));
+    n /= max(length(n),.0000001);
+    float wide = max(abs(u),abs(z));
+    float along = min(abs(u),abs(z));
+    vec2 proj = vec2(u+.74*z,h-.28*z);
+    vec3 flake = (texture2D(tFinishScan,proj*.7).rgb-.5)*uFinishScan;
+    vec3 cloud = (texture2D(tFinishScan,vec2(z-.57*u,h-.36*u)*.246).rgb-.5)*uFinishScan;
+    vec3 chips = (texture2D(tFinishScan,vec2(u,z)*.47).rgb-.5)*uFinishScan;
+    float deposit = smoothstep(.083,.3,cloud.b+flake.g*.44+.13*damp);
+    float darkStone = smoothstep(-.012,.19,cloud.r+flake.r*.86-.37*chips.b);
+    float weather = clamp(.53*cloud.g+.8*flake.r+.49*(chips.g*abs(n.y)+cloud.r),-.43,.34);
+    float fall = max(0.,dot(n,vec3(-.944,.122,.307)));
+    float top = smoothstep(.5,.95,n.y);
+    float shade = exp(-22.*abs(h-.714))+.78*exp(-15.*abs(h-2.03));
+    float roll = exp(-16.*abs(h-2.43))+.91*exp(-19.*abs(h-.41));
+    float rim = roll+exp(-23.*abs(h-2.235));
+    float relief = max(0.,min(2.56-wide,3.99-abs(u)-abs(z)));
+    float belt = step(.74,h)*step(h,1.994)*(1.-smoothstep(1.47,1.66,along))*step(2.12,wide);
+    float flash = dot(outgoingLight,vec3(.2126,.7152,.0722));
+    vec3 charcoal = mix(vec3(.048,.063,.065),vec3(.187,.147,.101),fall);
+    charcoal = mix(charcoal,vec3(.14,.127,.101),top);
+    charcoal *= (1.+.53*darkStone) * exp2(1.22*weather);
+    charcoal *= (1.-.51*shade-.28*damp) * (1.-.59*contact*sill);
+    charcoal *= mix(vec3(1.),vec3(.56,.62,.32),deposit*.58);
+    charcoal += vec3(.069,.049,.03)*rim*(.63+fall);
+    // Two fine bronze fillets cast into the upper lip. Let the narrow
+    // warm line follow the bevel as it turns off the light at the corners.
+    float w = max(fwidth(h),.002);
+    float wire = max(.0,.021/(.021+w))*(1.-smoothstep(.0,.012+w,abs(abs(h-2.332)-.057)));
+    charcoal += vec3(.41,.233,.058)*wire*(.46+.53*fall)*(1.-.42*deposit);
+    charcoal += vec3(.073,.057,.035)*top*exp(-21.*abs(relief-.14));
+    vec3 pigment = mix(charcoal,outgoingLight*exp2(.76*weather),belt);
+    pigment *= mix(.73,1.17,smoothstep(.034,.32,flash));
+    outgoingLight = mix(outgoingLight,pigment,mount*.86);
+  #endif
 }
 `;
 

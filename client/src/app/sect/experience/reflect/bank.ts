@@ -1,31 +1,55 @@
 import {
-  BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial,
+  BufferAttribute, BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial,
   Sphere, Vector3, type IUniform, type Object3D,
 } from "three";
 import { BANK, bankRadius, BLOSSOM_DROP, POND_EVENT } from "@/lib/sect/still-pond";
 import { seededRandom } from "@/lib/sect/travel";
 import type { PondReflection } from "../assets";
 import { getNoiseTexture, prepareBakedMaterial } from "../materials";
+import { boundsSliced } from "../prepare";
+import { GardenIndices } from "./garden-mesh";
+import { scheduleBasin } from "./pond-surface";
+import { LOTUS, lotusRim, libraryWalk } from "./library-water";
+import { registerShore } from "./lotus";
+import { stitchLotusSoil } from "./terrace";
 
 const TAU = Math.PI * 2;
 
 /** The outer edge of the exported basin stands up to half a metre above
  * the lawn. Build a sloping bank from below the waterline down through
  * the lawn, with soil behind the stones rather than an open seam. */
-export function pondBank(level: number, low: boolean, koi = false) {
-  const center = koi ? { x: 208.28, z: -1339.23 } : BANK;
+export function* pondBankSteps(level: number, low: boolean, pool: boolean | "lotus" = false) {
+  const lotus = pool === "lotus", koi = pool === true;
+  const center = lotus ? LOTUS : koi ? { x: 208.28, z: -1339.23 } : BANK;
   const offset = koi ? 0.65 : 1;
-  const rim = (t: number) => koi ? 6.49 + 0.22 * Math.sin(2 * t) + 0.12 * Math.sin(5 * t) : bankRadius(t);
-  const path = (x: number, z: number) => koi
+  const rim = (t: number) => lotus ? lotusRim(t) : koi ? 6.49 + 0.22 * Math.sin(2 * t) + 0.12 * Math.sin(5 * t) : bankRadius(t);
+  const path = (x: number, z: number) => lotus ? libraryWalk(x,z) : koi
     ? z < -1344 || (x < 201 && z < -1338)
     : (x > -97 && x < -90 && z > -170) || z < -196 || x > -78;
   const random = seededRandom(4402);
-  const xyz: number[] = [], rgb: number[] = [], index: number[] = [];
+  // Most of the vertices are the small turf triangles. Write them
+  // directly into packed arrays, with room to grow on a denser bank.
+  let size = low ? 24576 : 49152;
+  let xyz = new Float32Array(size*3), rgb = new Uint16Array(size*3);
+  const index = new GardenIndices();
+  let count = 0;
   const add = (x: number, y: number, z: number, r: number, g: number, b: number) => {
-    const i = xyz.length / 3;
-    xyz.push(x, level + y, z);
-    rgb.push(r, g, b);
-    return i;
+    if (count === size) {
+      const pos = xyz, color = rgb;
+      size *= 2;
+      xyz = new Float32Array(size*3);
+      xyz.set(pos);
+      rgb = new Uint16Array(size*3);
+      rgb.set(color);
+    }
+    const i = count*3;
+    xyz[i] = x;
+    xyz[i+1] = level+y;
+    xyz[i+2] = z;
+    rgb[i] = Math.round(r*65535);
+    rgb[i+1] = Math.round(g*65535);
+    rgb[i+2] = Math.round(b*65535);
+    return count++;
   };
   const rings = [
     // offset from shore, height above water, roughness of contour, soil light
@@ -36,6 +60,7 @@ export function pondBank(level: number, low: boolean, koi = false) {
   ];
   const segments = low ? 128 : 256;
   for (let i = 0; i < segments; i++) {
+    if (i%32 === 0) yield;
     const a = i * TAU / segments;
     const r = rim(a);
     const drift = 0.23 * Math.sin(7 * a) + 0.16 * Math.sin(19 * a);
@@ -43,7 +68,11 @@ export function pondBank(level: number, low: boolean, koi = false) {
     for (let j = 0; j < rings.length; j++) {
       const [d, h, jitter, light] = rings[j];
       const radius = r + d * offset + (random() - 0.5) * 0.23 + (j < 4 ? drift : j > 4 ? 0.66 * drift : 0);
-      const y = h + jitter * (random() - 0.5) + (j > 4 ? 0.17 * Math.sin(13 * a) + 0.12 * Math.sin(31 * a) : 0);
+      let y = h + jitter * (random() - 0.5) + (j > 4 ? 0.17 * Math.sin(13 * a) + 0.12 * Math.sin(31 * a) : 0);
+      if (lotus) {
+        if (j>4) y -= (j-4)*.086;
+        if (path(center.x + radius*Math.cos(a),center.z + radius*Math.sin(a))) y = Math.min(.205,y);
+      }
       const l = damp * light * (0.71 + 0.55 * random());
       const moss = j > 4 ? 1 : j > 2 ? Math.max(0, Math.sin(a * 9.0 + d * 0.6) * 0.47 + 0.53) : 0.2;
       const v = add(center.x + radius * Math.cos(a), y, center.z + radius * Math.sin(a),
@@ -58,15 +87,33 @@ export function pondBank(level: number, low: boolean, koi = false) {
   const turf = seededRandom(555);
   const soilEnd = index.length;
   for (let k = 0; k < soilEnd; k += 3) {
+    if (k%384 === 0) yield;
     if (k % (6 * (rings.length - 1)) < 3 * 6) continue;
-    const i = index[k] * 3, j = index[k + 1] * 3, l = index[k + 2] * 3;
+    const i = index.get(k) * 3, j = index.get(k + 1) * 3, l = index.get(k + 2) * 3;
     const front = xyz[i] > center.x + 0.7 && xyz[i + 2] > center.z + 1.2;
     const tuft = (front && !koi ? 6 : 0) + (turf() < 0.67 ? 2 : 5);
     for (let n = 0; n < tuft; n++) {
       const u = Math.sqrt(turf()), v = turf() * u;
       const sample = (d: number) => xyz[i + d] * (1 - u) + xyz[j + d] * (u - v) + xyz[l + d] * v;
       const x = sample(0), y = sample(1) - level - 0.026, z = sample(2);
-      if (y < -0.45) continue;
+      if (y < -0.45 || (lotus && path(x,z))) continue;
+      if (lotus) {
+        // The main grass scatter excludes the whole pond bounds. Seat
+        // these finer blades on the actual -0.216 m receiving field as
+        // the bank dips below it. Break them into swathes across the rim.
+        const root = Math.max(-.247,y);
+        const wind = Math.sin(x*1.41-z*2.77)*Math.cos(x*.62+z*.94);
+        const growth = .74+.35*wind+.23*Math.sin(3.91*x+2.37*z+2.3*wind);
+        const h = (.12+.32*turf())*growth, w = (low ? .034 : .024)*(.64+.5*turf());
+        const yaw = turf()*TAU, u = w*Math.cos(yaw), v = w*Math.sin(yaw);
+        const shade = (.061+.051*turf())*(1+.29*wind);
+        const tipX = x+h*(.49*turf()-.34), tipZ = z+h*(.77*turf()-.31);
+        const b = add(x-u,root,z-v,.028,.032,.008);
+        add(x+u,root,z+v,.036,.047,.012);
+        add(tipX,root+h,tipZ,.91*shade,shade,.21*shade);
+        index.push(b,b+1,b+2);
+        continue;
+      }
       const h = 0.12 + 0.36 * turf() + (y < -0.1 ? 0.13 : 0);
       const w = (low ? 0.063 : 0.041) * (0.57 + turf() * 0.79);
       const shade = 0.087 + 0.14 * turf();
@@ -82,7 +129,7 @@ export function pondBank(level: number, low: boolean, koi = false) {
   // equal-sized round rim stones in the bake. Tilt follows the slope of the soil.
   function boulder(x: number, y: number, z: number, a: number, size: number) {
     const sides = low ? 6 : 9;
-    const start = xyz.length / 3;
+    const start = count;
     const height = size * (0.38 + random() * 0.54);
     const width = size * (0.51 + random() * 0.46);
     const warmth = random();
@@ -107,7 +154,8 @@ export function pondBank(level: number, low: boolean, koi = false) {
       }
     }
   }
-  for (let k = 0; k < 35; k++) {
+  for (let k = 0; !lotus && k < 35; k++) {
+    if (k%6 === 0) yield;
     const a = random() * TAU;
     const size = 0.24 + random() ** 1.73 * 1.21;
     for (let i = 0; i < 6; i++) {
@@ -124,6 +172,7 @@ export function pondBank(level: number, low: boolean, koi = false) {
   // Arching blades held in clumps, with pale tips reflecting the early sky.
   const tufts = low ? 98 : 220;
   for (let i = 0; i < tufts; i++) {
+    if (i%24 === 0) yield;
     const t = random() * TAU;
     const inset = random() < 0.22 ? -random() * 0.86 : 0.4 + random() * 2.97;
     const d = rim(t) + inset * offset;
@@ -143,12 +192,13 @@ export function pondBank(level: number, low: boolean, koi = false) {
       add(x + dx * 0.37, y + h * 0.68, z + dz * 0.37, l * 0.47, l * 0.63, l * 0.14);
       add(x + dx * 0.37 + w, y + h * 0.68, z + dz * 0.37 + w, l * 0.8, l, l * 0.31);
       add(x + dx, y + h, z + dz, l * 1.47, l * 1.43, l * 0.56);
-      index.push(p, p + 1, p + 2, p + 2, p + 1, p + 3, p + 2, p + 3, p + 4);
+      index.push(p, p + 1, p + 2, p + 2, p + 1, p + 3);
+      index.push(p + 2, p + 3, p + 4);
     }
   }
   // Fewer, larger exposed stones trailing into the grass on the near side.
   // Break the continuous line where the added earth meets the old lawn.
-  for (const a of [0.47, 0.86, 0.98, 1.11, 1.88, 2.61]) {
+  if (!lotus) for (const a of [0.47, 0.86, 0.98, 1.11, 1.88, 2.61]) {
     const span = 0.64 + random() * 0.52;
     for (let i = 0; i < 9; i++) {
       const t = a + (random() - 0.5) * 0.19;
@@ -158,11 +208,13 @@ export function pondBank(level: number, low: boolean, koi = false) {
       boulder(x, -0.11, z, t + random(), (i === 0 ? 1.06 : 0.24 + random() * 0.54) * span);
     }
   }
+  yield;
   const g = new BufferGeometry();
-  g.setAttribute("position", new Float32BufferAttribute(xyz, 3));
-  g.setAttribute("color", new Float32BufferAttribute(rgb, 3));
-  g.setIndex(index);
-  const m = new MeshBasicMaterial({ name: koi ? "sect.koi.bank" : "sect.pond.bank", vertexColors: true, side: DoubleSide });
+  g.setAttribute("position", new BufferAttribute(xyz.slice(0,3*count), 3));
+  g.setAttribute("color", new BufferAttribute(rgb.slice(0,3*count), 3, true));
+  g.setIndex(index.pack(count));
+  yield* boundsSliced(g);
+  const m = new MeshBasicMaterial({ name: lotus ? "sect.lotus.bank" : koi ? "sect.koi.bank" : "sect.pond.bank", vertexColors: true, side: DoubleSide });
   prepareBakedMaterial(m);
   const compile = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => key() + "|pond-bank";
@@ -182,6 +234,7 @@ export function pondBank(level: number, low: boolean, koi = false) {
       #include <opaque_fragment>`,
     );
   };
+  if (lotus) stitchLotusSoil(m,segments*rings.length);
   const bank = new Mesh(g, m);
   bank.name = m.name;
   return bank;
@@ -190,7 +243,7 @@ export function pondBank(level: number, low: boolean, koi = false) {
 /** A flock of fluttering blossoms and a single larger cup landing in the ring.
  * The ripples and that cup use identical coordinates and timing. At contact
  * the petal stops tumbling and settles horizontally on the moving surface. */
-function blossomGust(tree: Mesh, time: IUniform<number>, level: number, low: boolean) {
+function* blossomGust(tree: Mesh, time: IUniform<number>, level: number, low: boolean) {
   const random = seededRandom(179);
   const xyz: number[] = [], rgb: number[] = [], data: number[] = [], index: number[] = [];
   const pos = tree.geometry.getAttribute("position");
@@ -199,6 +252,7 @@ function blossomGust(tree: Mesh, time: IUniform<number>, level: number, low: boo
   const blooms = low ? 860 : 2040;
   const loose = low ? 14 : 31;
   for (let i = -blooms; i < loose; i++) {
+    if (i%128 === 0) yield;
     anchor.fromBufferAttribute(pos, Math.floor(random() * pos.count)).applyMatrix4(tree.matrixWorld);
     if (i < 0 && anchor.y < 74) continue;
     const hero = i === 0;
@@ -279,11 +333,31 @@ function blossomGust(tree: Mesh, time: IUniform<number>, level: number, low: boo
   return mesh;
 }
 
-export function dressMirrorPond(
+export function* dressMirrorPondSteps(
   main: Object3D, pond: PondReflection, hotspots: ReadonlyMap<string, Mesh[]>, time: IUniform<number>, low: boolean,
 ) {
   for (const u of pond.uniforms) u.uWaterTime = time;
-  main.add(pondBank(pond.level, low));
+  const bank = yield* pondBankSteps(pond.level, low);
+  registerShore(main, hotspots.get("mirror-pond"));
+  main.add(bank);
+  if (!low) scheduleBasin(main, pond, bank.material);
   const tree = hotspots.get("mirror-blossom")?.find((m) => m.geometry.getAttribute("position").count > 1000);
-  if (tree) main.add(blossomGust(tree, time, pond.level, low));
+  if (tree) main.add(yield* blossomGust(tree, time, pond.level, low));
+}
+
+/** Synchronous preparation for isolated banks. Streamed areas drive the
+ * generators from addGardenSliced, together with the planting. */
+export function finishBank<T>(steps: Generator<void,T>) {
+  for (;;) {
+    const part = steps.next();
+    if (part.done) return part.value;
+  }
+}
+
+export function pondBank(level: number, low: boolean, koi = false) {
+  return finishBank(pondBankSteps(level, low, koi));
+}
+
+export function dressMirrorPond(...args: Parameters<typeof dressMirrorPondSteps>) {
+  finishBank(dressMirrorPondSteps(...args));
 }

@@ -87,6 +87,19 @@ describe("look on the GPU: the shared array", () => {
     expect(slot(d, s + 2)[3]).toBe(0);
   });
 
+  it("shares the available sunlight with the distant and near scenery without touching the colour grade", () => {
+    const d = createLookData();
+    packGrade(d, SECT_LOOK.grade);
+    const g = d.slice(LOOK_SLOT.grade * 4);
+    for (const k of [0, .16, .87, 1, 1.16, -.09]) {
+      packFog(d, FOG, k);
+      expect(slot(d, 5)[2]).toBeCloseTo(Math.max(0,Math.min(1,k)));
+    }
+    packFog(d, null);
+    expect(slot(d, 5)[2]).toBe(0);
+    expect(d.slice(LOOK_SLOT.grade * 4)).toEqual(g);
+  });
+
   it("packs the frame grade so the shader's reading matches frameGradeLinear", () => {
     const greys: Vec3[] = [
       [0.02, 0.03, 0.05],

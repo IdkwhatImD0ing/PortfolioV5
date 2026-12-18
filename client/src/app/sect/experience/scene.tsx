@@ -92,6 +92,8 @@ import { drawable, setCardCoverage, setOverlayTier, type LoadedSet, type WorldCo
 import { createPipeline, type Pipeline } from "./effects";
 import { SectReflections, tapPond } from "./reflect";
 import { reflectTier } from "./reflect/plan";
+import { CourtMirror } from "./court-mirror";
+import { ForgeShadow } from "./forge-shadow";
 import { SpanTimer } from "./reflect/timer";
 import { Flames } from "./flames";
 import { Cranes, ForgeFire, FormationCore, IncenseSmoke, Petals } from "./fx";
@@ -99,8 +101,10 @@ import { createGrassDebug, Grass, type GrassDebug } from "./grass";
 import { Karst } from "./karst";
 import { makeRidges } from "./ridges";
 import { IDLE_ON, IDLE_TIME, updateIdle } from "./idle";
+import { bannerHits, bannerPickBox } from "./banner-pick";
 import { Life } from "./life";
 import { LiveLight } from "./live";
+import { ViewCull } from "./view-cull";
 import { VegShells } from "./veg";
 import { breathe } from "@/lib/sect/idle";
 import {
@@ -122,7 +126,9 @@ import { LOOK_MODE } from "./look-switch";
 import { bvhStats, buildBvhOffThread } from "./bvh-build";
 import { ensureBvh, hasBvh, imageClosed, triangleCount } from "./prepare";
 import { gpuQueue } from "./gpu-queue";
+import { primeFinishes } from "./finish-image";
 import { keepPrograms, materialsOf, primePrograms, programsReady } from "./program-prime";
+import { compileViews } from "./compile-views";
 import { cameraStill, framesToGo, glowKey, HOVER_BURST_MS, isMoving, recenterView, sceneView, wake, wakeForRecenter, wakeHover, type SectStore } from "./store";
 import type { ChunkStreamer } from "./streaming";
 import { WaterfallFx } from "./waterfall-fx";
@@ -537,7 +543,6 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
   }, [fog, meta]);
 
 
-  const ridges = useMemo(() => makeRidges(fog), [fog]);
   const cloudSea = useMemo(() => {
     const m = new Mesh(
       new CircleGeometry(8800, 96).rotateX(-Math.PI / 2),
@@ -553,6 +558,7 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
     m.name = "sect.cloudsea";
     return m;
   }, [fog, meta]);
+  const ridges = useMemo(() => makeRidges(fog, cloudSea.material, cloudSea.position.y), [fog, cloudSea]);
 
   // The look along the flight (look-now.ts: the journey's, or one look's, or today's): the sky's
   // colours, clouds and haze, the reflections' sky, the cloud sea, the moon and its halo and the
@@ -641,7 +647,10 @@ function Atmosphere({ meta, ctx, store }: { meta: SectMeta; ctx: WorldContext; s
     // The look at this frame: the journey moves it along the flight (look-now.ts).
     const now = lookNowAt(store.frame, store.camera.holds, meta);
     const fogNow = scene.fog as FogExp2 | null;
-    if (fogNow?.isFogExp2) fogNow.density = hazeScaleAt(store.frame, store.camera.holds, now.range) / now.sect.haze.densityScale;
+    if (fogNow?.isFogExp2) {
+      fogNow.density = hazeScaleAt(store.frame, store.camera.holds, now.range) / now.sect.haze.densityScale;
+      ridges.material.uniforms.uAirScale.value = fogNow.density;
+    }
     const k = look.range ? twilightAmount(store.frame, look.range[0], look.range[1]) : 0;
     if (now.version !== look.version) pushLookGpu(now, meta);
     if (now.version !== look.version || Math.abs(k - look.k) > 1e-3) {
@@ -999,7 +1008,10 @@ function World({
       // The backdrop also contains stand-ins for areas we may never see.
       // Leave it demand-loaded under the loading screen.
       if (s !== live.current.global) jobs.push(queue.uploadGeometry(s.scenes, opts));
-      const uploads = Promise.all(jobs).finally(() => {
+      const uploads = Promise.all(jobs).then((done) => {
+        // Grass only needs the atlases. Keep the set hidden through the rest of warm-up.
+        if (store.veiled && s !== live.current.global && alive(s) && done.every(Boolean)) s.uploaded = true;
+      }).finally(() => {
         uploaded = true;
       });
       // The shaders compile alongside the uploads once nothing moves on screen (the camera at rest, or
@@ -1016,23 +1028,22 @@ function World({
         // (18-40 ms). Any off-screen target gives the same key, so a 1x1 half-float one stands in
         // for the composer's. compileAsync compiles at once and only then waits for the driver, so
         // the target can go back straight after the calls.
-        const prev = gl.getRenderTarget();
-        let pending: Promise<unknown>[];
-        try {
-          if (live.current.post) {
-            warmTarget.current ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
-            gl.setRenderTarget(warmTarget.current);
+        await compileViews(s.scenes, queue.view() === "veiled", () => alive(s), root => {
+          const prev = gl.getRenderTarget();
+          try {
+            if (live.current.post) {
+              warmTarget.current ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+              gl.setRenderTarget(warmTarget.current);
+            }
+            const pending = gl.compileAsync(root, camera, scene);
+            // Protect each submitted group before yielding. Deleting a
+            // program while the driver links it can block the whole page.
+            if (s !== live.current.global) keepPrograms(gl, materialsOf([root]));
+            return pending;
+          } finally {
+            gl.setRenderTarget(prev);
           }
-          pending = s.scenes.map((root) => gl.compileAsync(root, camera, scene));
-        } finally {
-          gl.setRenderTarget(prev);
-        }
-        // Kept for the page from now (as below, once ready): a set the stream drops while its programs
-        // still link would free them, and deleting a program the driver is still linking makes the GPU
-        // process wait for that link. With no shader cache yet that froze the whole page for 0.65 to
-        // 0.8 s when the visitor scrolled past an area still arriving on a slow line.
-        if (s !== live.current.global) keepPrograms(gl, materialsOf(s.scenes));
-        await Promise.all(pending);
+        });
         if (!alive(s)) return;
         // The uploads, if they are still going.
         await uploads;
@@ -1093,6 +1104,9 @@ function World({
       // The canvas renders on demand: frames keep coming for the first shows still waiting.
       wake(store, 400);
     }
+    const dial = chunks.some(s => s.ownsInlays && (s.drawn || s.far));
+    global?.hideInlays?.(dial);
+    for (const s of chunks) s.hideInlays?.(dial);
     if (global) {
       for (const [area, meshes] of global.proxies) {
         const show = !chunks.some((s) => s.id === area && (s.drawn || s.far));
@@ -1188,7 +1202,7 @@ function Hotspots({
       for (const [id, meshes] of s.hotspotMeshes) {
         const h = ctx.hotspotMap.get(id);
         if (!h || !h.size.some((x) => x > 0)) continue;
-        out.push({ id, set: s, meshes, box: { id, center: h.center, size: h.size } });
+        out.push({ id, set: s, meshes, box: bannerPickBox({ id, center: h.center, size: h.size }) });
       }
     }
     return out;
@@ -1431,7 +1445,7 @@ function Hotspots({
     };
     /** How far along the ray the last pick's hotspot was hit (the references it holds lie there). */
     let hotDistance = Infinity;
-    const pickHotspot = (): string | null => {
+    const pickHotspot = (clicked = false): string | null => {
       const p = pointer.current;
       hotDistance = Infinity;
       // Nothing is under the pointer while a drag turns the view (no label sweeping across).
@@ -1463,9 +1477,16 @@ function Hotspots({
       for (const hit of boxHits([o.x, o.y, o.z], [d.x, d.y, d.z], boxes, 450)) {
         if (best && hit.distance > best.distance) break;
         const meshes = active.get(hit.id) ?? [];
-        const precise = meshes.filter((m) => hasBvh(m) || triangleCount(m.geometry) <= PLAIN_PICK_TRIS);
-        ray.firstHitOnly = true;
-        const hits = ray.intersectObjects(precise, false);
+        // A pond tap distinguishes open water from raised lotus pads and
+        // shoreline. Before idle BVH work the small basin floor alone would
+        // win, a metre below the water. Only pay for this on a real click.
+        const precise = clicked && hit.id === "mirror-pond"
+          ? meshes
+          : meshes.filter((m) => hasBvh(m) || triangleCount(m.geometry) <= PLAIN_PICK_TRIS);
+        const banner = hit.id.startsWith("hackathon:");
+        ray.firstHitOnly = !banner;
+        const hits = banner ? bannerHits(hit.id,precise,ray,IDLE_TIME.value,IDLE_ON.value)
+          : ray.intersectObjects(precise, false);
         ray.firstHitOnly = false;
         if (hits.length > 0) {
           if (!best || hits[0].distance < best.distance) {
@@ -1518,8 +1539,8 @@ function Hotspots({
       const d = ray.ray.direction;
       return loreUnderPointer([o.x, o.y, o.z], [d.x, d.y, d.z], loreBoxes, id ? { id, distance: hotDistance } : null, occluded);
     };
-    const pick = (): string | null => {
-      const id = pickHotspot();
+    const pick = (clicked = false): string | null => {
+      const id = pickHotspot(clicked);
       loreRef.current = pickLore(id);
       return id;
     };
@@ -1529,7 +1550,7 @@ function Hotspots({
       lastSplash.current = null;
       if (takeClick(store.look)) return;
       setFrom(e);
-      const id = pick();
+      const id = pick(true);
       // An exact surface hit was opening the reader over its own wave.
       // A second tap in place opens Still Pond, as do the bank, pads,
       // keyboard, map and the single-tap reduced-motion path.
@@ -1844,6 +1865,7 @@ function Post({
   }, [store, meta]);
   const atmos = useMemo(() => ({ rest: 0, fwd: new Vector3(), frame: Number.NaN, yaw: 0, pitch: 0 }), []);
   const shaftEpoch = useRef(-1);
+  const cull = useMemo(() => new ViewCull("flight"), []);
   useEffect(
     () => () => {
       store.report.focus = false;
@@ -1854,7 +1876,12 @@ function Post({
   useFrame((state, delta) => {
     store.report.focus = false;
     if (!pipe) {
-      state.gl.render(state.scene, state.camera);
+      cull.begin(state.scene, state.camera);
+      try {
+        state.gl.render(state.scene, state.camera);
+      } finally {
+        cull.end(state.scene);
+      }
       return;
     }
     // The look's post numbers (look-now.ts; the journey moves them along the flight), again after a rebuild.
@@ -1923,6 +1950,7 @@ function Post({
         wake(store, 600);
       }
     }
+    if (pipe.cloudShadow) pipe.cloudShadow.still = store.reducedMotion;
     if (pipe.finish) pipe.finish.still = store.reducedMotion;
     pipe.sunHaze.updateFromCamera(camera, size.width / Math.max(size.height, 1));
     gl.getDrawingBufferSize(db);
@@ -1930,7 +1958,15 @@ function Post({
     const c = camera as PerspectiveCamera;
     SOFT_DEPTH.uNear.value = c.near;
     SOFT_DEPTH.uFar.value = c.far;
-    pipe.composer.render(delta);
+    pipe.temporal?.observe(sets, meta, store.frame, store.reducedMotion, delta, db.x, db.y);
+    const shifted = pipe.temporal?.offset(db.x, db.y);
+    cull.begin(scene, camera);
+    try {
+      pipe.composer.render(delta);
+    } finally {
+      cull.end(scene);
+      if (shifted) pipe.temporal?.restore();
+    }
   }, 1);
   return null;
 }
@@ -1947,6 +1983,10 @@ function Reflections({ sets, quality, ctx, store, debug }: { sets: LoadedSet[]; 
   const scene = useThree((s) => s.scene);
   const camera = useThree((s) => s.camera);
   const tier = reflectTier(quality);
+  const court = useMemo(() => tier === "high" ? new CourtMirror() : null, [tier]);
+  useLayoutEffect(() => () => court?.dispose(), [court]);
+  const orbit = useMemo(() => new ForgeShadow(tier), [tier]);
+  useLayoutEffect(() => () => orbit.dispose(), [orbit]);
   const [refl, setRefl] = useState<SectReflections | null>(null);
   const probe = useRef<{ timer: SpanTimer | null; mode: "passes" | "frame" }>({ timer: null, mode: "passes" });
   useLayoutEffect(() => {
@@ -1963,6 +2003,7 @@ function Reflections({ sets, quality, ctx, store, debug }: { sets: LoadedSet[]; 
       r.timer = p.mode === "passes" ? timer : null;
       w.__sectReflect = {
         reflections: r,
+        orbit,
         get mode() {
           return p.mode;
         },
@@ -1984,7 +2025,7 @@ function Reflections({ sets, quality, ctx, store, debug }: { sets: LoadedSet[]; 
       setRefl((cur: SectReflections | null) => (cur === r ? null : cur));
       if ((w.__sectReflect as { reflections?: unknown } | undefined)?.reflections === r) delete w.__sectReflect;
     };
-  }, [tier, debug, gl, store]);
+  }, [tier, debug, gl, store, orbit]);
   const qualityKey = `${tier}|${quality.standIns ? "si" : ""}|${quality.lowTextures ? "lt" : ""}`;
   // The whole frame's GPU time (debug "frame" mode): from before anything draws to after the composer.
   useFrame(() => {
@@ -1995,6 +2036,8 @@ function Reflections({ sets, quality, ctx, store, debug }: { sets: LoadedSet[]; 
   // After every default-priority update (grass, idle motion, decoration) and the debug probe's
   // counter reset, before the composer (priority 1).
   useFrame((_, delta) => {
+    court?.update(gl, scene, camera as PerspectiveCamera, sets, store.frame, performance.now());
+    orbit.update(gl, sets, store.frame);
     const st = refl?.update({
       gl,
       scene,
@@ -2017,13 +2060,19 @@ function Reflections({ sets, quality, ctx, store, debug }: { sets: LoadedSet[]; 
 
 /** Low tier: no postprocessing; the overlay is drawn on top without soft edges. */
 function PlainRender({ overlay, ctx, sets }: { overlay: Scene; ctx: WorldContext; sets: LoadedSet[] }) {
+  const cull = useMemo(() => new ViewCull("flight"), []);
   useEffect(() => {
     SOFT_DEPTH.uHasDepth.value = 0;
     // The canvas is multisampled on this tier, so cards keep alpha to coverage.
     setCardCoverage(ctx, sets, true);
   }, [ctx, sets]);
   useFrame(({ gl, scene, camera }) => {
-    gl.render(scene, camera);
+    cull.begin(scene, camera);
+    try {
+      gl.render(scene, camera);
+    } finally {
+      cull.end(scene);
+    }
     const auto = gl.autoClear;
     gl.autoClear = false;
     gl.render(overlay, camera);
@@ -2425,7 +2474,9 @@ function FrameReport({ store }: { store: SectStore }) {
     r.geometries = gl.info.memory.geometries;
     r.textures = gl.info.memory.textures;
     r.programs = gl.info.programs?.length ?? 0;
-    r.gpu = gpuQueue(gl).busy();
+    const queue = gpuQueue(gl);
+    primeFinishes(queue);
+    r.gpu = queue.busy();
   }, 4.5);
   return null;
 }
