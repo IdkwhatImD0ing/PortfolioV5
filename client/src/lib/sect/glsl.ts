@@ -39,6 +39,38 @@ export function glslVec3(v: Vec3): string {
   return `vec3( ${glslFloat(v[0])}, ${glslFloat(v[1])}, ${glslFloat(v[2])} )`;
 }
 
+/**
+ * Why every pow in these shaders gets a base that cannot go below zero, and why two places test
+ * for a colour that is not a number (docs/sect/render-probe.md has the story, 2026-11-20).
+ *
+ * GLSL leaves pow( x, y ) undefined for x < 0. What the browsers make of it, measured with
+ * scripts/shader-quirks.mjs on Windows (D3D11) and on a Mac (Metal, in Chrome and in WebKit), the
+ * same on all three: with a small whole exponent written in the shader (2.0, 4.0, 5.0) the
+ * translator multiplies it out and a base of -0.0000001 does no harm; with any other exponent
+ * (1.5, a uniform) the answer is NaN, however small the base. The usual way under zero is
+ * 1.0 - dot( a, b ) for two unit vectors: where they line up the dot rounds to 1.0000001.
+ *
+ * One NaN pixel in the half-float frame is black, cloud drawn over it stays black (NaN times
+ * anything is NaN), and bloom's mip chain spreads it into a block: with NaN forced onto 7 percent
+ * of a frame's pixels, 94 percent of the screen went black. No frame has been seen to hold one.
+ * So that none does: a base is held with max, min or clamp where it is made, the fog chunk swaps a
+ * colour that is not a number for the haze's (fogChunks), and bloom's threshold drops such a texel
+ * (post/atmos.ts glowPrefilter).
+ */
+export const POW_BASE_NOTE = "a pow's base is held at or above 0, and a colour that is not a number never reaches bloom";
+
+/**
+ * GLSL: an expression that is true when `v` (a float, vec3 or vec4 expression) holds a NaN or an
+ * Inf. It reads the bits (all ones in the exponent), which a compiler cannot fold away: one set to
+ * fast maths may assume there are no NaNs and drop x != x or isnan( x ). Needs GLSL ES 3.00 (every
+ * three.js shader on WebGL 2 is).
+ */
+export function nonFiniteGlsl(v: string, components: 1 | 3 | 4): string {
+  if (components === 1) return `( ( floatBitsToUint( ${v} ) & 0x7f800000u ) == 0x7f800000u )`;
+  const t = `uvec${components}`;
+  return `any( equal( floatBitsToUint( ${v} ) & ${t}( 0x7f800000u ), ${t}( 0x7f800000u ) ) )`;
+}
+
 export interface FogConstants {
   density: number;
   baseY: number;
@@ -311,6 +343,157 @@ vec3 sectScreenAdd( vec3 l, float back ) {
 }
 `;
 
+// ---------------------------------------------------------------------------------------------
+// The look's run-time numbers (look-gpu.ts packs them; journey.ts moves them along the flight)
+
+/** vec4s in uSectLook. */
+export const LOOK_VEC4S = 17;
+
+/** Where each group of uSectLook starts (look-gpu.ts says what each vec4 holds). */
+export const LOOK_SLOT = { fog: 0, grade: 6, frame: 10 } as const;
+
+/** vec4s the frame grade takes (lookFrameGradeGlsl). */
+export const FRAME_GRADE_VEC4S = 7;
+
+/** Declares uSectLook once, whichever of the fog and the grade GLSL comes first in a shader. */
+export const LOOK_UNIFORM_GLSL = `#ifndef SECT_LOOK_UNIFORM
+#define SECT_LOOK_UNIFORM
+uniform vec4 uSectLook[ ${LOOK_VEC4S} ];
+#endif`;
+
+/**
+ * The frame grade's warm light (looks.ts warmWeight and warmKept, FrameGrade.warmKeep and
+ * warmBlue). Red's lead over blue as a share of red: none below `lead[0]`, all from `lead[1]`. The
+ * hue as (g - b) / (r - b): 0 at red, 1 at yellow, above 1 for green, below 0 for pink; all up to
+ * `hue[0]`, none from `hue[1]`. Amber (1, 0.55, 0.2) leads by 0.8 at hue 0.44, so it counts in
+ * full. Measured on the abode at 60% moon: its ochre stains on grey rock lead by 0.35 to 0.45 and
+ * stay out; its lantern-lit stair wall, deck and gate lead by 0.75 to 0.9 at hue 0.17 to 0.44;
+ * bamboo and grass sit at hue 0.8 to 2.3, the lawn round a lantern at 0.4 to 0.9. The blue cut
+ * (warmBlue) applies from hue `blueHue[0]` (none) to `blueHue[1]` (all): pink blossoms (hue
+ * about -0.1) and lacquer red (about 0) keep their blue, salmon and amber light lose it.
+ */
+export const WARM = { lead: [0.5, 0.7], hue: [0.65, 0.95], blueHue: [0, 0.15] } as const;
+
+/**
+ * GLSL: `vec4 <name>( vec3 linear, float keep, float blue )`, looks.ts warmKept: the colour warm
+ * light keeps (its blue cut by `blue`) in rgb, and its share (the warm weight times `keep`) in a.
+ */
+export function warmKeepGlsl(name: string): string {
+  const f = glslFloat;
+  return /* glsl */ `
+vec4 ${name}( vec3 c, float keep, float blue ) {
+  float lead = ( c.r - c.b ) / max( c.r, 1e-4 );
+  float hue = ( c.g - c.b ) / max( c.r - c.b, 1e-4 );
+  float w = smoothstep( ${f(WARM.lead[0])}, ${f(WARM.lead[1])}, lead ) * ( 1.0 - smoothstep( ${f(WARM.hue[0])}, ${f(WARM.hue[1])}, hue ) );
+  return vec4( c.rg, c.b * mix( 1.0, blue, smoothstep( ${f(WARM.blueHue[0])}, ${f(WARM.blueHue[1])}, hue ) ), w * keep );
+}`;
+}
+
+/**
+ * GLSL: `vec3 <name>( vec3 linear )`, the grade of the whole frame (looks.ts frameGradeLinear), its
+ * numbers in vec4s `base` to `base + 6` of the uniform array `array` (look-gpu.ts packFrame). At
+ * amount 0 it returns its input untouched.
+ */
+export function lookFrameGradeGlsl(name: string, array: string, base: number): string {
+  const u = (i: number) => `${array}[ ${base + i} ]`;
+  return /* glsl */ `
+float ${name}Curve( float v, float p, float k ) {
+  float x = clamp( v, 0.0, 1.0 );
+  return x < p ? p * pow( x / p, k ) : 1.0 - ( 1.0 - p ) * pow( ( 1.0 - x ) / ( 1.0 - p ), k );
+}
+${warmKeepGlsl(`${name}Warm`)}
+vec3 ${name}( vec3 c0 ) {
+  vec4 a = ${u(0)};
+  if ( a.x <= 0.0 ) return c0;
+  vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+  vec4 bal = ${u(1)};
+  vec4 sh = ${u(2)};
+  vec4 hi = ${u(3)};
+  vec4 lift = ${u(4)};
+  vec4 sp = ${u(5)};
+  vec4 gw = ${u(6)};
+  vec3 x0 = max( c0, 0.0 );
+  float glow = smoothstep( gw.x, gw.y, max( x0.r, max( x0.g, x0.b ) ) );
+  vec3 c = x0 * a.y * bal.rgb;
+  // The curve on each channel (a channel over 1 keeps its value): like film, the mids gain colour
+  // and the lights go toward white instead of toward a hotter hue.
+  vec3 cv = pow( min( c, 1.0 ), vec3( 0.45454545 ) );
+  vec3 cc = pow( vec3( ${name}Curve( cv.r, a.w, a.z ), ${name}Curve( cv.g, a.w, a.z ), ${name}Curve( cv.b, a.w, a.z ) ), vec3( 2.2 ) );
+  c = mix( cc, c, step( vec3( 1.0 ), c ) );
+  // The split tone and the lift, by display luminance.
+  float v2 = pow( min( dot( c, luma ), 1.0 ), 0.45454545 );
+  float ws = 1.0 - smoothstep( sp.x - sp.y, sp.x + sp.y, v2 );
+  c *= mix( vec3( 1.0 ), sh.rgb, sh.w * ws ) * mix( vec3( 1.0 ), hi.rgb, hi.w * ( 1.0 - ws ) );
+  // max: v2 is itself a pow and can come out a hair over 1 (POW_BASE_NOTE).
+  c += lift.rgb * ( lift.w * pow( max( 1.0 - v2, 0.0 ), 4.0 ) );
+  float red = smoothstep( 0.45, 0.7, ( c.r - max( c.g, c.b ) ) / max( c.r, 1e-4 ) );
+  float sat = mix( bal.w, sp.z, red );
+  float lc = dot( c, luma );
+  c = max( vec3( lc ) + ( c - vec3( lc ) ) * sat, 0.0 );
+  // Warm light keeps its own colour and brightness (gw.z: warmKeep), amber's blue cut (gw.w: warmBlue).
+  vec4 wk = ${name}Warm( x0, gw.z, gw.w );
+  c = mix( c, wk.rgb, wk.a );
+  float k = min( a.x, 1.0 );
+  vec3 graded = mix( x0, c, k );
+  // The glows' gain fades with the amount too, so a grade fading in (the journey leaving today's
+  // dusk) does not jump the glows to the full gain at the first step.
+  return mix( graded, x0 * mix( 1.0, sp.w, k ), glow );
+}
+`;
+}
+
+/**
+ * The frame grade for shaders that draw straight to the screen (the Low tier has no post pass to
+ * grade the frame): `vec3 sectLookGrade( vec3 linear )`, from uSectLook's frame group.
+ */
+const LOOK_GRADE_FUNCTIONS = `
+#ifndef SECT_LOOK_GRADE
+#define SECT_LOOK_GRADE
+${LOOK_UNIFORM_GLSL}
+${lookFrameGradeGlsl("sectLookGrade", "uSectLook", LOOK_SLOT.frame)}
+#endif
+`;
+
+/**
+ * sectLookGrade for a fragment shader that has no fog library (the cloud puffs and the mist work
+ * their haze out in the vertex shader). Safe beside the fog library: it is built in once.
+ */
+export const SCREEN_GRADE_PARS = LOOK_GRADE_FUNCTIONS;
+
+/**
+ * In a shader with fogLibrary, before `#include <colorspace_fragment>`: on the sRGB screen (the Low
+ * tier) the colour takes the look's frame grade there, as the post pass grades the frame on High
+ * and Mid. Into the composer's buffer it does nothing (the test is a constant the compiler folds).
+ */
+export const SCREEN_GRADE_GLSL =
+  "  if ( linearToOutputTexel( vec4( 0.5 ) ).r > 0.6 ) gl_FragColor.rgb = sectLookGrade( gl_FragColor.rgb );";
+
+/**
+ * The haze's #defines that the look can move at run time: each reads uSectLook's fog group while
+ * its switch is on, else the number the shader was built with.
+ */
+function fogLookDefines(c: FogConstants): string[] {
+  const on = "( uSectLook[ 0 ].w > 0.5 )";
+  const v3 = (slot: number, v: Vec3) => `( ${on} ? uSectLook[ ${slot} ].rgb : ${glslVec3(v)} )`;
+  const f = (slot: number, comp: string, v: number, wrap = (x: string) => x) => `( ${on} ? ${wrap(`uSectLook[ ${slot} ].${comp}`)} : ${glslFloat(v)} )`;
+  return [
+    LOOK_UNIFORM_GLSL,
+    `#define SECT_FOG_DENSITY ${f(5, "y", c.density)}`,
+    `#define SECT_SUN_FOG ${v3(0, c.sunFogColor)}`,
+    `#define SECT_CLOUD_FOG ${v3(1, c.cloudColor)}`,
+    `#define SECT_SKY_HAZE ${f(5, "x", c.skyHaze)}`,
+    `#define SECT_EXTINCTION ${v3(2, c.extinction)}`,
+    `#define SECT_COOL_TINT ${v3(3, c.coolTint)}`,
+    `#define SECT_COOL_MIX ${f(1, "w", c.coolMix)}`,
+    `#define SECT_DESATURATE ${f(2, "w", c.desaturate)}`,
+    `#define SECT_AERIAL_DEPTH ${f(3, "w", Math.max(c.aerialDepth, 1e-3), (x) => `max( ${x}, 1e-3 )`)}`,
+    `#define SECT_HAZE_CLEAR ${f(4, "x", Math.max(c.hazeClear, 0), (x) => `max( ${x}, 0.0 )`)}`,
+    `#define SECT_MIST_DENSITY ${f(4, "y", c.mistDensity)}`,
+    `#define SECT_MIST_FALLOFF ${f(4, "z", Math.max(c.mistFalloff, 1), (x) => `max( ${x}, 1.0 )`)}`,
+    `#define SECT_MIST_START ${f(4, "w", c.mistStart)}`,
+  ];
+}
+
 const FOG_FUNCTIONS = /* glsl */ `
 float sectExpIntegral( float k, float t ) {
   if ( abs( k ) < 1e-5 ) return t;
@@ -350,7 +533,12 @@ float sectHazeDepth( float y0, float dy, float t ) {
 float sectCloudDepth( float y0, float dy, float t ) {
   float b = 1.0 / SECT_CLOUD_SCALE;
   float od = SECT_CLOUD_DENSITY * exp( clamp( - ( y0 - SECT_CLOUD_TOP ) * b, - 80.0, 80.0 ) ) * sectExpIntegral( dy * b, t );
-  return min( od, 80.0 );
+  // Between the low rocks the main body of stratus sits around -24 m.
+  // Keep the film's original envelope near the steps, and in the deep
+  // distance where the sea meets the horizon. At intermediate ranges a
+  // second bright sheet at y=0 used to turn shaded islets into holes.
+  float basin = smoothstep(123.,351.,t)*(1.-smoothstep(1510.,2590.,t));
+  return min( od*mix(1.,.095,basin), 80.0 );
 }
 // Haze colour along rd; cool (0..1) scales the cooling away from the sun.
 vec3 sectHazeColorCool( vec3 base, vec3 rd, float cool ) {
@@ -366,20 +554,50 @@ vec3 sectHazeColorCool( vec3 base, vec3 rd, float cool ) {
 vec3 sectHazeColor( vec3 base, vec3 rd ) {
   return sectHazeColorCool( base, rd, 1.0 );
 }
+// Below the skyline, only diffuse skylight reaches the air sheltered by
+// the mountain. The western light reaches across the intervening valleys
+// and catches the low layer of water droplets. Use a common source term
+// for the surveyed scenery, islets, trees and the three outer ranges.
+float sectBacklight(vec3 rd) {
+  // Above the watershed the incident light sees less mountain and
+  // more open sky. Under an overcast horizon the same shadow has much
+  // lower contrast. Use the spectral separation of key and sky as the
+  // measure of direct light throughout the changing time of day.
+  float clear = smoothstep(.06,.42,SECT_SUN_FOG.r - SECT_SUN_FOG.b);
+  float shoulder = smoothstep(.116,.323,rd.y);
+  float scatter = smoothstep(.52,.974,dot(rd,SECT_SUN_DIR));
+  return uSectLook[5].z * mix(.40,1.,clear) * scatter * (1.-.71*shoulder);
+}
+vec3 sectValleyAir(vec3 openAir, vec3 base, float y, float range, float facing) {
+  float spill = smoothstep(1220.,3340.,range);
+  float basin = 1.-smoothstep(-29.,122.,y);
+  vec3 ambient = base * vec3(.164,.255,.404);
+  float lit = mix(.019+.224*spill, .97, basin*basin);
+  return mix(openAir, mix(ambient,openAir,lit), facing);
+}
 // A linear surface colour seen through optical depth od of haze along rd. The aerial shifts come in
 // with depth (far: 0 at hand, 1 once the haze is thick), so the scenery at hand keeps the plain warm
 // veil while far ridges go bluer and paler: each channel fades at its own rate, the haze cools away
 // from the sun, and what still shows loses colour toward the haze's hue.
-vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od ) {
+vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od, float y, float range ) {
   float far = 1.0 - exp( - od / SECT_AERIAL_DEPTH );
   vec3 h = sectHazeColorCool( base, rd, far );
+  // A low island and the hillside behind it share the same air column.
+  // The warmer, multiply scattered light collects around the cloud top.
+  float basin = smoothstep(123.,351.,range) * (1.-smoothstep(1490.,2460.,range));
+  float sheltered = basin * (1.-smoothstep(31.,120.,y)) * smoothstep(-46.,-3.,y);
+  sheltered *= 1.-.49*smoothstep(618.,1440.,range);
+  h = sectValleyAir(h,base,y+52.*sheltered,range,sectBacklight(rd)*smoothstep(71.,196.,range));
   vec3 tr = exp( - od * mix( vec3( 1.0 ), SECT_EXTINCTION, far ) );
   float g = SECT_DESATURATE * ( 1.0 - tr.g );
   col = mix( col, h * ( dot( col, SECT_LUMA ) / max( dot( h, SECT_LUMA ), 1e-4 ) ), g );
   return col * tr + h * ( 1.0 - tr );
 }
+vec3 sectAerial( vec3 col, vec3 base, vec3 rd, float od ) {
+  return sectAerial(col,base,rd,od,0.,0.);
+}
 ${DITHER_GLSL}
-${SCREEN_CLIP_GLSL}
+${SCREEN_CLIP_GLSL}${LOOK_GRADE_FUNCTIONS}
 // An sRGB-encoded colour plus SECT_DITHER 8-bit steps of noise at pixel p (gl_FragCoord.xy): for
 // shaders drawing straight to the screen (the low tier has no post pass to dither the frame).
 vec3 sectDitherEncoded( vec3 c, vec2 p ) {
@@ -387,36 +605,29 @@ vec3 sectDitherEncoded( vec3 c, vec2 p ) {
 }
 `;
 
-/** #defines shared by the fog chunks and the sky shader. */
+/**
+ * #defines shared by the fog chunks and the sky shader. The ones a look can move at run time read
+ * uSectLook while its fog switch is on (fogLookDefines), else these constants.
+ */
 export function fogDefines(c: FogConstants): string {
   return [
-    `#define SECT_FOG_DENSITY ${glslFloat(c.density)}`,
+    ...fogLookDefines(c),
     `#define SECT_FOG_BASE_Y ${glslFloat(c.baseY)}`,
     `#define SECT_FOG_FALLOFF ${glslFloat(c.falloff)}`,
     `#define SECT_CLOUD_TOP ${glslFloat(c.cloudTop)}`,
     `#define SECT_CLOUD_SCALE ${glslFloat(c.cloudScale)}`,
     `#define SECT_CLOUD_DENSITY ${glslFloat(c.cloudDensity)}`,
     `#define SECT_SUN_DIR ${glslVec3(c.sunDir)}`,
-    `#define SECT_SUN_FOG ${glslVec3(c.sunFogColor)}`,
     `#define SECT_SUN_FOG_MIX ${glslFloat(c.sunFogMix)}`,
-    `#define SECT_CLOUD_FOG ${glslVec3(c.cloudColor)}`,
-    `#define SECT_SKY_HAZE ${glslFloat(c.skyHaze)}`,
     `#define SECT_LUMA ${glslVec3(LUMA)}`,
-    `#define SECT_EXTINCTION ${glslVec3(c.extinction)}`,
-    `#define SECT_COOL_TINT ${glslVec3(c.coolTint)}`,
-    `#define SECT_COOL_MIX ${glslFloat(c.coolMix)}`,
-    `#define SECT_DESATURATE ${glslFloat(c.desaturate)}`,
-    `#define SECT_AERIAL_DEPTH ${glslFloat(Math.max(c.aerialDepth, 1e-3))}`,
-    `#define SECT_HAZE_CLEAR ${glslFloat(Math.max(c.hazeClear, 0))}`,
     // The per-stop haze multiplier: three's fogDensity uniform in the materials three fogs (the fog
     // chunk defines it first; scene.tsx sets the scene's FogExp2 density every frame), 1 in the
     // custom shaders (the sky dome, the cloud sea and the puffs keep the film's haze).
     "#ifndef SECT_HAZE_SCALE\n#define SECT_HAZE_SCALE 1.0\n#endif",
+    // The mist's code is built in when the shader's own mist is on (today's is), so the run-time
+    // density can move it.
     c.mistDensity > 0 ? "#define SECT_MIST" : "",
-    `#define SECT_MIST_DENSITY ${glslFloat(c.mistDensity)}`,
     `#define SECT_MIST_BASE_Y ${glslFloat(c.mistBaseY)}`,
-    `#define SECT_MIST_FALLOFF ${glslFloat(Math.max(c.mistFalloff, 1))}`,
-    `#define SECT_MIST_START ${glslFloat(c.mistStart)}`,
     `#define SECT_DITHER ${glslFloat(c.dither)}`,
   ]
     .filter((l) => l.length > 0)
@@ -510,8 +721,13 @@ ${FOG_FUNCTIONS}
     vec3 sectBase = sectEncoded ? sectSrgbDecode( fogColor ) : fogColor;
   #endif
   sectC = mix( sectC, SECT_CLOUD_FOG, 1.0 - exp( - sectCloudDepth( cameraPosition.y, sectRd.y, sectT ) ) );
-  sectC = sectAerial( sectC, sectBase, sectRd, sectHazeDepth( cameraPosition.y, sectRd.y, sectT ) );
-  gl_FragColor.rgb = sectEncoded ? sectDitherEncoded( sectSrgbEncode( sectScreenClip( sectC ) ), gl_FragCoord.xy ) : sectC;
+  sectC = sectAerial( sectC, sectBase, sectRd, sectHazeDepth( cameraPosition.y, sectRd.y, sectT ), vFogWorldPos.y, sectT );
+  // A colour that is not a number would be a black pixel no cloud can cover, and bloom would spread
+  // it into a block (POW_BASE_NOTE): it takes the haze's colour, the least wrong one there is.
+  if ( ${nonFiniteGlsl("sectC", 3)} ) sectC = sectBase;
+  // Straight to the screen (the Low tier) the look's frame grade goes on here, before the clip, as
+  // the post pass grades the frame on High and Mid (none at amount 0: today's dusk).
+  gl_FragColor.rgb = sectEncoded ? sectDitherEncoded( sectSrgbEncode( sectScreenClip( sectLookGrade( sectC ) ) ), gl_FragCoord.xy ) : sectC;
 #endif
 `,
   };

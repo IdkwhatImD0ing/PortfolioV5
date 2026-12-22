@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { BoxGeometry, BufferAttribute, type BufferGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, SphereGeometry, Texture } from "three";
+import {
+  BoxGeometry, BufferAttribute, BufferGeometry, Group, InstancedMesh, InterleavedBuffer, InterleavedBufferAttribute,
+  Matrix4, Mesh, MeshBasicMaterial, type Object3D, SphereGeometry, Texture, Vector2, Vector3,
+} from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { boundsSliced, disposeObjects, imageClosed, mergeSliced, prepareScene, prepareSceneSliced, type PrepareOptions } from "./prepare";
+import { boundsSliced, disposeObjects, imageClosed, isFarSetMesh, mergeSliced, PREPARE_SLICE_MS, prepareScene, prepareSceneSliced, proxyOf, sliceBudget, type PrepareOptions } from "./prepare";
+import { farCardMeshes, setCardFarCut } from "./veg-mesh";
 
 /** A stand-in-like scene: rows of small static meshes sharing two materials (they merge per cell). */
 function scene(): Object3D {
@@ -61,6 +65,49 @@ describe("prepareSceneSliced", () => {
       pause: async () => ac.abort(new Error("cancelled")),
     });
     await expect(p).rejects.toThrow("cancelled");
+  });
+
+  it("asks a budget function at every slice (bigger slices while the scene is covered), same result", async () => {
+    const whole = scene();
+    const one = prepareScene(whole, options());
+    let t = 0;
+    let asked = 0;
+    let pauses = 0;
+    let budget = 2;
+    const r = await prepareSceneSliced(scene(), options(), {
+      budgetMs: () => {
+        asked++;
+        return budget;
+      },
+      now: () => (t += 1),
+      pause: async () => {
+        pauses++;
+        // The loading screen comes up: the slices that follow are ten times longer.
+        budget = 20;
+      },
+    });
+    expect(asked).toBe(pauses + 1);
+    expect(r.mergedInto).toBe(one.mergedInto);
+    // Fewer pauses than with 2 ms slices throughout (the first test's clock gives over 20).
+    let t2 = 0;
+    let pauses2 = 0;
+    await prepareSceneSliced(scene(), options(), { budgetMs: 2, now: () => (t2 += 1), pause: async () => void pauses2++ });
+    expect(pauses).toBeLessThan(pauses2 / 3);
+  });
+});
+
+describe("sliceBudget", () => {
+  it("takes a number, a function, or nothing (PREPARE_SLICE_MS), and never a bad value", () => {
+    expect(sliceBudget(undefined)()).toBe(PREPARE_SLICE_MS);
+    expect(sliceBudget(12)()).toBe(12);
+    expect(sliceBudget(() => 24)()).toBe(24);
+    expect(sliceBudget(() => Number.NaN)()).toBe(PREPARE_SLICE_MS);
+    expect(sliceBudget(-1)()).toBe(PREPARE_SLICE_MS);
+    expect(
+      sliceBudget(() => {
+        throw new Error("no store");
+      })(),
+    ).toBe(PREPARE_SLICE_MS);
   });
 });
 
@@ -172,6 +219,51 @@ describe("sliced merge and bounds", () => {
   });
 });
 
+describe("packed near-tree cells", () => {
+  // Same layout as a meshopt tree primitive. One copy is mirrored and both belong to the same cell.
+  function cell(name: string, floats: boolean, extra = false) {
+    const geom = new BufferGeometry();
+    const xyz = new InterleavedBuffer(Int16Array.of(-32768, 0, 4, 99, 15, 22, -30799, 99, 10, 32767, 1024, 99), 4);
+    geom.setAttribute("position", new InterleavedBufferAttribute(xyz, 3, 0, true));
+    geom.setAttribute("uv", new BufferAttribute(Uint16Array.of(0, 1, 65535, 0, 21192, 2345), 2, true));
+    const second = floats ? Float32Array.of(-0.01, 1, 1.03, 0.4, 1.2, 0) : Uint16Array.of(0, 0, 41101, 1, 0, 65535);
+    geom.setAttribute("uv1", new BufferAttribute(second, 2, !floats));
+    if (extra) geom.setAttribute("normal", new BufferAttribute(new Float32Array(9).fill(1), 3));
+    geom.setIndex([0, 1, 2]);
+    const mesh = new InstancedMesh(geom, new MeshBasicMaterial({ name }), 2);
+    mesh.setMatrixAt(0, new Matrix4().makeRotationY(0.41).setPosition(4, 8, 2));
+    mesh.setMatrixAt(1, new Matrix4().makeScale(-1, 2, 0.5).setPosition(4, 8, 3));
+    const root = new Group().add(mesh);
+    const result = prepareScene(root, { ...options(), cellKey: () => "cell" });
+    expect(result.mergedInto).toBe(1);
+    return (root.getObjectByName(`merged.${name}`) as Mesh).geometry;
+  }
+
+  it.each([true, false])("keeps every used value of the general merge, including the cut-out UVs (float %s)", (floats) => {
+    const general = cell("baked.reference", floats);
+    const packed = cell("trees.needle.gate", floats);
+    expect(packed.attributes.position.array).toEqual(general.attributes.position.array);
+    expect(packed.index!.array).toEqual(Uint16Array.of(0, 1, 2, 3, 5, 4));
+    expect(packed.boundingBox).toEqual(general.boundingBox);
+    expect(packed.boundingSphere).toEqual(general.boundingSphere);
+    for (const name of ["uv", "uv1"]) {
+      const uv = packed.attributes[name];
+      const decoded = Float32Array.from(uv.array, (x) => uv.normalized ? x / 65535 : x);
+      expect(decoded).toEqual(general.attributes[name].array);
+      expect(uv.array).toBeInstanceOf(name === "uv1" && floats ? Float32Array : Uint16Array);
+    }
+  });
+
+  it("omits the unused second UVs on opaque trunks and falls back for an unfamiliar layout", () => {
+    const trunk = cell("trees.mesh.gate", false);
+    expect(trunk.attributes.uv1).toBeUndefined();
+    expect(trunk.attributes.uv.array).toBeInstanceOf(Uint16Array);
+    const other = cell("trees.mesh.gate", false, true);
+    expect(other.attributes.normal.count).toBe(6);
+    expect(other.attributes.uv1.array).toBeInstanceOf(Float32Array);
+  });
+});
+
 /** A decoded image as the browser hands it over: close() frees it. */
 class FakeBitmap {
   width = 64;
@@ -217,5 +309,63 @@ describe("imageClosed (a texture three must not upload again)", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("the backdrop's far set", () => {
+  const under = (parent: string, name: string): Object3D => {
+    const g = new Group();
+    g.name = parent;
+    const m = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    m.name = name;
+    g.add(m);
+    return m;
+  };
+
+  it("knows a far-set mesh by its name, with or without the dots the loader strips", () => {
+    expect(isFarSetMesh(under("backdropfar", "farc0"))).toBe(true);
+    expect(isFarSetMesh(under("backdrop.far", "far.c12"))).toBe(true);
+    expect(isFarSetMesh(under("backdropfar", "farglow"))).toBe(false);
+    expect(isFarSetMesh(under("proxyabode", "proxyabodec0"))).toBe(false);
+    expect(isFarSetMesh(under("sect.gate", "farc0"))).toBe(false);
+  });
+});
+
+describe("the backdrop's stand-in trees", () => {
+  // backdrop_trees.glb.gz: the far trees and every area's stand-in trees are meshes of ONE card material.
+  const build = (proxyFirst: boolean) => {
+    const root = new Group();
+    const cards = new MeshBasicMaterial({ name: "trees.cards.backdrop", map: new Texture(), alphaTest: 0.5 });
+    const far = new Mesh(new BoxGeometry(1, 1, 1), cards);
+    const standIn = new Group();
+    standIn.userData = { proxyOf: "steles" };
+    standIn.add(new Mesh(new BoxGeometry(1, 1, 1), cards));
+    if (proxyFirst) root.add(standIn, far);
+    else root.add(far, standIn);
+    const result = prepareScene(root, { ...options(), cards: { alphaToCoverage: false, sunDir: new Vector3(0, 1, 0) } });
+    const mats = { far: [] as MeshBasicMaterial[], standIn: [] as MeshBasicMaterial[] };
+    root.traverse((o) => {
+      const m = o as Mesh;
+      if (m.isMesh) (proxyOf(m) === null ? mats.far : mats.standIn).push(m.material as MeshBasicMaterial);
+    });
+    return { root, result, ...mats };
+  };
+  const cut = (m: MeshBasicMaterial) => (m.userData.sectCardFar as { value: Vector2 }).value.toArray();
+
+  it.each([true, false])("keep their cards when the crown shells cut the far trees' (stand-in first: %s)", (proxyFirst) => {
+    const { root, result, far, standIn } = build(proxyFirst);
+    expect(far).toHaveLength(1);
+    expect(standIn).toHaveLength(1);
+    // Their own material, still a tree card's (same name, same program, switched with the other cards).
+    expect(standIn[0]).not.toBe(far[0]);
+    expect(standIn[0].name).toBe("trees.cards.backdrop");
+    expect(standIn[0].customProgramCacheKey()).toBe(far[0].customProgramCacheKey());
+    expect(result.cardMaterials).toEqual(expect.arrayContaining([far[0], standIn[0]]));
+    // What veg.tsx does once the backdrop's shells are in: only the far trees' cards are cut.
+    const hidden = farCardMeshes([root], new Map());
+    expect(hidden.map((m) => m.material)).toEqual([far[0]]);
+    setCardFarCut(hidden, 150, 230);
+    expect(cut(far[0])).toEqual([150, 230]);
+    expect(cut(standIn[0])).toEqual([0, 0]);
   });
 });

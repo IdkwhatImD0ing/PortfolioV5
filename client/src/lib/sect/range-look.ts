@@ -14,6 +14,7 @@
  * - haze deepens per stop, with a clear zone round the camera (`haze`; lib/sect/glsl.ts applies it);
  * - sunlit rock is paler and greyer, with dark water streaks (`rock`);
  * - far lawns read as canopy (`ground`);
+ * - the ground the bake left unlit under the forests reads as undergrowth in shade (`floor`, 2026-11-20);
  * - mist puffs lie flatter and stretch along the wind, so they read as layers (`mist`).
  *
  * "The range" is everything farther than an area's footprint + `areas.pad` metres from its anchor
@@ -28,6 +29,25 @@ import type { CloudPuff, Hold, Vec3 } from "./types";
 
 /** Most areas the shaders' list holds (meta.json has eleven); the rest of the slots stay empty. */
 export const RANGE_MAX_AREAS = 16;
+
+/**
+ * The haze per stop as the page has it (RANGE_LOOK.haze.holds starts as a copy). A look scales
+ * these (looks.ts hazeHolds): this copy is never written, so a hot reload of the looks after one was
+ * written into RANGE_LOOK does not scale it a second time.
+ */
+export const RANGE_HAZE_HOLDS: Readonly<Record<string, number>> = Object.freeze({
+  gate: 1.6,
+  mirror: 1.8,
+  forge: 2.0,
+  arena: 2.2,
+  mission: 2.4,
+  library: 2.7,
+  steles: 3.0,
+  scroll: 3.2,
+  formation: 3.4,
+  abode: 3.8,
+  summit: 4.2,
+});
 
 export const RANGE_LOOK = {
   areas: {
@@ -76,19 +96,7 @@ export const RANGE_LOOK = {
    * the anchor's height). The haze leaves the first look.ts haze.clear metres clear.
    */
   haze: {
-    holds: {
-      gate: 1.6,
-      mirror: 1.8,
-      forge: 2.0,
-      arena: 2.2,
-      mission: 2.4,
-      library: 2.7,
-      steles: 3.0,
-      scroll: 3.2,
-      formation: 3.4,
-      abode: 3.8,
-      summit: 4.2,
-    } as Record<string, number>,
+    holds: { ...RANGE_HAZE_HOLDS } as Record<string, number>,
     clear: 80,
   },
   /**
@@ -122,7 +130,7 @@ export const RANGE_LOOK = {
    * (nature_canopy_mass, a ground class) and the lawns past the near forest read canopy green, not olive grey.
    */
   ground: {
-    tame: { tame: 0.5, near: 50, far: 100 },
+    tame: { tame: 0.15, near: 50, far: 100 },
     near: 90,
     far: 180,
     amount: 0.75,
@@ -131,6 +139,20 @@ export const RANGE_LOOK = {
     lumpM: 7,
     lump: [0.7, 1.25] as const,
   },
+  /**
+   * The forest floor (2026-11-20). The bake leaves the ground under the range's forests unlit, because
+   * the trees stand over it: its texels are under 0.002 (linear luminance), where a lawn in a hall's
+   * or a tree's shadow is 0.01 to 0.04. Where the trees are cards that stand apart (Medium, Low, and
+   * High once the ladder has taken the crown shells off) it showed as near-black gaps between the
+   * crowns. So a range ground texel under `dark[0]` (none of it from `dark[1]`) becomes undergrowth
+   * in shade before the grade: `color`'s hue at luminance `value` (linear). The grade and the
+   * ground's layers then treat it like any shaded lawn. Ground only (dark rock is another class),
+   * and on the range only: the stops keep their bake. `value` 0.05 puts the floor at the middle of
+   * the crowns around it on screen; 0.02 hardly moved it (the grade's contrast) and 0.08 read as a
+   * lawn under the trees. The grass's roots there take the same texel (floorLift). See
+   * docs/sect/forest-floor.md.
+   */
+  floor: { dark: [0.002, 0.006] as const, color: "#4d6b35", value: 0.05 },
   /**
    * Mist as layers (the page's copy of clouds.json; the Blender file is unchanged): each puff's height
    * x `flat`, its extent along the wind (`wind`, three x and z) x `stretch` and across it x `across`
@@ -148,6 +170,29 @@ export const RANGE_LOOK = {
     keep: { xz: [330.08, -992.67] as const, radius: 60, aboveY: 270 },
     openingFrames: 60,
     openingM: 60,
+  },
+  /**
+   * Ice-Fire Island's steam rises (2026-11-15; the owner: "The ice fire mountain smoke doesnt
+   * animate"). The steam is the small puffs of the mist's `keep` zone (isSteamPuff): bounding radius
+   * at most `maxRadius` metres (the plume's are 1.2-4.9 m; the zone also holds three untagged banks
+   * 32-37 m across, kept as they were and left still). Each one is drawn as two copies half a loop
+   * apart that climb through its place in the shader (steam.ts steamLoop), each fading in at the
+   * bottom and out at the top while the other takes its share, so the place is never empty:
+   * - speed: metres a second it climbs (its copies, and the world noise inside the steam sprites);
+   * - span: its loop's length, as a multiple of its vertical half-extent, held to `spanM` metres
+   *   (short: a copy never strays far from its place, so the plume keeps its shape);
+   * - grow: its size from the bottom of the loop to the top (multiplies the semi-axes);
+   * - drift: metres downwind (along `mist.wind`) per metre risen;
+   * - churn: sprite heights a second the sprite's own noise moves down it, so its wisps climb.
+   */
+  steam: {
+    maxRadius: 8,
+    speed: 1.3,
+    span: 1.4,
+    spanM: [2, 7] as const,
+    grow: [0.92, 1.12] as const,
+    drift: 0.2,
+    churn: 0.12,
   },
   /**
    * What is built (stairs, bridges, piers, terraces, shrines, halls) keeps its stone: the stairways'
@@ -175,6 +220,11 @@ export interface BuiltGrid {
   nz: number;
   marks: Uint8Array;
   mask: Uint8Array;
+  /**
+   * The cells markBuiltTriangles has marked since the last growBuilt, [i0, j0, i1, j1] inclusive,
+   * or null for none. Left out (a grid made by hand), growBuilt grows the whole grid.
+   */
+  dirty?: [number, number, number, number] | null;
 }
 
 /** An empty built grid over the areas' anchors +- marginM (a 1-cell grid at the origin with no areas). */
@@ -186,7 +236,7 @@ export function createBuiltGrid(areas: readonly RangeArea[], look: RangeLook = R
   const z0 = (zs.length ? Math.min(...zs) : 0) - b.marginM;
   const nx = xs.length ? Math.ceil((Math.max(...xs) + b.marginM - x0) / b.cellM) : 1;
   const nz = zs.length ? Math.ceil((Math.max(...zs) + b.marginM - z0) / b.cellM) : 1;
-  return { x0, z0, cell: b.cellM, nx, nz, marks: new Uint8Array(nx * nz), mask: new Uint8Array(nx * nz) };
+  return { x0, z0, cell: b.cellM, nx, nz, marks: new Uint8Array(nx * nz), mask: new Uint8Array(nx * nz), dirty: null };
 }
 
 /**
@@ -246,30 +296,56 @@ export function markBuiltTriangles(
     const j1 = Math.min(Math.floor((Math.max(p[2], p[5], p[8]) - grid.z0) / grid.cell), grid.nz - 1);
     if (i0 > i1 || j0 > j1) continue;
     for (let j = j0; j <= j1; j++) grid.marks.fill(1, j * grid.nx + i0, j * grid.nx + i1 + 1);
+    const d = grid.dirty;
+    if (d) {
+      if (i0 < d[0]) d[0] = i0;
+      if (j0 < d[1]) d[1] = j0;
+      if (i1 > d[2]) d[2] = i1;
+      if (j1 > d[3]) d[3] = j1;
+    } else if (d === null) {
+      grid.dirty = [i0, j0, i1, j1];
+    }
     marked++;
   }
   return marked;
 }
 
-/** Grows the marks by `grow` cells into the mask (255 = built), a square max filter. */
+/**
+ * Grows the marks by `grow` cells into the mask (255 = built), a square max filter. Marks only ever
+ * get added (markBuiltTriangles), so only the cells within `grow` of the ones marked since the last
+ * call (`dirty`) can change: only those are worked out again, from the marks around them, which
+ * gives the mask a whole-grid pass would (an area's set touches a few thousand of the grid's
+ * 360 000 cells; the whole grid took 5-10 ms a set, mid-flight). Without `dirty`, the whole grid.
+ */
 export function growBuilt(grid: BuiltGrid, look: RangeLook = RANGE_LOOK): void {
   const { nx, nz, marks, mask } = grid;
   const r = look.built.grow;
-  const rows = new Uint8Array(nx * nz);
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
+  const d = grid.dirty;
+  if (d === null) return;
+  // The mask's cells to work out, and the rows of the first pass they read.
+  const i0 = d ? Math.max(d[0] - r, 0) : 0;
+  const i1 = d ? Math.min(d[2] + r, nx - 1) : nx - 1;
+  const j0 = d ? Math.max(d[1] - r, 0) : 0;
+  const j1 = d ? Math.min(d[3] + r, nz - 1) : nz - 1;
+  const rj0 = Math.max(j0 - r, 0);
+  const rj1 = Math.min(j1 + r, nz - 1);
+  const w = i1 - i0 + 1;
+  const rows = new Uint8Array(w * (rj1 - rj0 + 1));
+  for (let j = rj0; j <= rj1; j++) {
+    for (let i = i0; i <= i1; i++) {
       let v = 0;
-      for (let d = Math.max(i - r, 0); d <= Math.min(i + r, nx - 1) && !v; d++) v = marks[j * nx + d];
-      rows[j * nx + i] = v;
+      for (let c = Math.max(i - r, 0); c <= Math.min(i + r, nx - 1) && !v; c++) v = marks[j * nx + c];
+      rows[(j - rj0) * w + (i - i0)] = v;
     }
   }
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
       let v = 0;
-      for (let d = Math.max(j - r, 0); d <= Math.min(j + r, nz - 1) && !v; d++) v = rows[d * nx + i];
+      for (let c = Math.max(j - r, 0); c <= Math.min(j + r, nz - 1) && !v; c++) v = rows[(c - rj0) * w + (i - i0)];
       mask[j * nx + i] = v ? 255 : 0;
     }
   }
+  if (d) grid.dirty = null;
 }
 
 /** The mask under world (x, z), 0..1 (nearest cell; the shader filters between cells). 0 outside the grid. */
@@ -316,8 +392,13 @@ export function packRangeAreas(areas: readonly RangeArea[], look: RangeLook = RA
 
 /** 1 on the range, 0 within an area's footprint + pad, smooth over `fade` metres. Mirrors sectRangeW. */
 export function rangeWeight(p: Vec3, areas: readonly RangeArea[], look: RangeLook = RANGE_LOOK): number {
+  return packedRangeWeight(p, packRangeAreas(areas, look), look);
+}
+
+/** rangeWeight over areas already packed (packRangeAreas). */
+function packedRangeWeight(p: Vec3, packed: readonly (readonly [number, number, number, number])[], look: RangeLook): number {
   let w = 1;
-  for (const [x, y, z, r] of packRangeAreas(areas, look)) {
+  for (const [x, y, z, r] of packed) {
     if (r <= 0) continue;
     w = Math.min(w, smoothstep(r, r + look.areas.fade, Math.hypot(p[0] - x, p[1] - y, p[2] - z)));
   }
@@ -440,6 +521,40 @@ export function groundRangeLinear(t: Vec3, w: number, dist: number, look: RangeL
   return gradeLinearWith(t, grade, grade.greenTame + (g.tame - grade.greenTame) * k, unitTint(grade.shadowTint), grade.splitShadow ?? grade.split);
 }
 
+/** The forest floor's texel (linear, before the grade): floor.color's hue at luminance floor.value. */
+export function floorTexel(look: RangeLook = RANGE_LOOK): Vec3 {
+  return unitTint(look.floor.color).map((v) => v * look.floor.value) as Vec3;
+}
+
+/** How unlit a ground texel `t` (linear, before the grade) is: 1 under floor.dark[0], 0 from floor.dark[1]. */
+export function floorWeight(t: Vec3, look: RangeLook = RANGE_LOOK): number {
+  return 1 - smoothstep(look.floor.dark[0], look.floor.dark[1], luma(t));
+}
+
+/**
+ * A ground texel `t` with the forest floor in, at range weight w: the first of groundGradeStatements'
+ * twin. `amount` is the page's switch (uSectFloor.a: 1, or 0 with ?floor=0).
+ */
+export function floorLinear(t: Vec3, w: number, amount = 1, look: RangeLook = RANGE_LOOK): Vec3 {
+  return mixv(t, floorTexel(look), floorWeight(t, look) * w * amount);
+}
+
+/**
+ * The forest floor for what stands on the ground (the grass's roots, grass.ts liftRootSteps): the
+ * texel the ground's shader draws at world point `p` from the baked texel `t`, and the luminance
+ * `under` which a texel can change at all. The areas are packed once.
+ */
+export function floorLift(areas: readonly RangeArea[], look: RangeLook = RANGE_LOOK): { under: number; lift: (t: Vec3, p: Vec3) => Vec3 } {
+  const packed = packRangeAreas(areas, look);
+  return { under: look.floor.dark[1], lift: (t, p) => floorLinear(t, packedRangeWeight(p, packed, look), 1, look) };
+}
+
+/** `?floor=` on the page's URL: "0" / "off" leaves the forest floor as the bake has it (a before and after on one build). */
+export function parseFloorParam(search: string): boolean {
+  const m = /[?&]floor=([a-z0-9]+)/.exec(search);
+  return !(m && (m[1] === "0" || m[1] === "off"));
+}
+
 /**
  * Range rock on a graded colour `c` with range weight w, `dist` metres from the camera (default:
  * far). Mirrors sectRockRange.
@@ -505,10 +620,27 @@ export function hazeScaleAt(frame: number, holds: readonly Pick<Hold, "id" | "fr
   return pts[pts.length - 1].v;
 }
 
-/** True for the puffs the mist pass leaves as they were (Ice-Fire's steam, the opening bank). */
+/**
+ * True for an untagged puff in the mist's `keep` zone over Ice-Fire Island (within keep.radius
+ * metres of keep.xz, above keep.aboveY): the steam and the few banks round the island.
+ */
+function inSteamZone(p: CloudPuff, look: RangeLook): boolean {
+  const k = look.mist.keep;
+  return !p.kind && p.c[1] > k.aboveY && Math.hypot(p.c[0] - k.xz[0], p.c[2] - k.xz[1]) < k.radius;
+}
+
+/**
+ * True for Ice-Fire Island's steam: the small puffs (bounding radius at most RANGE_LOOK.steam.maxRadius)
+ * of the keep zone. These rise (steam.ts); the zone's big banks do not.
+ */
+export function isSteamPuff(p: CloudPuff, look: RangeLook = RANGE_LOOK): boolean {
+  return inSteamZone(p, look) && boundRadius(p) <= look.steam.maxRadius;
+}
+
+/** True for the puffs the mist pass leaves as they were (Ice-Fire's steam and the banks round it, the opening bank). */
 export function keepPuffShape(p: CloudPuff, opening: readonly Vec3[], look: RangeLook = RANGE_LOOK): boolean {
   const m = look.mist;
-  if (!p.kind && p.c[1] > m.keep.aboveY && Math.hypot(p.c[0] - m.keep.xz[0], p.c[2] - m.keep.xz[1]) < m.keep.radius) return true;
+  if (inSteamZone(p, look)) return true;
   return opening.some((o) => Math.hypot(p.c[0] - o[0], p.c[1] - o[1], p.c[2] - o[2]) < m.openingM + boundRadius(p));
 }
 
@@ -582,6 +714,9 @@ float sectRangeW( vec3 p ) {
   }
   return w;
 }
+// The forest floor's texel (linear) and how much of it is in (RANGE_LOOK.floor; 0 with ?floor=0).
+// Only the ground's grade reads it.
+uniform vec4 uSectFloor;
 // 1 under anything built (stairs, bridges, piers, terraces), 0 elsewhere and outside the grid: the
 // built mask (RANGE_LOOK.built), its box as (x0, z0, 1 / width, 1 / depth) in metres.
 uniform sampler2D tSectBuilt;
@@ -653,12 +788,11 @@ vec3 sectFoliageRange( vec3 c, vec3 t, float w, float dist ) {
  * (look.ts sectGradeWith) with the range's parameters blended in by the range weight `sectRw`
  * (declared before it: `float sectRw = sectRangeW( vSectWorld );`, materials.ts).
  */
-export function foliageGradeStatements(grade: SectLook["grade"] = SECT_LOOK.grade, look: RangeLook = RANGE_LOOK): string {
+export function foliageGradeStatements(look: RangeLook = RANGE_LOOK): string {
   const f = look.foliage;
-  const ss = grade.splitShadow ?? grade.split;
   return [
-    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( ${glslFloat(grade.greenTame)}, ${glslFloat(f.greenTame)}, sectRw ),`,
-    `    mix( ${glslVec3(unitTint(grade.shadowTint))}, ${glslVec3(unitTint(f.shadowTint))}, sectRw ), mix( ${glslFloat(ss)}, ${glslFloat(f.splitShadow)}, sectRw ) );`,
+    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( SECT_GRADE_TAME, ${glslFloat(f.greenTame)}, sectRw ),`,
+    `    mix( SECT_GRADE_SHADOW.rgb, ${glslVec3(unitTint(f.shadowTint))}, sectRw ), mix( SECT_GRADE_SHADOW.w, ${glslFloat(f.splitShadow)}, sectRw ) );`,
   ].join("\n");
 }
 
@@ -666,30 +800,35 @@ export function foliageGradeStatements(grade: SectLook["grade"] = SECT_LOOK.grad
  * The GLSL statements rock runs in place of `vec3 sectGraded = sectGrade( sectTexel );` (needs
  * sectRw, rockGlsl, look.ts sectGradeWith): rockRangeLinear's twin.
  */
-export function rockGradeStatements(grade: SectLook["grade"] = SECT_LOOK.grade, look: RangeLook = RANGE_LOOK): string {
+export function rockGradeStatements(look: RangeLook = RANGE_LOOK): string {
   return [
     "  float sectMoss = sectMossGate( sectTexel ) * sectRw;",
-    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( ${glslFloat(grade.greenTame)}, ${glslFloat(look.rock.moss.tame)}, sectMoss ), ${baseTint(grade)} );`,
+    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( SECT_GRADE_TAME, ${glslFloat(look.rock.moss.tame)}, sectMoss ), ${BASE_TINT} );`,
     "  sectGraded = sectRockRange( sectGraded, sectRw * ( 1.0 - sectMoss ), length( vSectWorld - cameraPosition ) );",
   ].join("\n");
 }
 
 /**
- * The GLSL statement ground runs in place of `vec3 sectGraded = sectGrade( sectTexel );` (needs
- * sectRw, vSectWorld, look.ts sectGradeWith): groundRangeLinear's twin.
+ * The GLSL statements ground runs in place of `vec3 sectGraded = sectGrade( sectTexel );` (needs
+ * sectRw, vSectWorld, look.ts sectGradeWith, rangeGlsl's uSectFloor): first the forest floor on the
+ * texel (floorLinear's twin), then the grade (groundRangeLinear's twin).
  */
-export function groundGradeStatements(grade: SectLook["grade"] = SECT_LOOK.grade, look: RangeLook = RANGE_LOOK): string {
+export function groundGradeStatements(look: RangeLook = RANGE_LOOK): string {
   const g = look.ground.tame;
+  const f = look.floor;
   return [
+    // The forest floor: ground the bake left unlit under the trees (RANGE_LOOK.floor), before the grade.
+    `  sectTexel = mix( sectTexel, uSectFloor.rgb, ( 1.0 - smoothstep( ${glslFloat(f.dark[0])}, ${glslFloat(f.dark[1])}, dot( sectTexel, vec3( 0.2126, 0.7152, 0.0722 ) ) ) ) * sectRw * uSectFloor.a );`,
     `  float sectGt = sectRw * smoothstep( ${glslFloat(g.near)}, ${glslFloat(g.far)}, length( vSectWorld - cameraPosition ) );`,
-    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( ${glslFloat(grade.greenTame)}, ${glslFloat(g.tame)}, sectGt ), ${baseTint(grade)} );`,
+    `  vec3 sectGraded = sectGradeWith( sectTexel, mix( SECT_GRADE_TAME, ${glslFloat(g.tame)}, sectGt ), ${BASE_TINT} );`,
   ].join("\n");
 }
 
-/** The stops' shadow tint and split as sectGradeWith's last two arguments. */
-function baseTint(grade: SectLook["grade"]): string {
-  return `${glslVec3(unitTint(grade.shadowTint))}, ${glslFloat(grade.splitShadow ?? grade.split)}`;
-}
+/**
+ * The stops' shadow tint and split as sectGradeWith's last two arguments (and above, the stops'
+ * green tame): look.ts gradeGlsl's SECT_GRADE_* numbers, which the journey moves at run time.
+ */
+const BASE_TINT = "SECT_GRADE_SHADOW.rgb, SECT_GRADE_SHADOW.w";
 
 /**
  * After rangeGlsl, for rock: `float sectMossGate( vec3 t )` (mossGate's twin) and `vec3

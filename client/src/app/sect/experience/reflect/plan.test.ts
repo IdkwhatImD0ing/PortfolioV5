@@ -7,8 +7,10 @@ describe("reflection tier", () => {
     expect(reflectTier({ post: true, msaa: 4 })).toBe("high");
     expect(reflectTier({ post: true, msaa: 0 })).toBe("mid");
     expect(reflectTier({ post: false, msaa: 0 })).toBeNull();
-    expect(REFLECT.pond.scale.high).toBe(0.5);
-    expect(REFLECT.pond.scale.mid).toBeCloseTo(1 / 3);
+    expect(REFLECT.pond.scale.high).toBe(0.8);
+    expect(REFLECT.pond.scale.mid).toBe(0.5);
+    expect(REFLECT.mirror.view.high).toEqual({ grass: true, standIns: true });
+    expect(REFLECT.mirror.view.mid).toEqual({ grass: false, standIns: true });
   });
 });
 

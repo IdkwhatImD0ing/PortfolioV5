@@ -245,6 +245,7 @@ describe("waterfall feet", () => {
     expect(ft.chunk).toBe("abode");
     expect(ft.center[0]).toBeCloseTo((211.705 + 211.415 + 210.346) / 3, 3);
     expect(ft.level).toBeCloseTo(ft.center[1] - WATERFALL_FX.poolBelowFoot, 6);
+    expect(ft.level).toBeCloseTo(249.82, 3);
     expect(ft.width).toBeCloseTo(5.91, 1);
     expect(ft.drop).toBeGreaterThan(44);
     expect(ft.spread).toBeGreaterThan(0.5);
@@ -317,10 +318,9 @@ describe("foam skirt", () => {
     expect(R).toBeCloseTo(WATERFALL_FX.skirt.radius * 6 + 1);
     // Covers the bake's foam disc (0.85 x width) even 1 m off centre.
     expect(R).toBeGreaterThan(0.85 * 6 + 1 + 2);
-    // nature.waterfall's splash blobs reach about 1.1 m over the foot within 0.45 x width, and its
-    // foam disc (0.85 x width) sits 0.21 m over the pool.
-    expect(skirtHeight(0, R, 6)).toBeGreaterThanOrEqual(1.2);
-    expect(skirtHeight(0.45 * 6, R, 6)).toBeGreaterThanOrEqual(1.0);
+    // The splash stones measured on the GLB rise 36 cm above the pool.
+    expect(skirtHeight(0, R, 6)).toBeLessThan(0.7);
+    expect(skirtHeight(0.45 * 6, R, 6)).toBeGreaterThanOrEqual(0.36);
     expect(skirtHeight(R, R, 6)).toBe(0);
     expect(skirtHeight(0, R, 40)).toBe(WATERFALL_FX.skirt.boilMax);
   });
@@ -344,6 +344,8 @@ describe("foam skirt", () => {
     for (let i = 0; i < per; i++) steepest = Math.min(steepest, g.skirt[i * 4 + 2]);
     expect(steepest).toBeLessThan(-0.1);
     expect(g.uv[(per - 1) * 2 + 1]).toBe(1);
+    expect(g.current[0]).toBeCloseTo(1);
+    expect(g.current[(seg / 4) * 2 + 1]).toBeCloseTo(1);
     let up = 0;
     let down = 0;
     for (let t = 0; t < g.index.length; t += 3) {

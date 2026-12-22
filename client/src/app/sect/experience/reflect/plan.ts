@@ -11,8 +11,8 @@ export type ReflectTier = "high" | "mid";
 
 export const REFLECT = {
   pond: {
-    /** Reflection texels per screen pixel, per axis: High 1/2, Medium 1/3 (over the pond only). */
-    scale: { high: 0.5, mid: 1 / 3 } as Record<ReflectTier, number>,
+    /** Preserve thin lettering across the reflected ring. Only shade the visible rectangle. */
+    scale: { high: 0.8, mid: 0.5 } as Record<ReflectTier, number>,
     /** Drawn only while the camera is within this distance of the pond's box (m). */
     maxDistance: 320,
     /** The mirrored camera's near plane sits this far above the water (the water itself is cut). */
@@ -32,7 +32,7 @@ export const REFLECT = {
       /** The bake under the reflection, darkened and cooled: a deep pond (linear RGB scale). */
       deep: [0.42, 0.5, 0.55] as const,
       /** Ripple slope (the normal's lean) and how far off the reflected things are taken to be (m). */
-      slope: 0.0025,
+      slope: 0.00295,
       reach: 25,
       /** The ripples calm out between these distances from the camera (m). */
       calm: [70, 220] as const,
@@ -43,8 +43,8 @@ export const REFLECT = {
     size: { high: 512, mid: 256 } as Record<ReflectTier, number>,
     near: 0.2,
     far: 9000,
-    /** What a capture draws: everything on High; on Medium no grass and the other areas' stand-ins. */
-    view: { high: { grass: true, standIns: false }, mid: { grass: false, standIns: true } } as Record<ReflectTier, { grass: boolean; standIns: boolean }>,
+    /** The terrace in full, other areas as distant silhouettes. High also draws the grass. */
+    view: { high: { grass: true, standIns: true }, mid: { grass: false, standIns: true } } as Record<ReflectTier, { grass: boolean; standIns: boolean }>,
     /** The capture point sits this far in front of the face's centre (m). */
     front: 0.3,
     /**

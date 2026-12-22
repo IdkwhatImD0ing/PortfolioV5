@@ -10,14 +10,30 @@
  * off (they read the main view's depth), and the samplers it writes into unbound from the materials
  * that read them: the pond's image while the pond is drawn, the mirror's cube while a face of it is.
  */
-import { Frustum, Matrix4, Sphere, Vector2, Vector3, type Object3D, type PerspectiveCamera, type Scene, type Vector4, type WebGLRenderer } from "three";
+import { Frustum, Matrix4, Sphere, Vector2, Vector3, type PerspectiveCamera, type Scene, type Vector4, type WebGLRenderer } from "three";
+import { BANK, bankRadius } from "@/lib/sect/still-pond";
 import type { LoadedSet, PondReflection } from "../assets";
 import { SECT_MIRROR, SOFT_DEPTH, type WaterUniforms } from "../materials";
-import { isolateForReflection, type ReflectView } from "./isolate";
+import { isolateForReflection, reflectView } from "./isolate";
+import { KoiMirror } from "./koi-mirror";
 import { PondReuse, REFLECT, type ReflectTier } from "./plan";
 import { PondReflector, type PondImage } from "./pond";
 import { MirrorProbe } from "./probe";
+import { advancePondSurface } from "./pond-surface";
 import type { SpanTimer } from "./timer";
+
+/** Called only after the regular click picker has rejected drags, obscured
+ * hot spots and taps on controls. Reject lotus pads and the bank itself. */
+export function tapPond(sets: readonly LoadedSet[], point: Vector3): boolean {
+  const pond = sets.find((s) => s.drawn && !s.dropped && !s.freed && s.pond)?.pond;
+  if (!pond || Math.abs(point.y - pond.level) > 0.016) return false;
+  const dx = point.x - BANK.x, dz = point.z - BANK.z;
+  if (Math.hypot(dx, dz) >= bankRadius(Math.atan2(dz, dx)) - 0.18) return false;
+  const now = pond.uniforms[0]?.uWaterTime.value as number;
+  if (!(now > 0)) return false;
+  for (const u of pond.uniforms) (u.uPondTap.value as Vector3).set(point.x, point.z, now);
+  return true;
+}
 
 export interface ReflectFrame {
   gl: WebGLRenderer;
@@ -65,6 +81,7 @@ export interface ReflectStatus {
 export class SectReflections {
   private readonly planar: PondReflector;
   private readonly probe: MirrorProbe;
+  private readonly koi?: KoiMirror;
   /** Pond uniforms pointed at the planar image last frame. */
   private readonly fed = new Set<WaterUniforms>();
   private readonly drawing = new Vector2();
@@ -78,17 +95,19 @@ export class SectReflections {
   private readonly reuse = new PondReuse();
   /** GPU time of the passes (?debug=1 only). */
   timer: SpanTimer | null = null;
-  /** Inspection switches (?debug=1): either pass off. */
-  readonly enabled = { pond: true, mirror: true };
+  /** Inspection switches for the big pond, sky mirror and small pools. */
+  readonly enabled = { pond: true, mirror: true, pools: true };
   readonly status: ReflectStatus;
 
   constructor(readonly tier: ReflectTier) {
     this.planar = new PondReflector(REFLECT.pond.scale[tier]);
     this.probe = new MirrorProbe(REFLECT.mirror.size[tier]);
+    if (tier === "high") this.koi = new KoiMirror();
     this.status = { tier, pond: false, pondTexels: 0, face: -1, complete: false, fade: 0, cpuMs: 0, allocated: false, settling: false };
   }
 
   update(f: ReflectFrame): ReflectStatus {
+    this.koi?.update(f,this.enabled.pools,this.timer);
     const st = this.status;
     st.pond = false;
     st.pondTexels = 0;
@@ -132,13 +151,18 @@ export class SectReflections {
       const near = this.probe.schedule.complete
         ? d < REFLECT.mirror.refreshDistance && this.frustum.intersectsSphere(this.mirrorSphere)
         : d < REFLECT.mirror.maxDistance;
-      const signature = near ? `${f.sets.map((s) => (s.drawn ? s.id : "")).join(",")}|${f.quality}` : "";
+      // The probe sees the same distant silhouettes when a full area
+      // arrives. Repeating all six faces on every arrival stalls the flight.
+      const signature = near ? f.quality : "";
       const sched = this.probe.schedule;
       face = sched.next(f.now, near, signature, f.dt, f.snap === true, !still);
       st.settling = sched.face >= 0 || face >= 0 || (sched.complete && sched.fade < 1);
     }
     let img: PondImage | null = null;
-    if (this.enabled.pond && !f.lean && pond.box.distanceToPoint(f.camera.position) <= REFLECT.pond.maxDistance && this.frustum.intersectsBox(pond.box)) {
+    const distance = pond.box.distanceToPoint(f.camera.position);
+    const visible = distance <= REFLECT.pond.maxDistance && this.frustum.intersectsBox(pond.box);
+    if (visible && distance <= 130) advancePondSurface(pond, f.time);
+    if (this.enabled.pond && !f.lean && visible) {
       f.gl.getDrawingBufferSize(this.drawing);
       img = this.planar.aim(f.camera, { level: pond.level, min: pond.water.min, max: pond.water.max }, this.drawing);
     }
@@ -164,7 +188,7 @@ export class SectReflections {
       SOFT_DEPTH.uHasDepth.value = 0;
       try {
         if (face >= 0 && mirror) {
-          const restore = isolateForReflection(f.scene, this.view(f.sets, pond, REFLECT.mirror.view[this.tier], mirror.hide));
+          const restore = isolateForReflection(f.scene, reflectView(f.sets, pond, REFLECT.mirror.view[this.tier], mirror.hide));
           try {
             this.capture(f, pond, face);
           } finally {
@@ -173,7 +197,7 @@ export class SectReflections {
         }
         this.applyMirror(pond);
         if (img && drawPond) {
-          const restore = isolateForReflection(f.scene, this.view(f.sets, pond, REFLECT.pond.view));
+          const restore = isolateForReflection(f.scene, reflectView(f.sets, pond, REFLECT.pond.view));
           try {
             this.renderPond(f, pond, img);
           } finally {
@@ -194,26 +218,6 @@ export class SectReflections {
     st.complete = this.probe.schedule.complete;
     st.fade = this.probe.schedule.fade;
     return st;
-  }
-
-  /**
-   * What a pass draws: the global set and the mirror's area as they are, the grass if `o.grass`, and
-   * the other drawn areas either as they are or (`o.standIns`) as the backdrop's low stand-ins (in
-   * a reflection they are a few distant shapes, and their full meshes were most of its triangles).
-   */
-  private view(sets: readonly LoadedSet[], pond: PondReflection, o: { grass: boolean; standIns: boolean }, hide?: readonly Object3D[]): ReflectView {
-    const roots = new Set<Object3D>();
-    const show: Object3D[] = [];
-    const global = sets.find((s) => s.need === null) ?? null;
-    for (const s of sets) {
-      if (!s.drawn) continue;
-      if (s === global || s.pond === pond || !o.standIns) {
-        for (const r of s.scenes) roots.add(r);
-      } else {
-        for (const m of global?.proxies.get(s.id) ?? []) show.push(m);
-      }
-    }
-    return { roots, grass: o.grass, show, hide };
   }
 
   /** One cube face, with the face and its ring hidden, the pond showing only its sky, the cube unbound. */
@@ -310,6 +314,7 @@ export class SectReflections {
     this.fed.clear();
     if (SECT_MIRROR.tSectMirrorEnv.value === this.probe.target.texture) SECT_MIRROR.tSectMirrorEnv.value = null;
     SECT_MIRROR.uSectMirrorEnvOn.value = 0;
+    this.koi?.dispose();
     this.planar.dispose();
     this.probe.dispose();
   }

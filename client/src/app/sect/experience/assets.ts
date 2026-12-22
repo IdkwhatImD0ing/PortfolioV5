@@ -16,7 +16,6 @@ import {
   Color,
   EquirectangularReflectionMapping,
   Group,
-  ImageBitmapLoader,
   ImageLoader,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -24,6 +23,7 @@ import {
   type IUniform,
   LinearFilter,
   type Material,
+  Matrix4,
   Mesh,
   type MeshBasicMaterial,
   NoColorSpace,
@@ -45,10 +45,12 @@ import { detailWanted, rockFarOctaves } from "@/lib/sect/detail";
 import { FORMATION_DOME, formationShafts, formationTier, isFormationLinkBeam, type FormationTierName } from "@/lib/sect/formation";
 import { applyLook, lookFogConstants, SECT_LOOK } from "@/lib/sect/look";
 import { fetchUrl, parseCameraData, parseClouds, parseFlyerPath, parseManifest, parseMeta, resolveAsset } from "@/lib/sect/parse";
+import { fromPour, inPour, pourMiddle, pourStream, poursFor, toPour, warpPour, type PourSpec } from "@/lib/sect/pour";
 import { combinedProgress, isGzip, meshoptWorkerCount, type Tier } from "@/lib/sect/runtime";
+import type { DetailState } from "@/lib/sect/settle";
 import type { CameraData, ChunkInfo, CloudPuff, FlyerPath, SectManifest, SectMeta, Vec3, Waterfall } from "@/lib/sect/types";
 import { discFromBox, discFromTriangles, dominantFlatLevel, flatLevelBounds, groundedFalls, mistSpots, quadFromCorners, type WaterSurface } from "@/lib/sect/water";
-import { fxAssetUrl, SHEET, sheetFallAttribute, WET, wetFalls } from "@/lib/sect/waterfall";
+import { connectedPieces, fxAssetUrl, SHEET, sheetFallAttribute, WET, wetFalls } from "@/lib/sect/waterfall";
 import {
   bakedDetail,
   createBeamMaterial,
@@ -68,7 +70,57 @@ import {
   type WaterUniforms,
   type WetRock,
 } from "./materials";
+import { WorkerBitmapLoader, workerDecodePlugin } from "./bitmap-decode";
+import { addBridgeTrimSliced } from "./bridges";
+import { addCauseway } from "./causeway";
+import { addBalustrades } from "./balustrade-stone";
+import { addGateUnderstory } from "./understory-garden";
+import { addCausewayRocksSliced } from "./causeway-rocks";
+import { addIceFire } from "./island-icefire";
+import { glacierEnabled, retireLibraryIce } from "./glacier";
+import { installMeltwater } from "./glacier-melt";
+import { addOutcrops } from "./rock-outcrops";
+import { pruneMirrorGrove } from "./mirror-grove";
+import { settleArenaBank, settleMirrorBanks } from "./mirror-banks";
+import { gatePlums } from "./blossom";
+import { addNeedles } from "./needles";
+import { gateCollars } from "./gate-collars";
+import { addGateBay } from "./gate-bay";
+import { lightGateInscription } from "./gate-inscription";
+import { fitGateBlades } from "./gate-blades";
+import { addRoofCraft } from "./ridge";
+import { addFootgate } from "./footgate";
+import { addCourtDrift } from "./court-drift";
+import { addGatePosts } from "./gate-posts";
+import { installGateScreens } from "./gate-screens";
+import { addArchitecturalDetail } from "./architecture";
+import { addStelesEntrance } from "./steles-entrance";
+import { addScripturePavilion } from "./scripture";
+import { addMoonrise } from "./moonrise";
+import { addPeakShrines } from "./peak-shrines";
+import { addCaldera } from "./caldera";
+import { addPineBoughsSliced, pruneBridgeGrove } from "./pine-boughs";
+import { addGardenSliced } from "./reflect/garden";
+import { addLibraryBorder } from "./reflect/library-border";
+import { pruneLibraryGrove } from "./reflect/library-grove";
+import { pruneLibraryTrees } from "./library-trees";
+import { prepareArenaBeds } from "./reflect/arena-bank";
+import { pruneSpanTrees } from "./span-trees";
+import { addArenaGarden } from "./reflect/arena-beds";
+import { addFormationBeds } from "./reflect/formation-beds";
+import { INLAY_URL, inlaysAvailable, installInlays, reserveInlays } from "./reflect/dial-inlays";
+import { pruneMountainGrove } from "./reflect/mountain-grove";
+import { pruneOrchard } from "./reflect/orchard";
 import { IDLE_ON, planIdleSliced, type IdlePlan } from "./idle";
+import { prepareForgeCaster } from "./forge-shadow";
+import { installKilns, KILN_CASTINGS } from "./forge-kilns";
+import { installRelics, RELICS } from "./forge-relics";
+import { installJian, JIAN } from "./arena-jian";
+import { DUEL, installDuelCourt } from "./arena-inlay";
+import { installRegistry, REGISTRY_URL } from "./mission-hall";
+import { FAR_ENTRIES, fitEntries } from "./far-entries";
+import { installMount, MOUNT_URL } from "./scroll-mount";
+import { lookMeta } from "./look-switch";
 import { REFLECT } from "./reflect/plan";
 import {
   disposeObjects,
@@ -76,10 +128,12 @@ import {
   prepareScene,
   prepareSceneSliced,
   releaseAfterGpuUpload,
+  sliceBudget,
   triangleCount,
   type HotspotEntry,
   type PrepareResult,
   type SliceOptions,
+  nextTask,
   yieldToBrowser,
 } from "./prepare";
 
@@ -165,7 +219,8 @@ export async function loadSectData(base: string, wantFlyer: boolean, signal?: Ab
     base,
     manifest,
     camera: parseCameraData(cameraRaw),
-    meta: applyLook(parseMeta(metaRaw)),
+    // lookMeta: a ?look= (development only) also sets the sun's and the moon's colour and the vignette.
+    meta: lookMeta(applyLook(parseMeta(metaRaw))),
     flyerPath: flyerRaw ? parseFlyerPath(flyerRaw) : null,
     clouds: cloudsRaw ? parseClouds(cloudsRaw) : [],
   };
@@ -224,6 +279,12 @@ export interface WorldContext {
    * null when the manifest has none or on the low tier (no detail patch at all).
    */
   detail: DetailUniforms | null;
+  /**
+   * Main-thread time one slice of a set's preparation may take now (ms), asked at every slice: the
+   * page sets it from what the visitor sees (more behind the loading screen or the ink:
+   * lib/sect/gpu-queue.ts PREPARE_SLICE). PREPARE_SLICE_MS when absent.
+   */
+  sliceMs?: () => number;
 }
 
 /** A group of GLBs prepared together: the global set, or one chunk. */
@@ -237,6 +298,9 @@ export interface LoadedSet {
   cardMaterials: MeshBasicMaterial[];
   /** Backdrop meshes standing in for an area, by area id (global set only in practice). */
   proxies: Map<string, Mesh[]>;
+  /** A complete copy of the altar, or a switch on the corresponding original draws. */
+  ownsInlays?: boolean;
+  hideInlays?: (hidden:boolean) => void;
   pond: PondReflection | null;
   litMaterials: number;
   waterfallMeshes: number;
@@ -245,10 +309,19 @@ export interface LoadedSet {
   tris: number;
   /** Textures to upload before the set is first drawn. */
   textures: Texture[];
+  /** The opening's queued uploads finished. Grass may sample its atlases while shaders link. */
+  uploaded?: boolean;
   /** Textures uploaded and shaders compiled: the set may be drawn. */
   ready: boolean;
   /** Set by the render loop: drawn this frame. */
   drawn: boolean;
+  /**
+   * Set by the render loop: shown as far scenery this frame (lib/sect/far.ts). Loaded and ready,
+   * outside its need range, drawn in full because the page holds it (Quality.farFull). Never true
+   * with `drawn`. Its scenes are visible while either is; everything else that follows `drawn`
+   * (grass, fires, decoration, idle motion, picking, reflections' own passes) ignores it.
+   */
+  far: boolean;
   /** What idles while the chunk is drawn (idle.ts); absent for the global set. */
   idle?: IdlePlan;
   /**
@@ -265,6 +338,9 @@ let gltfLoader: GLTFLoader | null = null;
 function getLoader(): GLTFLoader {
   if (!gltfLoader) {
     gltfLoader = new GLTFLoader();
+    // The files' images are decoded in a worker (bitmap-decode.ts): on the main thread each 4096 px
+    // map cost 10-14 ms there once decoded, mid-flight.
+    gltfLoader.register(workerDecodePlugin as unknown as Parameters<GLTFLoader["register"]>[0]);
     // Decode the compressed geometry in workers: on the main thread each chunk's buffers blocked it
     // for 8-29 ms at a time, mid-flight. The decoder starts its workers from a blob: URL and runs
     // WebAssembly in them; the site sends no Content-Security-Policy (next.config.ts sets no
@@ -281,9 +357,12 @@ function getLoader(): GLTFLoader {
     } catch (e) {
       console.warn("[sect] meshopt workers unavailable; decoding on the main thread", e);
     }
+    // Each buffer goes to the decoder in a task of its own: the decoder copies it before sending it,
+    // and a file's buffers all asked at once made one main-thread task of 5-8 ms of copies.
     gltfLoader.setMeshoptDecoder({
       ...MeshoptDecoder,
-      decodeGltfBufferAsync: (count, size, source, mode, filter) => checked.then(() => MeshoptDecoder.decodeGltfBufferAsync(count, size, source, mode, filter)),
+      decodeGltfBufferAsync: (count, size, source, mode, filter) =>
+        checked.then(nextTask).then(() => MeshoptDecoder.decodeGltfBufferAsync(count, size, source, mode, filter)),
     });
   }
   return gltfLoader;
@@ -314,26 +393,42 @@ function checkMeshoptWorkers(stop: () => void): Promise<void> {
   });
 }
 
-/** Bytes of a URL with progress (Content-Length), cancellable. */
-async function fetchBytes(url: string, signal: AbortSignal | undefined, onBytes: (loaded: number, total: number) => void): Promise<Uint8Array> {
+/** Byte progress of one download: bytes so far, the whole (Content-Length; 0 unknown), and `done` once it has read to the end. */
+export type BytesProgress = (loaded: number, total: number, done?: boolean) => void;
+
+/** Bytes of a URL with progress (Content-Length), cancellable. The last call says `done`. */
+async function fetchBytes(url: string, signal: AbortSignal | undefined, onBytes: BytesProgress): Promise<Uint8Array> {
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const total = Number(res.headers.get("content-length") ?? 0) || 0;
   if (!res.body) {
     const b = new Uint8Array(await res.arrayBuffer());
-    onBytes(b.length, b.length);
+    onBytes(b.length, b.length, true);
     return b;
   }
   const reader = res.body.getReader();
+  // Most GLBs have an exact length. Assemble those as they stream, avoiding
+  // a second large allocation and full-file copy when a new area arrives.
+  // An intermediary may decompress the body or omit its actual size.
+  let exact = Number.isSafeInteger(total) && total > 0 && total <= 32 * 1024 * 1024 && !res.headers.get("content-encoding")
+    ? new Uint8Array(total) : null;
   const parts: Uint8Array[] = [];
   let loaded = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
+    if (exact && loaded + value.length <= exact.length) {
+      exact.set(value, loaded);
+    } else {
+      if (exact) parts.push(exact.subarray(0, loaded));
+      exact = null;
+      parts.push(value);
+    }
     loaded += value.length;
     onBytes(loaded, total);
   }
+  onBytes(loaded, total, true);
+  if (exact) return loaded === exact.length ? exact : exact.slice(0, loaded);
   const out = new Uint8Array(loaded);
   let o = 0;
   for (const p of parts) {
@@ -444,7 +539,10 @@ function startInflater(): Inflater | null {
 
 /** Inflates gzip bytes (a ".glb.gz"), off the main thread where it can; other bytes (the host already decoded them) pass through. */
 async function inflate(bytes: Uint8Array): Promise<ArrayBuffer> {
-  if (!isGzip(bytes)) return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  if (!isGzip(bytes)) {
+    if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes.buffer;
+    return bytes.slice().buffer;
+  }
   if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot unpack the scene files (no DecompressionStream)");
   const w = startInflater();
   if (!w || !(await w.started)) {
@@ -469,7 +567,7 @@ async function inflate(bytes: Uint8Array): Promise<ArrayBuffer> {
 async function loadGlb(
   url: string,
   signal: AbortSignal | undefined,
-  onBytes: (l: number, t: number) => void,
+  onBytes: BytesProgress,
   calm?: () => Promise<void>,
 ): Promise<{ gltf: GLTF; bytes: number }> {
   const bytes = await fetchBytes(url, signal, onBytes);
@@ -667,6 +765,35 @@ function worldPositions(mesh: Mesh): Float32Array {
 const POND_HOTSPOT = "mirror-pond";
 const MIRROR_HOTSPOT = "mirror";
 
+/**
+ * The Still Pond hotspot contains the open water and a separate sloping basin.
+ * The latter gets a wet lip but cannot reflect. Check even the wider analytic
+ * path (within 7 cm, |normal.y| > 0.97), with a margin for the decoded mesh.
+ * Changed exports, shared materials or uncertain geometry keep the full shader.
+ */
+function isPondBank(mesh: Mesh, pond: readonly Mesh[], level: number, revision?: string): boolean {
+  if (revision !== "0824c1bcdb5dea2e" && revision !== "ec48abc02476a314") return false;
+  const mat = mesh.material;
+  if (Array.isArray(mat) || mat.name !== "baked.mirror_A0.detail.ground" || mat.userData.detail !== "ground") return false;
+  const { index, attributes } = mesh.geometry;
+  if (attributes.position.count !== 389 || index?.count !== 1506 || Math.abs(level - 69.81985) > 0.001) return false;
+  if (pond.some((m) => m !== mesh && m.material === mat)) return false;
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bank") === "0") return false;
+  const p = worldPositions(mesh);
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  let crosses = false;
+  for (let i = 0; i < index.count; i += 3) {
+    a.fromArray(p, index.getX(i) * 3);
+    b.fromArray(p, index.getX(i + 1) * 3);
+    c.fromArray(p, index.getX(i + 2) * 3);
+    if (Math.min(a.y, b.y, c.y) > level + 0.075 || Math.max(a.y, b.y, c.y) < level - 0.075) continue;
+    const normal = b.sub(a).cross(c.sub(a));
+    if (!(Math.abs(normal.y) < 0.96975 * normal.length())) return false;
+    crosses = true;
+  }
+  return crosses;
+}
+
 /** The Heart-Mirror's face material (materials.ts MIRROR_FACE). */
 const MIRROR_FACE_MAT = /\.glow\.mirror_face$/i;
 
@@ -721,6 +848,7 @@ export function addPondReflection(
   exposure: number,
   detail: DetailUniforms | null,
   cards: ReadonlySet<Material>,
+  revision?: string,
 ): PondReflection | null {
   const pond = hotspotMeshes.get(POND_HOTSPOT);
   if (!pond || pond.length === 0) return null;
@@ -767,7 +895,10 @@ export function addPondReflection(
     const u = createWaterUniforms(surface);
     uniforms.push(u);
     // Re-patched with the water; a rock or ground copy keeps its detail.
-    patchMaterial(mat, { lit: true, exposure, highlight: hotspots.get(POND_HOTSPOT)?.uniform, water: u, detail: bakedDetail(mat, detail) });
+    patchMaterial(mat, {
+      lit: true, exposure, highlight: hotspots.get(POND_HOTSPOT)?.uniform, water: u,
+      pondBank: isPondBank(m, pond, best.level, revision), detail: bakedDetail(mat, detail),
+    });
   }
   const face = mirrorFace(mirror, pondBox.getCenter(new Vector3()).toArray());
   return { level: best.level, box: pondBox, water, uniforms, mirrorMeshes: mirror, mirror: face };
@@ -815,15 +946,17 @@ export interface ContextOptions {
 
 /** Detail textures waiting for startDetail (createWorldContext with deferDetail). */
 const pendingDetail = new WeakMap<WorldContext, () => void>();
-/** Whether each context's detail texture is on its way or still fading in (detailSettling). */
-const detailBusy = new WeakMap<WorldContext, () => boolean>();
+/** Where each context's detail texture is (detailState). */
+const detailStates = new WeakMap<WorldContext, () => DetailState>();
 
 /**
- * The detail texture has started downloading and has not arrived and faded in yet (false once it
- * has, when it failed, before startDetail, and without one): fast travel's ink waits for it.
+ * Where the detail texture is: still downloading, being decoded, or fading in ("none" before
+ * startDetail, once it is in, when it failed, and without one). Fast travel's ink waits for all of
+ * that; the loading screen's wait for its decoding (lib/sect/settle.ts detailHolds).
  */
-export function detailSettling(ctx: WorldContext): boolean {
-  return !pendingDetail.has(ctx) && (detailBusy.get(ctx)?.() ?? false);
+export function detailState(ctx: WorldContext): DetailState {
+  if (pendingDetail.has(ctx)) return "none";
+  return detailStates.get(ctx)?.() ?? "none";
 }
 
 /** Starts a deferred detail texture download; nothing when it started already or there is none. */
@@ -873,7 +1006,7 @@ export function createWorldContext(data: SectData, sky: Texture | null, opts: Co
     detail: detail?.uniforms ?? null,
   };
   setOverlayTier(ctx.overlay, tier);
-  if (detail) detailBusy.set(ctx, detail.busy);
+  if (detail) detailStates.set(ctx, detail.state);
   if (detail && opts.deferDetail) pendingDetail.set(ctx, detail.start);
   else detail?.start();
   return ctx;
@@ -921,9 +1054,13 @@ export function retuneWorld(ctx: WorldContext, tier: Tier): void {
 function loadDetailTexture(
   url: string,
   shared: { time: IUniform<number>; sunDir: Vector3; rockOctaves: number },
-): { uniforms: DetailUniforms; start: () => void; busy: () => boolean } {
-  /** Downloading, or fading in (detailSettling). */
+): { uniforms: DetailUniforms; start: () => void; state: () => DetailState } {
+  /** Downloading, decoding or fading in (detailState). */
   let busy = false;
+  /** The file's bytes are here (or it failed): what is left is decoding and the fade. */
+  let fetched = false;
+  /** Decoded and set: what is left is the fade. */
+  let decoded = false;
   const tex = new Texture();
   tex.name = "sect.detail";
   tex.wrapS = tex.wrapT = RepeatWrapping;
@@ -931,6 +1068,8 @@ function loadDetailTexture(
   tex.anisotropy = 8;
   const uniforms = createDetailUniforms(tex, shared);
   const done = (image: ImageBitmap | HTMLImageElement) => {
+    fetched = true;
+    decoded = true;
     if (tex.userData.disposed) {
       if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap) image.close();
       return;
@@ -948,21 +1087,33 @@ function loadDetailTexture(
     fade();
   };
   const failed = (e: unknown) => {
+    fetched = true;
     busy = false;
     console.warn("[sect] the detail texture failed to load; rock and ground stay plain", e);
   };
   const start = () => {
     if (tex.userData.disposed) return;
     busy = true;
+    // Never flipped on upload, on either path: the rock's middle band (detail.ts sectRockDetail) is
+    // read at the bake's own coordinates, top row first, and a flipped copy would not line up.
+    tex.flipY = false;
     if (typeof createImageBitmap !== "undefined") {
-      // An ImageBitmap is not flipped on upload; a tiling texture does not care which way up it is.
-      tex.flipY = false;
-      new ImageBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(url, done, undefined, failed);
+      const loader = new WorkerBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      loader.onFetched = () => {
+        fetched = true;
+      };
+      loader.load(url, done, undefined, failed);
     } else {
+      // No telling when its bytes are in: arriving until it has loaded.
       new ImageLoader().load(url, done, undefined, failed);
     }
   };
-  return { uniforms, start, busy: () => busy && !tex.userData.disposed };
+  const state = (): DetailState => {
+    if (!busy || tex.userData.disposed) return "none";
+    if (!fetched) return "arriving";
+    return decoded ? "fading" : "decoding";
+  };
+  return { uniforms, start, state };
 }
 
 /** How long the detail texture takes to fade in once it has arrived. */
@@ -992,10 +1143,90 @@ function loadStrandTexture(sheet: ShaderMaterial, url: string): void {
   const failed = (e: unknown) => console.warn("[sect] the waterfall strand texture failed to load; the falls keep plain streaks", e);
   if (typeof createImageBitmap !== "undefined") {
     tex.flipY = false;
-    new ImageBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(url, done, undefined, failed);
+    new WorkerBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(url, done, undefined, failed);
   } else {
     new ImageLoader().load(url, done, undefined, failed);
   }
+}
+
+/**
+ * Reshapes the top of the falls that leave their cliff through a notch (lib/sect/pour.ts: the
+ * abode's): the baked sheets' vertices near the lip rise to the water level in the notch, step back
+ * to the cliff's edge and narrow to the notch, and a strip of water fills the notch behind them.
+ * `falls` are the set's own (meta.json). A merged water mesh holds every sheet of an area, so each
+ * connected piece is looked at on its own: a piece whose top rows are at a pour's lip is one of its
+ * layers, narrowed about its own middle and flagged (`aPour` = 1: the shader's deep lip). Moved
+ * positions become floats (the GLB's are quantised to the baked sheet's box, which the lifted top
+ * leaves). Returns the notch water to add to the set, or null when no sheet of a pour is among
+ * `roots`. Before prepareWaterSheets; once per geometry.
+ */
+function applyPours(roots: readonly Object3D[], sheet: Material, falls: readonly Waterfall[]): Group | null {
+  const pours = poursFor(falls);
+  if (pours.length === 0) return null;
+  const moved = new Set<PourSpec>();
+  const v = new Vector3();
+  const inv = new Matrix4();
+  for (const r of roots) {
+    r.updateMatrixWorld(true);
+    r.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || mesh.material !== sheet || mesh.geometry.userData.sectPour) return;
+      const g = mesh.geometry;
+      const pos = g.getAttribute("position");
+      if (!pos) return;
+      g.userData.sectPour = true;
+      const n = pos.count;
+      const world = worldPositions(mesh);
+      const pieces = connectedPieces(n, g.index ? g.index.array : null);
+      let out: Float32Array | null = null;
+      const flag = new Float32Array(n);
+      inv.copy(mesh.matrixWorld).invert();
+      for (const { spec, frame } of pours) {
+        for (const ids of pieces) {
+          const local = ids.map((i) => toPour(frame, world, i * 3));
+          const middle = pourMiddle(spec, local.map((l) => l[0]), local.map((l) => l[2]));
+          if (middle === null) continue;
+          for (let k = 0; k < ids.length; k++) {
+            const i = ids[k];
+            flag[i] = 1;
+            if (!inPour(spec, local[k])) continue;
+            if (!out) {
+              out = new Float32Array(n * 3);
+              for (let q = 0; q < n; q++) out.set([pos.getX(q), pos.getY(q), pos.getZ(q)], q * 3);
+            }
+            const w = fromPour(frame, warpPour(spec, local[k], middle));
+            v.set(w[0], w[1], w[2]).applyMatrix4(inv);
+            out.set([v.x, v.y, v.z], i * 3);
+            moved.add(spec);
+          }
+        }
+      }
+      if (!out) return;
+      g.setAttribute("position", new BufferAttribute(out, 3));
+      g.setAttribute("aPour", new BufferAttribute(flag, 1));
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+    });
+  }
+  const group = new Group();
+  group.name = "sect.pours";
+  for (const { spec, frame } of pours) {
+    if (!moved.has(spec)) continue;
+    const s = pourStream(spec, frame);
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(s.positions, 3));
+    geo.setAttribute("uv", new BufferAttribute(s.uvs, 2));
+    geo.setAttribute("color", new BufferAttribute(s.colors, 3));
+    geo.setAttribute("aFall", new BufferAttribute(s.fall, 4));
+    geo.setAttribute("aPour", new BufferAttribute(new Float32Array(s.positions.length / 3), 1));
+    geo.setIndex(new BufferAttribute(s.index, 1));
+    const m = new Mesh(geo, sheet);
+    // Before the sheets (renderOrder 2): the falling water draws over the water behind its crest.
+    m.renderOrder = 1.5;
+    m.name = `${spec.sheet}.pour`;
+    group.add(m);
+  }
+  return group.children.length > 0 ? group : null;
 }
 
 /**
@@ -1009,10 +1240,14 @@ function prepareWaterSheets(roots: readonly Object3D[], sheet: Material): void {
     r.updateMatrixWorld(true);
     r.traverse((o) => {
       const mesh = o as Mesh;
-      if (!mesh.isMesh || mesh.material !== sheet || mesh.geometry.getAttribute("aFall")) return;
+      if (!mesh.isMesh || mesh.material !== sheet) return;
       const g = mesh.geometry;
       const uv = g.getAttribute("uv");
       if (!uv) return;
+      // Every sheet carries the pour flag (applyPours sets it on a pour's layers): a missing attribute
+      // would read whatever another program last left at its slot.
+      if (!g.getAttribute("aPour")) g.setAttribute("aPour", new BufferAttribute(new Float32Array(uv.count), 1));
+      if (g.getAttribute("aFall")) return;
       const uvs = new Float32Array(uv.count * 2);
       for (let i = 0; i < uv.count; i++) {
         uvs[i * 2] = uv.getX(i);
@@ -1111,7 +1346,7 @@ export function globalFiles(manifest: SectManifest, lowTextures: boolean): strin
 export interface SetLoadOptions {
   signal?: AbortSignal;
   /** Byte progress of each URL (shared tracker for the opening download). */
-  onBytes?: (url: string) => (loaded: number, total: number) => void;
+  onBytes?: (url: string) => BytesProgress;
   onFileDone?: (url: string) => void;
   /**
    * Resolves when the main-thread part of the load (parsing, preparing) may run. A prefetch the
@@ -1155,7 +1390,23 @@ export async function prepareSetScenes(
         if (!known) ctx.hotspotMap.set(h.id, { ...h, chunk: id === "global" ? null : id, uniform: { value: 0 } });
         else if (known.size.every((s) => s <= 0)) Object.assign(known, { center: h.center, size: h.size });
       }
-      prepared.push(await prepareSceneSliced(root, prepareOpts(ctx), { ...opts.slice, signal }));
+      if (id === "gate") pruneBridgeGrove(root);
+      if (id === "mirror") pruneMirrorGrove(root);
+      if (id === "mirror" || id === "global") settleMirrorBanks(root, id, ctx.data.manifest.rev);
+      if (id === "arena" || id === "global") settleArenaBank(root, id, ctx.data.manifest.rev);
+      if (id === "library" && ctx.data.manifest.baked) {
+        await pruneLibraryGrove(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+        await pruneLibraryTrees(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      }
+      if ((id === "arena" || id === "mission") && ctx.data.manifest.baked) {
+        if (id === "arena") await prepareArenaBeds(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+        await pruneSpanTrees(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal }, id);
+      }
+      if (id === "abode") await pruneOrchard(root, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      if ((id === "abode" || id === "summit") && ctx.data.manifest.baked) {
+        await pruneMountainGrove(root, id, { budgetMs: ctx.sliceMs, ...opts.slice, signal });
+      }
+      prepared.push(await prepareSceneSliced(root, prepareOpts(ctx), { budgetMs: ctx.sliceMs, ...opts.slice, signal }));
     }
     // Nothing after this waits: a load cancelled by now never comes back as a set.
     signal?.throwIfAborted();
@@ -1188,6 +1439,38 @@ export async function loadSet(
   const decorative = (f: string) => /_trees|_water|(^|\/)water\.glb/i.test(f);
   const retries = opts.retries ?? (id === "global" ? FILE_RETRY_MS : []);
   let bytes = 0;
+  const inlays = data.manifest.baked && inlaysAvailable(data.manifest.rev);
+  const dial = id === "formation" && inlays
+    ? loadGlb(INLAY_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const fittings = id === "forge" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]kilns=0\b/.test(window.location.search))
+    ? loadGlb(KILN_CASTINGS, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const mobiles = id === "forge" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]relics=0\b/.test(window.location.search))
+    ? loadGlb(RELICS, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const blade = id === "arena" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]jian=0\b/.test(window.location.search))
+    ? loadGlb(JIAN, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const court = id === "arena" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]duel=0\b/.test(window.location.search))
+    ? loadGlb(DUEL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const registry = id === "mission" && ctx.detail && data.manifest.baked &&
+    !(typeof window !== "undefined" && /[?&]registry=0\b/.test(window.location.search))
+    ? loadGlb(REGISTRY_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const slip = id === "scroll" && ctx.detail && data.manifest.rev?.["scroll.glb.gz"] === "279985d06dd3f666" &&
+    !(typeof window !== "undefined" && /[?&]slip=0\b/.test(window.location.search))
+    ? loadGlb(MOUNT_URL, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
+  const far = id === "global" && data.manifest.baked && data.manifest.rev?.["backdrop.glb.gz"] === "b9cf5644c6db8fb6" &&
+    !(typeof window !== "undefined" && /[?&]far=0\b/.test(window.location.search))
+    ? loadGlb(FAR_ENTRIES, opts.signal, () => {}, opts.calm).catch(() => null)
+    : null;
   const results = await Promise.all(
     urls.map((url, i) =>
       withRetries(() => loadGlb(fetchUrls[i], opts.signal, opts.onBytes ? opts.onBytes(url) : () => {}, opts.calm), retries, opts.signal, files[i])
@@ -1208,16 +1491,48 @@ export async function loadSet(
   // The area's own scene (its trees and water come in files of their own).
   const main = results.find((g, i) => g !== null && !decorative(files[i]))?.scene ?? null;
   const scenes = gltfs.map((g) => g.scene);
+  let entries: ReturnType<typeof fitEntries> = false;
+  if (far && main) {
+    const sites = await far;
+    if (sites) {
+      bytes += sites.bytes;
+      if (!opts.signal?.aborted) entries = fitEntries(main, sites.gltf.scene);
+      if (!entries) disposeObjects([sites.gltf.scene]);
+    }
+  }
   // It checks the signal before it starts (a load cancelled now frees the decoded scenes there), and
   // so do the two waits below: a cancelled load never comes back as a set.
   const prepared = await prepareSetScenes(ctx, id, scenes, { signal: opts.signal, calm: opts.calm });
+  let ownsInlays = false;
+  if (dial && main) {
+    const cast = await dial;
+    if (cast) {
+      bytes += cast.bytes;
+      ownsInlays = !opts.signal?.aborted && installInlays(main, cast.gltf.scene);
+      if (!ownsInlays) disposeObjects([cast.gltf.scene]);
+    }
+  }
+  if (fittings && main) {
+    const kilns = await fittings;
+    if (kilns) {
+      bytes += kilns.bytes;
+      if (opts.signal?.aborted || !installKilns(main, kilns.gltf.scene, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([kilns.gltf.scene]);
+      }
+    }
+  }
   const waterfallMeshes = prepared.reduce((a, r) => a + r.waterfallMeshes, 0);
+  const mine = data.meta.waterfalls.filter((w) => (w.chunk ?? "global") === id);
   if (waterfallMeshes === 0) {
-    const mine = data.meta.waterfalls.filter((w) => (w.chunk ?? "global") === id);
     const quads = waterfallQuads(mine, ctx.sheetMaterial);
     if (quads) scenes.push(quads);
+  } else {
+    // Only the water GLBs' sheets have the rows to bend: the stand-in quads keep their four corners.
+    const pours = applyPours(scenes, ctx.sheetMaterial, mine);
+    if (pours) scenes.push(pours);
   }
   prepareWaterSheets(scenes, ctx.sheetMaterial);
+  if (data.manifest.baked) installMeltwater(id, scenes, main, ctx.sheetMaterial, !ctx.detail, data.manifest.rev);
   const hotspotMeshes = new Map<string, Mesh[]>();
   const proxies = new Map<string, Mesh[]>();
   for (const r of prepared) {
@@ -1225,6 +1540,50 @@ export async function loadSet(
     for (const [area, list] of r.proxies) proxies.set(area, [...(proxies.get(area) ?? []), ...list]);
   }
   const cardMaterials = prepared.flatMap((r) => r.cardMaterials);
+  if (entries) entries(proxies);
+  if (slip && main) {
+    const frame = await slip;
+    if (frame) {
+      bytes += frame.bytes;
+      if (opts.signal?.aborted || !installMount(main, frame.gltf.scene)) disposeObjects([frame.gltf.scene]);
+    }
+  }
+  if (registry && main) {
+    const wood = await registry;
+    if (wood) {
+      bytes += wood.bytes;
+      if (opts.signal?.aborted || !installRegistry(main, wood.gltf.scene, hotspotMeshes, ctx.hotspotMap, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([wood.gltf.scene]);
+      }
+    }
+  }
+  if (mobiles && main) {
+    const cast = await mobiles;
+    if (cast) {
+      bytes += cast.bytes;
+      if (opts.signal?.aborted || !installRelics(main, cast.gltf.scene, hotspotMeshes, ctx.hotspotMap, ctx.waterfallMaterial.uniforms.uTime)) {
+        disposeObjects([cast.gltf.scene]);
+      }
+    }
+  }
+  if (court && main) {
+    const floor = await court;
+    if (floor) {
+      bytes += floor.bytes;
+      if (opts.signal?.aborted || !installDuelCourt(main, floor.gltf.scene)) {
+        disposeObjects([floor.gltf.scene]);
+      }
+    }
+  }
+  if (blade && main) {
+    const casting = await blade;
+    if (casting) {
+      bytes += casting.bytes;
+      if (opts.signal?.aborted || !installJian(main, casting.gltf.scene, hotspotMeshes, ctx.hotspotMap)) {
+        disposeObjects([casting.gltf.scene]);
+      }
+    }
+  }
   // What is left runs a frame after the prepare's last slice, and the bookkeeping a frame after the
   // idle plan (on a 4x-slowed phone the three together froze a rest for 170-200 ms). A load
   // cancelled in between is freed here, like one cancelled during the prepare.
@@ -1234,22 +1593,109 @@ export async function loadSet(
     opts.signal.throwIfAborted();
   }
   const pond = data.manifest.baked
-    ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials))
+    ? addPondReflection(hotspotMeshes, ctx.hotspotMap, ctx.exposure, ctx.detail, new Set<Material>(cardMaterials),
+        id === "mirror" ? data.manifest.rev?.[files[0]] : undefined)
     : null;
-  const idle = id === "global" ? undefined : await planIdleSliced(id, main, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal });
-  await yieldToBrowser();
+  if (main && data.manifest.baked && id === "gate") {
+    await addGateUnderstory(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, data.manifest.rev?.[files[0]],
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && data.manifest.baked && (id === "mirror" || id === "abode" || id === "summit")) {
+    await addGardenSliced(main, id, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, scenes,
+      { pond, hotspots: hotspotMeshes, highlights: ctx.hotspotMap });
+  }
+  if (main && data.manifest.baked) {
+    await addPeakShrines(main, id, !ctx.detail, data.manifest.rev, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  // Match the original stone indices before planIdle extracts fluttering cloth.
+  if (main && data.manifest.baked && data.manifest.rev) {
+    await addBalustrades(main, id, data.manifest.rev, ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  const idle = id === "global" ? undefined : await planIdleSliced(id, main, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  if (id === "forge" && ctx.detail && !opts.signal?.aborted) {
+    const ring = idle?.rigid.find(r => r.name === "forge.ring");
+    if (ring) {
+      const build = prepareForgeCaster(ring);
+      const budget = sliceBudget(ctx.sliceMs);
+      let until = performance.now() + budget();
+      while (!build.next().done) {
+        if (performance.now() < until) continue;
+        await yieldToBrowser();
+        if (opts.signal?.aborted) break;
+        until = performance.now() + budget();
+      }
+    }
+  }
+  if (main && data.manifest.baked && data.manifest.rev) {
+    await addBridgeTrimSliced(main, id, data.manifest.rev, proxies, ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+    addCauseway(main, id, data.manifest.rev, ctx.detail, proxies);
+  }
+  if (main && data.manifest.baked) {
+    await addPineBoughsSliced(scenes, id, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+    await addCausewayRocksSliced(scenes, id, !ctx.detail, ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, { proxies, rev: data.manifest.rev });
+    if (id === "global") await addIceFire(main, proxies, data.manifest.rev, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "arena" && data.manifest.baked) {
+    await addArenaGarden(main, scenes, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "formation" && data.manifest.baked) {
+    await addFormationBeds(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail, { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && id === "steles" && data.manifest.baked) {
+    await addStelesEntrance(main, !ctx.detail, data.manifest.rev?.[files[0]], { signal: opts.signal, budgetMs: ctx.sliceMs });
+  }
+  if (main && data.manifest.baked && (id === "global" || id === "abode" || id === "summit")) {
+    await addMoonrise(main, id, !ctx.detail, {
+      proxies, rev: data.manifest.rev, sheetMaterial: ctx.sheetMaterial,
+      targets: hotspotMeshes, highlights: ctx.hotspotMap, signal: opts.signal, budgetMs: ctx.sliceMs,
+    });
+  }
+  if (main && id === "library" && data.manifest.baked) {
+    await addScripturePavilion(main, !ctx.detail, hotspotMeshes, ctx.hotspotMap, { signal: opts.signal, budgetMs: ctx.sliceMs });
+    await addLibraryBorder(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail,
+      { signal: opts.signal, budgetMs: ctx.sliceMs }, scenes,
+      hotspotMeshes.get("library-pond"), ctx.hotspotMap.get("library-pond")?.uniform);
+  }
+  if (!opts.signal?.aborted) await yieldToBrowser();
   if (opts.signal?.aborted) {
     idle?.reset();
     for (const u of pond?.uniforms ?? []) u.uHasReflect.value = 0;
     disposeObjects(scenes, sharedResources(ctx));
     opts.signal.throwIfAborted();
   }
+  if (main && data.manifest.baked) {
+    addOutcrops(scenes, id, !ctx.detail);
+    addArchitecturalDetail(main, id, ctx.detail);
+    addFootgate(main, !ctx.detail, id);
+  }
+  if (main && id === "library" && data.manifest.baked) {
+    addCaldera(main, data.manifest.rev);
+    if (glacierEnabled(data.manifest.rev)) retireLibraryIce(main);
+  }
+  if (main && id === "gate" && data.manifest.baked) {
+    main.add(...gateCollars(!ctx.detail), gatePlums(!ctx.detail, ctx.waterfallMaterial.uniforms.uTime));
+    addGateBay(main, !ctx.detail, ctx.waterfallMaterial.uniforms.uTime);
+    addRoofCraft(main, !ctx.detail, hotspotMeshes.get("gate"), ctx.hotspotMap.get("gate")?.uniform);
+    installGateScreens(main, !ctx.detail, hotspotMeshes.get("gate"), ctx.hotspotMap.get("gate")?.uniform);
+    if (ctx.detail) lightGateInscription(main);
+    if (ctx.detail) fitGateBlades(hotspotMeshes.get("gate-swords"));
+    if (ctx.detail) addGatePosts(main, ctx.hotspotMap.get("gate")?.uniform);
+    if (ctx.detail) addCourtDrift(main);
+    addNeedles(main, ctx.waterfallMaterial.uniforms.uTime, !ctx.detail);
+  }
   for (const s of scenes) s.visible = false;
   // Its falls' rock is wet while it is shown.
   ctx.wetRock?.track(id, scenes);
+  const hideInlays = inlays && main ? reserveInlays(main,id) : undefined;
   // Everything above has read what it needs: the UVs and colours go once they are on the GPU.
   releaseAfterGpuUpload(scenes);
   return {
+    ownsInlays,
+    hideInlays,
     idle,
     id,
     need,
@@ -1265,6 +1711,7 @@ export async function loadSet(
     textures: collectTextures(scenes),
     ready: false,
     drawn: false,
+    far: false,
   };
 }
 
@@ -1328,8 +1775,10 @@ function sharedResources(ctx: WorldContext): Set<Material | Texture> {
  */
 export function retireSet(set: LoadedSet): void {
   set.dropped = true;
+  set.uploaded = false;
   set.ready = false;
   set.drawn = false;
+  set.far = false;
   for (const r of set.scenes) r.visible = false;
 }
 

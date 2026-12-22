@@ -313,7 +313,8 @@ export function LibraryBody(props: BodyProps) {
   if (d.openItem) return <SchoolView d={d} i={itemIndex(d.openItem, "school")!} />;
   return (
     <div className="sc-body">
-      <ol className="sc-grid sc-schools">
+      {/* Lotus Pond has no card here. Return focus to the first school on Back. */}
+      <ol className="sc-grid sc-schools" id={d.enabled ? itemDomId("library-pond") : undefined}>
         {EDUCATION.map((e, i) => {
           const hid = `school:${i}`;
           return (

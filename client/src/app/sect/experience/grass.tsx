@@ -60,11 +60,9 @@ import {
 import { groundTintGlsl } from "@/lib/sect/detail";
 import { glslFloat, glslVec3 } from "@/lib/sect/glsl";
 import {
-  camIndex,
   cellCount,
   cellDistance,
   cellSteps,
-  emptyInstances,
   fitBudget,
   FLOWER_COLORS,
   GRASS,
@@ -72,12 +70,10 @@ import {
   grassRootGlsl,
   grassTier,
   grassWindGlsl,
-  mergeInstances,
+  liftRootSteps,
   RANK_STEP,
   ROOT,
   rootSteps,
-  scatterSteps,
-  sheetIndex,
   type GrassCell,
   type GrassInstances,
   type GrassTier,
@@ -86,14 +82,23 @@ import {
   type Pond,
   type RockSoup,
 } from "@/lib/sect/grass";
-import { fringeInstances, grassEdgeSteps, rimClumps } from "@/lib/sect/grass-edge";
+import { GRASS_SLICE } from "@/lib/sect/gpu-queue";
+import { GARDEN_GRASS_SHADE, GARDEN_LAWN } from "@/lib/sect/garden-light";
 import { gradeGlsl, SECT_LOOK } from "@/lib/sect/look";
+import { floorLift } from "@/lib/sect/range-look";
 import type { Quality } from "@/lib/sect/runtime";
 import type { SectMeta } from "@/lib/sect/types";
+import { understoryBed, understoryEnabled } from "@/lib/sect/understory-field";
+import { UNDERSTORY_LEAVES } from "@/lib/sect/understory-leaves";
 import { dominantFlatLevel } from "@/lib/sect/water";
 import type { LoadedSet, WorldContext } from "./assets";
-import { enableFogEncodeOnce, getGroundNoiseTexture } from "./materials";
-import { wake, type SectStore } from "./store";
+import { GrassJobs } from "./grass-jobs";
+import { canReadGrassRoots, earlyGrassRoots } from "./grass-roots";
+import { placeGrass } from "./grass-placement";
+import { nextTask, yieldToBrowser } from "./prepare";
+import { cragShadows } from "./crags";
+import { enableFogEncodeOnce, forestFloorOn, getGroundNoiseTexture, SECT_LIVE, SECT_LOOK_GPU } from "./materials";
+import { sceneView, wake, type SectStore } from "./store";
 
 const f = glslFloat;
 
@@ -107,7 +112,7 @@ export interface GrassStats {
   resident: number;
   /** Cells in view with something to draw, before the maxDraws cut. */
   inView: number;
-  /** Cells drawn this frame, the instances they submitted, and the triangles (9 a tuft). */
+  /** Cells drawn this frame, the instances they submitted, and the triangles. */
   cells: number;
   instances: number;
   triangles: number;
@@ -142,7 +147,7 @@ const CULL = "gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); vColor = vec3( 0.0 ); re
 /** Blade width, the tuft's footprint and the flower heads are given for a tuft this tall (m). */
 const REF_H = 0.45;
 
-function grassVertexShader(): string {
+function grassVertexShader(beds: boolean): string {
   const C = GRASS.colour;
   const W = GRASS.wind;
   const T = GRASS.tuft;
@@ -163,18 +168,21 @@ uniform float uScale;
 uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform vec3 uFlower[ ${FLOWER_COLORS.length} ];
-varying vec3 vColor;
+centroid varying vec3 vColor;
 #include <common>
 #include <fog_pars_vertex>
 ${grassRingGlsl()}
 ${gradeGlsl(SECT_LOOK.grade)}
 ${groundTintGlsl()}
 ${grassWindGlsl()}
+${GARDEN_LAWN}
+${GARDEN_GRASS_SHADE}
 float sectGrassHash( vec2 p ) {
   vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
   p3 += dot( p3, p3.yzx + 33.33 );
   return fract( ( p3.x + p3.y ) * p3.z );
 }
+${beds ? UNDERSTORY_LEAVES : ""}
 void main() {
   // iA: rank, seed, size, kind; iB: lean, lean yaw, flower (lib/sect/grass.ts GrassInstances);
   // iCol: the root texel (grass.ts ROOT: sqrt of linear, and the greenness in alpha).
@@ -211,23 +219,50 @@ void main() {
   if ( grow <= 0.0 ) { ${CULL} }
   float green = clamp( ( iCol.a * 255.0 - ${f(ROOT.alpha0)} ) / ${f(255 - ROOT.alpha0)}, 0.0, 1.0 );
   // The ground's colour there: graded like the baked ground, under its colour patches.
-  vec3 root = sectGrade( iCol.rgb * iCol.rgb );
+  vec3 root = sectGrade( gardenLawn( iCol.rgb * iCol.rgb, iPos ) );
   root = mix( root, sectGroundTint( root, iPos ), uSectGroundLayers );
   float rootL = dot( root, vec3( 0.2126, 0.7152, 0.0722 ) );
 
   // This tuft and this blade.
   float h0 = sectGrassHash( iPos.xz * 1.37 + iA.y * 0.173 );
   float h1 = sectGrassHash( iPos.zx * 2.11 + iA.y * 0.071 + 5.3 );
+  ${beds ? /* glsl */ `
+  if (kind < .5 && iB.z > .5) {
+    vec3 leaf = root;
+    vec3 p = iPos;
+    if (iB.z > 192.) p = bedStone(h0, (.067+.58*(sizeM-.25))*grow, rootL, leaf);
+    else p = bedShoot(sizeM, grow, sizeK, root, rootL, h0, h1, toC, dist, leaf);
+    vColor = leaf * gardenGrassShade(p, rootL);
+    vec4 mvPosition = viewMatrix * vec4(p,1.);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+    return;
+  }` : ""}
   float hb = sectGrassHash( vec2( h0 * 91.7 + bi * 7.13, h1 * 53.1 + bi * 3.71 ) );
   float hc = sectGrassHash( vec2( hb * 17.9 + 0.3, h0 * 29.3 + bi * 1.9 ) );
   bool stem = flower > 0.5 && bi < 1.5;
 
-  float H = sizeM * sizeK * grow;
+  // Mown swathes alternate with longer grass under the flowering
+  // trees. Work in metres, so the pattern stays put through the camera
+  // move, wind and density changes. Keep flowers and stems at full size.
+  bool sward = kind < .5 && (
+    (abs(iPos.y-164.8)<.54 && distance(iPos.xz,vec2(125.,-765.))<55.) ||
+    (abs(iPos.y-250.)<.51 && distance(iPos.xz,vec2(185.,-1335.))<54.)
+  );
+  float shoots = 1.;
+  if (sward) {
+    vec2 q = iPos.xz;
+    float ridge = sin(dot(q,vec2(.41,.84)))*sin(dot(q,vec2(.74,-.63)));
+    float run = sin(dot(q,vec2(1.41,-2.77))+3.73*ridge)*cos(dot(q,vec2(.62,.94)));
+    shoots = .71+.21*ridge+.26*run+.32*(h1-.5);
+  }
+  float H = sizeM * sizeK * grow * shoots;
   float scaleH = clamp( H / ${f(REF_H)}, 0.5, 4.0 );
   // Blades on a sunflower spiral out to the tuft's footprint, the middle ones tallest.
   float phi = h0 * 6.2831853 + bi * 2.3999632 + ( hb - 0.5 ) * 0.7;
   vec2 outward = vec2( cos( phi ), sin( phi ) );
   float rr = sqrt( ( bi + 0.5 ) / ${f(T.blades)} ) * mix( 0.55, 1.1, hc );
+  if (sward) rr *= .97+.51*h0;
   vec3 base = iPos + vec3( outward.x, 0.0, outward.y ) * rr * ${f(T.spread)} * scaleH;
   float len = H * mix( 0.6, 1.0, hb ) * ( 1.0 - 0.3 * rr ) * ( stem ? 1.3 : 1.0 );
   // Lean as a tilt (radians along a direction): the tuft's own (grass-edge.ts leanDir: yaw 0 is
@@ -266,6 +301,7 @@ void main() {
     float sl = length( side );
     side = sl > 1e-4 ? side / sl : vec3( 1.0, 0.0, 0.0 );
     float w = max( ${f(T.width)} * mix( 0.75, 1.25, hc ) * scaleH * ( stem ? 0.5 : 1.0 ), uMinPx * px );
+    if (sward) w *= .49+.43*hb;
     t = position.y;
     mvPosition = viewMatrix * vec4( mix( base + side * position.x * w * 0.5, tip, t ), 1.0 );
   }
@@ -290,6 +326,10 @@ void main() {
     // share of the root-to-tip shading so far clumps still read as tussocks.
     col = mix( col, root, smoothstep( ${f(C.flatten[0])}, ${f(C.flatten[1])}, dist ) * ${f(1 - C.flattenKeep)} );
   }
+  if (sward) col = mix(root,col,.82);
+  if ( !head || flower < ${f(FLOWER_COLORS.length - 0.5)} ) {
+    col *= gardenGrassShade( mix( base, tip, t ), rootL );
+  }
   vColor = col;
   #include <fog_vertex>
 }
@@ -297,11 +337,13 @@ void main() {
 }
 
 const GRASS_FRAGMENT = /* glsl */ `
-varying vec3 vColor;
+// On a subpixel taper, a covered MSAA sample can be far from the pixel centre.
+// Interpolate at a covered location, keeping the colour inside the blade.
+centroid varying vec3 vColor;
 #include <common>
 #include <fog_pars_fragment>
 void main() {
-  gl_FragColor = vec4( vColor, 1.0 );
+  gl_FragColor = vec4( max(vColor, vec3(0.)), 1.0 );
   #include <colorspace_fragment>
   #include <fog_fragment>
 }
@@ -409,7 +451,7 @@ function releaseRootReader(gl: WebGLRenderer): void {
 /**
  * The root texel of every instance (grass.ts ROOT, 4 bytes each), read from the atlases on the GPU:
  * one point per instance into an RGBA8 target per atlas, read back asynchronously (no stall). The
- * atlases must already be on the GPU (the set is ready). Null when the set went meanwhile.
+ * atlases must already be on the GPU (canReadGrassRoots). Null when the set went meanwhile.
  */
 async function readRoots(gl: WebGLRenderer, inst: GrassInstances, atlases: readonly Texture[], alive: () => boolean, clock: Clock): Promise<Uint8Array | null> {
   const reader = rootReader(gl);
@@ -529,7 +571,7 @@ class Floats {
     this.a[this.n++] = v;
   }
   done(): Float32Array {
-    return this.a.slice(0, this.n);
+    return this.a.subarray(0, this.n);
   }
 }
 
@@ -652,10 +694,12 @@ function cameraPoints(set: LoadedSet, store: SectStore): Float32Array {
   return new Float32Array(out);
 }
 
-const nextTask = () => new Promise<void>((res) => setTimeout(res, 0));
-
 /** Main-thread time of a build: the total and the longest uninterrupted slice (ms). */
 class Clock {
+  constructor(private store: SectStore) {}
+  pause(): Promise<void> {
+    return sceneView(this.store) === "veiled" ? nextTask() : yieldToBrowser();
+  }
   ms = 0;
   longest = 0;
   /** The longest slice of each named step. */
@@ -667,27 +711,36 @@ class Clock {
   }
 }
 
-/** Runs a generator in slices of at most `budget` ms of main-thread time; null when cancelled. */
-async function sliced<T>(name: string, it: Generator<unknown, T>, alive: () => boolean, clock: Clock, budget = 6): Promise<T | null> {
+/**
+ * Runs a generator in slices of at most `budget` ms of main-thread time (asked at each slice when a
+ * function: lib/sect/gpu-queue.ts GRASS_SLICE); null when cancelled.
+ */
+async function sliced<T>(name: string, it: Generator<unknown, T>, alive: () => boolean, clock: Clock, budget: number | (() => number) = 6): Promise<T | null> {
+  const budgetOf = typeof budget === "function" ? budget : () => budget;
+  // A task of its own to start in: the step before may have just spent its budget in this one.
+  await clock.pause();
+  if (!alive()) return null;
   let t0 = performance.now();
+  let ms = budgetOf();
   for (;;) {
     const r = it.next();
     if (r.done) {
       clock.add(performance.now() - t0, name);
       return r.value;
     }
-    if (performance.now() - t0 > budget) {
+    if (performance.now() - t0 > ms) {
       clock.add(performance.now() - t0, name);
-      await nextTask();
+      await clock.pause();
       if (!alive()) return null;
       t0 = performance.now();
+      ms = budgetOf();
     }
   }
 }
 
 /** A plain step as one slice of its own. */
 async function step<T>(name: string, fn: () => T, alive: () => boolean, clock: Clock): Promise<T | null> {
-  await nextTask();
+  await clock.pause();
   if (!alive()) return null;
   const t0 = performance.now();
   const v = fn();
@@ -726,6 +779,7 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
 
   const kit = useMemo(() => {
     const group = new Group();
+    const beds = understoryEnabled();
     group.name = "sect.grass";
     const uniforms: GrassUniforms = {
       uTime: ctx.waterfallMaterial.uniforms.uTime as IUniform<number>,
@@ -745,8 +799,8 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
     const material = new ShaderMaterial({
       name: "sect.grass",
       // Not through UniformsUtils.merge: that would clone the shared uniforms and textures.
-      uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms },
-      vertexShader: grassVertexShader(),
+      uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...uniforms, ...SECT_LOOK_GPU, ...cragShadows(SECT_LIVE) },
+      vertexShader: grassVertexShader(beds),
       fragmentShader: GRASS_FRAGMENT,
       fog: true,
       side: DoubleSide,
@@ -760,12 +814,17 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
       base: tuftGeometry(),
       built: new Map<LoadedSet, Built>(),
       building: new Set<LoadedSet>(),
+      jobs: new GrassJobs(),
+      beds,
+      earlyRoots: typeof window !== "undefined" && earlyGrassRoots(window.location.search),
       frustum: new Frustum(),
       m: new Matrix4(),
       sphere: new Sphere(),
       warmTarget: null as WebGLRenderTarget | null,
       /** The grass program has been compiled ahead of its first draw. */
       warmed: false,
+      /** The forest floor's lift at a root (the ground's own, at the page's areas). */
+      floor: floorLift(meta.areas),
     };
   }, [ctx, meta]);
 
@@ -788,68 +847,52 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
         kit.built.delete(s);
       }
     }
+    const alive = (s: LoadedSet) => !R.unmounted && tierRef.current !== "off" && !s.dropped && live.current.includes(s);
+    for (const set of kit.building) if (!alive(set)) kit.jobs.cancel();
     if (tierName === "off" || R.running) return;
     // The ground's patch noise (shared with the ground shader where there is one).
     kit.uniforms.tSectGroundNoise.value ??= getGroundNoiseTexture();
-    const alive = (s: LoadedSet) => !R.unmounted && !s.dropped && live.current.includes(s);
     const build = async (set: LoadedSet) => {
       const name = tierRef.current;
       if (name === "off") return;
       const tier = GRASS.tiers[name];
       const ok = () => alive(set);
-      const clock = new Clock();
-      const soups = await sliced("collect", collectSoups(set, ctx), ok, clock);
-      if (!soups || soups.ground.pos.length === 0 || soups.atlases.length === 0) return;
-      const prep = await step(
-        "prep",
-        () => {
-          const cams = cameraPoints(set, store);
-          return { cams, index: camIndex(cams), sheets: soups.sheets.length > 0 ? sheetIndex(soups.sheets) : null };
-        },
-        ok,
-        clock,
-      );
-      if (!prep) return;
-      const { cams, sheets } = prep;
-      const tufts = await sliced("scatter", scatterSteps(soups.ground, prep.index, { tier, ponds: soups.ponds, sheets }), ok, clock);
-      if (!tufts) return;
-      // The edge fringe and rim bushes are extras: if they fail, the tufts still grow. The edges are
-      // found first, over several frames (grass-edge.ts keeps them for the soups, so the fringe and
-      // the bushes then take a millisecond or two).
-      let edgesFailed = false;
-      try {
-        const edges = await sliced("edges", grassEdgeSteps(soups.ground, soups.rock), ok, clock);
-        if (!edges) return;
-      } catch (e) {
-        console.warn(`[sect] grass edges for ${set.id} failed; the tufts go on without them`, e);
-        edgesFailed = true;
+      const clock = new Clock(store);
+      // Bigger slices while nothing of the scene shows (the loading screen and the ink wait for the grass).
+      const slice = () => GRASS_SLICE[sceneView(store)];
+      const collect = () => sliced("collect", collectSoups(set, ctx), ok, clock, slice);
+      let soups = await collect();
+      if (!soups || soups.ground.pos.length === 0 || soups.atlases.length === 0 || !ok()) return;
+      const noise = kit.beds && understoryBed(set.id) ? getGroundNoiseTexture().image.data : null;
+      const input = ({ ground, rock, sheets, ponds }: Soups) => ({
+        id: set.id, ground, rock, sheets, ponds, cams: cameraPoints(set, store), tier,
+        bedNoise: noise instanceof Uint8Array ? noise : undefined,
+      });
+      let placed = await kit.jobs.place(input(soups));
+      if (!ok()) return;
+      if (!placed) {
+        // A failed startup may already have taken ownership of the scratch arrays.
+        // Recollect only then, instead of copying every soup for the exceptional case.
+        if (!soups.ground.pos.byteLength) soups = await collect();
+        if (!soups || !ok()) return;
+        placed = await sliced("placement", placeGrass(input(soups)), ok, clock, slice);
+        if (!placed) return;
       }
-      const edgeOpts = { ponds: soups.ponds, sheets };
-      const edge = (name: string, fn: () => GrassInstances) => () => {
-        if (edgesFailed) return emptyInstances();
-        try {
-          return fn();
-        } catch (e) {
-          console.warn(`[sect] grass ${name} for ${set.id} failed; the tufts go on without it`, e);
-          return emptyInstances();
-        }
-      };
-      const fringe = await step("fringe", edge("fringe", () => fringeInstances(soups.ground, soups.rock, cams, edgeOpts)), ok, clock);
-      if (!fringe) return;
-      const rim = await step("rim", edge("rim bushes", () => rimClumps(soups.ground, soups.rock, cams, edgeOpts)), ok, clock);
-      if (!rim) return;
-      const all = await step("merge", () => mergeInstances([tufts, fringe, rim]), ok, clock);
-      if (!all) return;
-      // The roots are read from the atlases once they are on the GPU (the set is ready).
-      while (!set.ready) {
-        await new Promise((res) => setTimeout(res, 200));
+      const { all, fringe, rim } = placed;
+      // The roots are read from the atlases once they are on the GPU. Asked every
+      // 50 ms: the loading screen and fast travel's ink wait for the grass, and a 200 ms poll alone
+      // held them up to a fifth of a second.
+      while (!canReadGrassRoots(set, store, soups.atlases, kit.earlyRoots)) {
+        await new Promise((res) => setTimeout(res, 50));
         if (!ok()) return;
       }
       const texels = await readRoots(gl, all, soups.atlases, ok, clock);
       if (!texels) return;
-      const rooted = await sliced("roots", rootSteps(all, texels), ok, clock);
+      // Roots on the forest floor take the texel the ground is drawn with there (range-look.ts RANGE_LOOK.floor).
+      if (forestFloorOn() && (await sliced("floor", liftRootSteps(all, texels, kit.floor), ok, clock, slice)) === null) return;
+      const rooted = await sliced("roots", rootSteps(all, texels), ok, clock, slice);
       if (!rooted) return;
-      const cells = await sliced("cells", cellSteps(rooted), ok, clock);
+      const cells = await sliced("cells", cellSteps(rooted), ok, clock, slice);
       if (!cells) return;
       const draws = await step(
         "meshes",
@@ -921,8 +964,8 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
         buildMs: Math.round(clock.ms),
         longestMs: Math.round(clock.longest * 10) / 10,
         steps: clock.steps,
-        fringe: fringe.count,
-        rim: rim.count,
+        fringe,
+        rim,
         ponds: soups.ponds.map((p) => Math.round(p.level * 100) / 100),
       };
     };
@@ -957,6 +1000,7 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
     const R = runner.current;
     return () => {
       R.unmounted = true;
+      kit.jobs.cancel();
       store.report.grass = false;
       for (const b of kit.built.values()) {
         for (const d of b.draws) {
@@ -1045,7 +1089,7 @@ export function Grass({ chunks, ctx, meta, store, quality, debug }: GrassProps) 
     st.inView = pick.list.length;
     st.cells = cells;
     st.instances = instances;
-    st.triangles = instances * 9;
+    st.triangles = instances * GRASS.tuft.blades;
     st.scale = scale;
     st.cpuMs += (performance.now() - t0 - st.cpuMs) * 0.1;
     store.report.grass = busy;

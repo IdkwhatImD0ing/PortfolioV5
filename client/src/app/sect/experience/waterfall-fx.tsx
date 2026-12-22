@@ -31,7 +31,6 @@ import {
   ClampToEdgeWrapping,
   Color,
   Frustum,
-  ImageBitmapLoader,
   ImageLoader,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -52,7 +51,10 @@ import {
   Vector3,
   Vector4,
 } from "three";
-import { fogLibrary, glslFloat, type FogConstants } from "@/lib/sect/glsl";
+import { WorkerBitmapLoader } from "./bitmap-decode";
+import { CASCADE_FLOW } from "@/lib/sect/cascade";
+import { PLUNGE_GLSL } from "@/lib/sect/cascade-pool";
+import { fogLibrary, glslFloat, SCREEN_GRADE_GLSL, type FogConstants } from "@/lib/sect/glsl";
 import { SECT_LOOK } from "@/lib/sect/look";
 import type { Quality } from "@/lib/sect/runtime";
 import type { SectMeta } from "@/lib/sect/types";
@@ -68,7 +70,7 @@ import {
   type FallFoot,
 } from "@/lib/sect/water";
 import type { LoadedSet } from "./assets";
-import { enableFogEncodeOnce, getNoiseTexture, SOFT_DEPTH } from "./materials";
+import { enableFogEncodeOnce, getNoiseTexture, SECT_LOOK_GPU, sharedHazeColor, SOFT_DEPTH, veilBlending } from "./materials";
 import type { SectStore } from "./store";
 
 const f = glslFloat;
@@ -142,7 +144,8 @@ uniform vec4 uShape[ ${SLOTS} ];
 // ---------------------------------------------------------------------------------------------
 // Foam skirt
 
-function skirtMaterial(time: IUniform<number>, feet: number, sunDir: readonly [number, number, number]): ShaderMaterial {
+/** The foam skirt (exported, with the spray and mist, for the tests). */
+export function skirtMaterial(time: IUniform<number>, feet: number, sunDir: readonly [number, number, number]): ShaderMaterial {
   const S = WATERFALL_FX.skirt;
   const uniforms: Record<string, IUniform> = UniformsUtils.merge([
     UniformsLib.fog,
@@ -154,11 +157,13 @@ function skirtMaterial(time: IUniform<number>, feet: number, sunDir: readonly [n
       uHasFoam: { value: 0 },
     },
   ]);
-  // Shared objects (merge clones values): the clock, the textures and the per-foot weights.
+  // Shared objects (merge clones values): the clock, the textures and the per-foot weights, and the
+  // look's numbers (the fog chunk's haze and, on the Low tier, its frame grade read them).
   uniforms.uTime = time;
   uniforms.tNoise = { value: getNoiseTexture() };
   uniforms.tFoam = { value: null };
   uniforms.uFootW = { value: new Float32Array(Math.max(feet, 1)) };
+  uniforms.uSectLook = SECT_LOOK_GPU.uSectLook;
   const material = new ShaderMaterial({
     name: "sect.waterfall.skirt",
     transparent: true,
@@ -169,6 +174,7 @@ function skirtMaterial(time: IUniform<number>, feet: number, sunDir: readonly [n
     vertexShader: /* glsl */ `
 #include <fog_pars_vertex>
 attribute vec4 skirt;
+attribute vec2 current;
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform float uFootW[ ${Math.max(feet, 1)} ];
@@ -177,16 +183,26 @@ varying float vR;
 varying float vWidth;
 varying float vW;
 varying float vShade;
+varying vec2 vFlow;
+varying float vSplit;
+varying vec4 vLobes;
+varying vec2 vBranch;
+${PLUNGE_GLSL}
 void main() {
   vUv = uv;
   vR = skirt.x;
   vWidth = skirt.w;
+  vFlow = current * uv.y * skirt.x;
   vW = uFootW[ int( skirt.y + 0.5 ) ];
   vec3 p = position;
   // The boil heaves (most in the middle; whole turns of the angle, so the seam stays shut).
   float ang = uv.x * 6.2831853;
-  float heave = 1.0 - smoothstep( 0.0, ${f(S.boilOut)}, uv.y );
-  p.y += heave * min( vWidth / 6.0, 1.5 ) * ( 0.1 * sin( uTime * 2.3 + ang * 3.0 + uv.y * 9.0 ) + 0.07 * sin( uTime * 3.7 - ang * 5.0 + uv.y * 4.0 ) );
+  vec2 origin = position.xz - uv.y*vR*vec2(cos(ang),sin(ang));
+  vSplit = wfxSplit(origin);
+  p.y += wfxHeave(vFlow,uv.y,vWidth,vSplit,uTime);
+  vLobes = mix(vec4(.045,-.197,.108,.183),
+    vec4(wfxSource(uTime,0.),wfxSource(uTime,1.))/wfxWidth,vSplit);
+  vBranch = wfxSource(uTime,2.)/wfxWidth;
   // The mound's sides catch the low sun or turn from it (normal from the profile's slope).
   vec3 n = normalize( vec3( - skirt.z * cos( ang ), 1.0, - skirt.z * sin( ang ) ) );
   vShade = 0.8 + 0.28 * max( dot( n, uSunDir ), 0.0 ) + 0.06 * n.y;
@@ -211,6 +227,10 @@ varying float vR;
 varying float vWidth;
 varying float vW;
 varying float vShade;
+varying vec2 vFlow;
+varying float vSplit;
+varying vec4 vLobes;
+varying vec2 vBranch;
 // One return (an early return inside the branch makes ANGLE's D3D compiler warn X4000).
 float wfxFoamAt( vec2 st ) {
   float foam;
@@ -224,31 +244,78 @@ float wfxFoamAt( vec2 st ) {
   }
   return foam;
 }
+${CASCADE_FLOW}
+// Follow the water in the plunge pool instead of panning a polar map.
+// Stagger two copies so each is invisible at its reset and the texture
+// never spends long in a shearing flow. Times are seconds, d is metres.
+float advect( vec2 d, vec2 velocity, float tile, float time, float rate ) {
+  vec2 t = fract( time * rate + vec2(0., .5) );
+  float a = wfxFoamAt( (d - (t.x-.5) * velocity / rate) / tile );
+  float b = wfxFoamAt( (d - (t.y-.5) * velocity / rate) / tile + vec2(.18,.71) );
+  return mix( b, a, 1.-abs(t.x*2.-1.) );
+}
+
 void main() {
   float k = vUv.y;
-  float r = k * vR;
   float wd = max( vWidth, 1.0 );
-  // Two layers drifting outward; whole tiles around the ring, so the seam does not show.
-  float n0 = max( 1.0, floor( 3.14159 * vR / ${f(S.tile[0])} + 0.5 ) );
-  float n1 = max( 1.0, floor( 3.14159 * vR / ${f(S.tile[1])} + 0.5 ) );
-  vec2 q0 = vec2( vUv.x * n0, ( r - uTime * ${f(S.outward[0])} ) / ${f(S.tile[0])} );
-  vec2 q1 = vec2( vUv.x * n1 + 0.37, ( r - uTime * ${f(S.outward[1])} ) / ${f(S.tile[1])} + 0.21 );
-  float f0 = wfxFoamAt( q0 );
-  float f1 = wfxFoamAt( q1 );
-  float foam = max( f0, f1 * 0.85 );
-  // White water: solid on the boil, breaking into lace outward (in widths of the fall).
-  float th = smoothstep( 0.2 * wd, 1.05 * wd, r ) * 0.9;
-  float white = smoothstep( th - 0.12, th + 0.12, foam );
-  white = max( white, 1.0 - smoothstep( 0.18 * wd, 0.4 * wd, r ) );
-  // Aerated water under it, out past the bake's foam disc (0.85 x width), darkening into the pool.
-  float veil = 0.92 * ( 1.0 - smoothstep( 1.15 * wd, 1.42 * wd, r + ( f0 - 0.5 ) * 1.2 ) );
-  float a = max( white, veil ) * ( 1.0 - smoothstep( 0.86, 1.0, k + ( f1 - 0.5 ) * 0.1 ) );
-  a *= vW;
-  if ( a < 0.01 ) discard;
-  // Ripples running outward through the churned water.
-  float rip = sin( ( r - uTime * 1.4 ) * 3.9 + ( f0 - 0.5 ) * 2.5 );
-  vec3 water = mix( uWater, uDeep, smoothstep( 0.35 * wd, 1.1 * wd, r ) ) * ( 0.85 + 0.3 * f1 + 0.12 * rip );
-  vec3 col = mix( water, uFoam * ( 0.8 + 0.2 * foam ), white ) * vShade;
+  vec2 flow = vFlow / wd;
+  float hit = uTime - cascadeTime;
+  // Two uneven sources eject water down the length of the pool. Small
+  // eddies turn back into the flow near each side of the plunge.
+  vec2 st = flow * vec2(.91,1.12) - vec2(.114*uTime,.02*uTime);
+  float eddy = texture2D( tNoise, st ).r;
+  float swirl = texture2D( tNoise, st*2.34 + .34*eddy ).r;
+  vec2 p = flow + vec2(.08*(swirl-.5),.17*(eddy-.5));
+  vec2 a0 = p - vLobes.xy;
+  vec2 a1 = p - vLobes.zw;
+  float d0 = length( a0 * vec2(1.13,1.32) );
+  float d1 = length( a1 * vec2(.87,1.11) );
+  float d = min( d0+.042, d1 );
+  float pulse = cascadePulse(hit - .63*d*wd);
+  // The stream from the spur has a shorter flight after deflection.
+  // It makes a small secondary boil beside the main plunge.
+  vec2 a2 = p - vBranch;
+  float d2 = length(vec2(a2.x*.94,a2.y*1.37-.36*a2.x));
+  float rim = d2+.22*(.48-eddy)+.14*(swirl-.52);
+  float eject = vSplit * (1.-smoothstep(.018,.49,rim));
+  float spurPulse = spillPulse(uTime - strikeTime - spillTime - .67*length(a2)*wd);
+  vec2 velocity = (a0 / (.09+d0) + a1 / (.09+d1)) * ${f(S.outward[1])};
+  velocity += vec2( ${f(S.outward[0])} + (swirl-.5)*1.33, (eddy-.5)*1.65 );
+  velocity *= (.87+.24*pulse) * (1.-.63*smoothstep(.17,.96,d));
+  vec2 branch = (1.34*spurPulse/(.11+d2))*a2;
+  branch += vec2(.51,.14) + vec2(-a2.y,a2.x)*(1.7+1.3*eddy);
+  velocity = mix(velocity,branch,eject);
+  float f0 = advect(vFlow, velocity, ${f(S.tile[0])}, uTime, .54);
+  float f1 = advect(vFlow, velocity*.83, ${f(S.tile[1])}, uTime, .79);
+  float foam = .69*f0 + .31*f1;
+  float edge = d + (.50 - eddy)*.44 + (.51 - swirl)*.31 + (.95-pulse)*.25;
+  // A ragged fan of bubbles drifts forward on the surface. Its outer
+  // edge outruns the turbulent pool and catches the smaller side jet.
+  float fan = smoothstep(-.09,.26,p.x) * (1.-smoothstep(.18,.81,abs(p.y)));
+  edge -= vSplit * (.047+fan*(.13+.057*pulse));
+  float boil = 1. - smoothstep(.035,.49,edge);
+  float th = .27 + smoothstep(.09,.93,edge) * .66;
+  float lace = smoothstep(th-.16,th+.12,foam+.23*(swirl-.5));
+  float air = smoothstep(.17,.94,eject*spurPulse*(.29+foam+swirl*.44));
+  float fringe = smoothstep(.45,.66,.67*f1+.33*swirl+.11*(pulse-.83));
+  float gather = vSplit * fringe * (1.-smoothstep(.57,.91,edge));
+  float white = max( max((.54+.43*foam)*boil, lace), max(air,.74*gather) );
+  float turbidity = (.76+.23*foam) * (1. - smoothstep(.26,.89,edge));
+  float veil = max(.63*eject,turbidity);
+  float a = max( white, veil ) * (1. - smoothstep(.78,1.,k)) * vW;
+  if ( a < .01 ) discard;
+
+  // Low capillary crests break up the bands of reflected white water.
+  float w0 = d0*wd*6.81 - uTime*8.7 + 2.91*eddy;
+  float w1 = d1*wd*8.31 - uTime*8.5 + 3.41*swirl;
+  float w2 = d2*wd*6.26 - uTime*8.35 + 2.7*(swirl-.5);
+  float rip = mix(.57*sin(w0) + .43*sin(w1),sin(w2),.83*eject) + .39*(f1-.5);
+  vec3 water = mix( uWater, uDeep, smoothstep(.16,.91,edge) ) * (.81+.37*f1+.32*rip);
+  water += vec3(.081,.12,.166) * smoothstep(.51,1.,rip+.42*(foam-.5));
+  float trough = vSplit * (1.-smoothstep(.19,.65,edge)) * (1.-smoothstep(.05,.59,rip));
+  water *= 1.-.47*trough;
+  vec3 froth = uFoam * (.32 + .41*foam + .41*swirl + .06*rip) * (1.-.29*trough);
+  vec3 col = mix( water, froth, white ) * vShade;
   gl_FragColor = vec4( col, a );
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -256,13 +323,13 @@ void main() {
 `,
   });
   enableFogEncodeOnce(material);
-  return material;
+  return veilBlending(material);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Spray
 
-function sprayMaterial(fog: FogConstants, fogColor: string, sunColor: string, time: IUniform<number>): ShaderMaterial {
+export function sprayMaterial(fog: FogConstants, fogColor: string, sunColor: string, time: IUniform<number>): ShaderMaterial {
   const S = WATERFALL_FX.spray;
   return new ShaderMaterial({
     name: "sect.waterfall.spray",
@@ -275,7 +342,9 @@ function sprayMaterial(fog: FogConstants, fogColor: string, sunColor: string, ti
       uViewH: { value: 1080 },
       uColor: { value: new Color(WFX_COLORS.spray) },
       uSun: { value: new Color(sunColor) },
-      uFogColor: { value: new Color(fogColor) },
+      // The land's haze and the look's numbers (materials.ts), as the mist round it.
+      uFogColor: sharedHazeColor(fogColor),
+      ...SECT_LOOK_GPU,
     },
     vertexShader: /* glsl */ `
 attribute vec4 iSeed;
@@ -289,14 +358,20 @@ varying vec3 vDir;
 varying float vDist;
 varying float vGlint;
 ${WFX_GLSL}
+${PLUNGE_GLSL}
 void main() {
   if ( uSlots < 0.5 ) { ${CULL} }
   int slot = int( mod( iIndex, uSlots ) );
   vec4 foot = uFeet[ slot ];
   vec4 shape = uShape[ slot ];
   vec3 vel;
-  vec4 d = wfxSpray( iSeed, uTime, shape.x, shape.y, vel );
-  float a = d.w * foot.w;
+  float sideJet = mod(floor(iIndex / uSlots),5.) < .5 ? wfxSplit(foot.xz) : 0.;
+  vec4 d = wfxSpray( iSeed, uTime, shape.x * (1.-.46*sideJet), shape.y, vel );
+  float period = mix( ${f(S.period[0])}, ${f(S.period[1])}, iSeed.x );
+  float thrown = uTime - fract( uTime / period + iSeed.w ) * period;
+  d.xz += sideJet * (wfxPourFrame*(wfxFlowFrame*wfxSource(thrown,2.)));
+  float pressure = sideJet>.5 ? spillPulse(thrown-strikeTime-spillTime) : cascadePulse(thrown-cascadeTime);
+  float a = d.w * foot.w * clamp( 0.88 + 1.34*(pressure - .94), .30, 1. );
   if ( a < 0.003 ) { ${CULL} }
   vec3 c = foot.xyz + d.xyz;
   vec3 toC = c - cameraPosition;
@@ -319,8 +394,8 @@ void main() {
   vAlpha = a;
   vDir = fwd;
   vDist = dist;
-  // Glints re-rolled eight times a second.
-  vGlint = wfxHash( iSeed.y * 31.7 + floor( uTime * 8.0 + iSeed.w * 8.0 ) );
+  // Continuous light on a moving drop: no step changes when the camera rests.
+  vGlint = 0.5 + 0.5 * sin( 10.2 * uTime + iSeed.y * 31.7 + iSeed.w * 8.0 );
   gl_Position = projectionMatrix * viewMatrix * vec4( wp, 1.0 );
 }
 `,
@@ -341,8 +416,9 @@ void main() {
   if ( a < 0.01 ) discard;
   // Drops between the eye and the sun light up (forward scatter); a few glint past 1.0 for bloom.
   float toward = pow( max( dot( vDir, SECT_SUN_DIR ), 0.0 ), 6.0 );
-  vec3 col = uColor * ( 0.82 + 0.2 * ( 1.0 - q ) ) + uSun * toward * ( 0.5 + 1.8 * step( 0.8, vGlint ) );
+  vec3 col = uColor * ( 0.82 + 0.2 * ( 1.0 - q ) ) + uSun * toward * ( 0.5 + 1.8 * smoothstep( 0.82, 1.0, vGlint ) );
   gl_FragColor = vec4( wfxFog( col, uFogColor, vDir, vDist ), a );
+${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
 }
 `,
@@ -352,8 +428,8 @@ void main() {
 // ---------------------------------------------------------------------------------------------
 // Mist puffs
 
-function puffMaterial(fog: FogConstants, fogColor: string, time: IUniform<number>): ShaderMaterial {
-  return new ShaderMaterial({
+export function puffMaterial(fog: FogConstants, fogColor: string, time: IUniform<number>): ShaderMaterial {
+  return veilBlending(new ShaderMaterial({
     name: "sect.waterfall.mist",
     transparent: true,
     depthWrite: false,
@@ -369,7 +445,9 @@ function puffMaterial(fog: FogConstants, fogColor: string, time: IUniform<number
       uLit: { value: new Color(WFX_COLORS.mistLit) },
       uShade: { value: new Color(WFX_COLORS.mistShade) },
       uRim: { value: new Color(WFX_COLORS.mistRim) },
-      uFogColor: { value: new Color(fogColor) },
+      // The land's haze and the look's numbers (materials.ts), as the spray.
+      uFogColor: sharedHazeColor(fogColor),
+      ...SECT_LOOK_GPU,
     },
     vertexShader: /* glsl */ `
 attribute vec4 iSeed;
@@ -385,13 +463,16 @@ varying float vViewZ;
 varying float vRadius;
 varying float vUp;
 ${WFX_GLSL}
+${PLUNGE_GLSL}
 void main() {
   if ( iSlot.x >= uSlots || iSlot.y >= uPerFoot ) { ${CULL} }
   int slot = int( iSlot.x + 0.5 );
   vec4 foot = uFeet[ slot ];
   vec4 shape = uShape[ slot ];
   vec3 look;
-  vec4 p = wfxPuff( iSeed, uTime, shape.x, shape.y, look );
+  float sideJet = mod(iSlot.y,5.) < .5 ? wfxSplit(foot.xz) : 0.;
+  vec4 p = wfxPuff( iSeed, uTime, shape.x * (1.-.34*sideJet), shape.y, look );
+  p.xz += sideJet * (wfxPourFrame*wfxSide);
   vec3 c = foot.xyz + p.xyz;
   float radius = p.w;
   vec3 toC = c - cameraPosition;
@@ -406,7 +487,7 @@ void main() {
   // A slow turn per puff, so the frames do not repeat in step.
   float spin = iSeed.x * 6.2831853 + uTime * ( iSeed.y - 0.5 ) * 0.25;
   vec2 q = mat2( cos( spin ), sin( spin ), - sin( spin ), cos( spin ) ) * position.xy;
-  vec3 wp = c + ( r * q.x + u * q.y ) * radius;
+  vec3 wp = c + ( r * (1.28*q.x - .28*q.y) + u * q.y ) * radius;
   vUv = position.xy;
   vLook = vec3( a, look.y, look.z );
   vDir = fwd;
@@ -455,7 +536,7 @@ void main() {
     dens = 1.0 - smoothstep( 0.15, 1.0, q + ( n - 0.5 ) * 0.5 );
   }
   // The bottom melts into the pool (no straight cut, also on the low tier without scene depth).
-  float a = dens * vLook.x * smoothstep( -1.0, -0.2, vUp );
+  float a = dens * vLook.x * smoothstep( -1.0, -0.2, vUp ) * (1.-smoothstep(.81,1.,q));
   a *= wfxSoftFade( vViewZ, vRadius * 0.5 );
   if ( a < 0.003 ) discard;
   // Lit tops, shaded undersides, a warm rim looking toward the sun.
@@ -463,10 +544,11 @@ void main() {
   vec3 col = mix( uShade, uLit, light );
   col += uRim * pow( max( dot( vDir, SECT_SUN_DIR ), 0.0 ), 4.0 ) * ( 1.0 - dens ) * 0.8;
   gl_FragColor = vec4( wfxFog( col, uFogColor, vDir, vDist ), a );
+${SCREEN_GRADE_GLSL}
   #include <colorspace_fragment>
 }
 `,
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -509,7 +591,7 @@ function loadFxImage(url: string, tex: Texture, isLive: () => boolean, onReady: 
   };
   const failed = () => console.warn(`[sect] ${url} did not load; the waterfall foot keeps its stand-in`);
   if (typeof createImageBitmap !== "undefined") {
-    new ImageBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(url, done, undefined, failed);
+    new WorkerBitmapLoader().setOptions({ premultiplyAlpha: "none", colorSpaceConversion: "none" }).load(url, done, undefined, failed);
   } else {
     new ImageLoader().load(url, done, undefined, failed);
   }
@@ -550,12 +632,13 @@ export function WaterfallFx({ meta, base, time, sets, store, fog, quality, overl
     skirtGeo.setAttribute("position", new BufferAttribute(sk.positions, 3));
     skirtGeo.setAttribute("uv", new BufferAttribute(sk.uv, 2));
     skirtGeo.setAttribute("skirt", new BufferAttribute(sk.skirt, 4));
+    skirtGeo.setAttribute("current", new BufferAttribute(sk.current, 2));
     skirtGeo.setIndex(new BufferAttribute(sk.index, 1));
     skirtGeo.computeBoundingSphere();
     const skirtMat = skirtMaterial(time, feet.length, meta.sun.direction);
     const skirt = new Mesh(skirtGeo, skirtMat);
     skirt.name = "sect.waterfall.skirt";
-    // Before the sheets (renderOrder 2): the water falls into the foam.
+    // After the pool and before the sheets so the water falls into the foam.
     skirt.renderOrder = 1;
     skirt.visible = false;
 

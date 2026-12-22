@@ -1323,6 +1323,10 @@ img.sc-cover {
 /* ---- summary panel (over the scene) ---------------------------------------------------------- */
 .sect-panel.sc-panel {
   position: fixed;
+  /* Keep the paper and brush marks in their own layer. Repainting these at
+     first visibility can block Chrome's GPU thread as the camera passes. */
+  contain: paint;
+  will-change: transform, opacity;
   z-index: 20;
   left: 1rem;
   right: 1rem;
@@ -1330,6 +1334,8 @@ img.sc-cover {
   max-width: 24rem;
   padding: 1.25rem 1.4rem 1.3rem;
   border-radius: 3px;
+  /* Avoid the large blurred shadow when the panel first enters over a moving canvas. */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.32), 0 4px 0 rgba(13, 10, 19, 0.16);
   background:
     url("../assets/paper.webp") 0 0 / 256px 256px,
     rgba(13, 10, 19, 0.895);
@@ -1337,6 +1343,10 @@ img.sc-cover {
      every frame, so the blur was recomputed every frame, and at 0.895 cover it cannot be seen. */
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+.sc-panel[inert] {
+  pointer-events: none;
 }
 
 .sc-panel-title {

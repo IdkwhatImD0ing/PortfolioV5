@@ -7,7 +7,7 @@
  *   Their meshes are listed for picking; the bounding volume hierarchy that makes a pick cost
  *   microseconds is built later, in idle time (ensureBvh, called by the canvas).
  * - draw calls: static meshes that share a material are merged per spatial cell (the stand-in has
- *   ~1,900 draw calls before this). Instanced meshes stay as they are; baked chunks
+ *   ~1,900 draw calls before this). Small instance batches join those cells, large ones and baked chunks
  *   (extras.chunk) stay separate so the GPU can skip the ones off screen. Backdrop nodes that stand
  *   in for an area (extras.proxyOf) only merge with the same area's proxies, so the page can hide
  *   them while that area's own chunk is drawn.
@@ -45,10 +45,12 @@ import { acceleratedRaycast, MeshBVH } from "three-mesh-bvh";
 import { isBakedMote } from "@/lib/sect/life";
 import { hotspotSurface, hotspotTint } from "@/lib/sect/look";
 import type { HotspotInfo } from "@/lib/sect/types";
-import { anyMissingColor, repairColors } from "@/lib/sect/vertex-colors";
+import { anyMissingColor, REPAIR_SLICE, repairColorSteps } from "@/lib/sect/vertex-colors";
 import {
   bakedDetail,
   commitBuilt,
+  isNearTreeMaterial,
+  isTreeCardMaterial,
   markBuiltSliced,
   patchCardMaterial,
   patchMaterial,
@@ -56,6 +58,8 @@ import {
   prepareNeedleCard,
   type DetailUniforms,
 } from "./materials";
+import { closeImage, releaseAfterUpload } from "./texture-image";
+export { imageClosed } from "./texture-image";
 
 export interface HotspotEntry extends HotspotInfo {
   /** Highlight strength shared by the hotspot's material copies (0 off, about 1 on). */
@@ -114,6 +118,15 @@ function hotspotOf(o: Object3D): { id: string; label: string } | null {
   return null;
 }
 
+/**
+ * A mesh of the backdrop's far set: node far.c<n> under backdrop.far. The loader strips the dots from names
+ * ("farc0" under "backdropfar"), so both spellings count.
+ */
+export function isFarSetMesh(o: Object3D): boolean {
+  if (!/^far\.?c\d+$/i.test(o.name)) return false;
+  return o.parent === null || /^backdrop\.?far$/i.test(o.parent.name) || o.parent.name === "";
+}
+
 /** The area a backdrop node stands in for (extras.proxyOf on it or an ancestor), or null. */
 export function proxyOf(o: Object3D): string | null {
   let cur: Object3D | null = o;
@@ -168,6 +181,103 @@ function* toFloat32(src: BufferGeometry): Generator<void, BufferGeometry, void> 
 
 /** Vertices or indices handled between two checks of a sliced prepare's time budget (merge, bounds). */
 const MERGE_STEP = 32768;
+
+/** One static mesh or one instance of a small batch, with a root-relative transform. */
+interface Part {
+  mesh: Mesh;
+  matrix: Matrix4;
+}
+
+/** Tightly packed 2-D UVs, so a typed array copy keeps the coordinates the exporter wrote. */
+function packedUV(a: BufferAttribute | InterleavedBufferAttribute | undefined, count: number, floats: boolean): boolean {
+  if (!a || a.itemSize !== 2 || a.array.length !== count * 2 || a.count !== count) return false;
+  return floats ? a.array instanceof Float32Array && !a.normalized : a.array instanceof Uint16Array && a.normalized;
+}
+
+/** Transform one slice of a tree directly into its cell's position buffer. */
+function writeTreePositions(
+  out: Float32Array,
+  base: number,
+  source: ReturnType<typeof rawLayout>,
+  matrix: Matrix4,
+  from: number,
+  end: number,
+): void {
+  const { array, offset, stride } = source;
+  const e = matrix.elements;
+  let j = (base + from) * 3;
+  for (let i = from, k = offset + from * stride; i < end; i++, k += stride) {
+    // As toFloat32 followed by applyMatrix4, including the first rounding to single precision.
+    const x = Math.fround(Math.max(array[k] / 32767, -1));
+    const y = Math.fround(Math.max(array[k + 1] / 32767, -1));
+    const z = Math.fround(Math.max(array[k + 2] / 32767, -1));
+    out[j++] = e[0] * x + e[4] * y + e[8] * z + e[12];
+    out[j++] = e[1] * x + e[5] * y + e[9] * z + e[13];
+    out[j++] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  }
+}
+
+/**
+ * The near trees in the packed scene account for over 12,000 parts. Skip the clone of every part
+ * in floats followed by another copy into the merged buffers. Write the final arrays in place,
+ * keeping the export's UV precision. Only the needle and twig cut-outs read a second UV set.
+ * The opaque trunk primitive inherits a placeholder from the same Blender mesh.
+ * Keep the general merge for all other layouts.
+ */
+function* treeCell(parts: readonly Part[]): Generator<void, BufferGeometry | null, void> {
+  const material = parts[0].mesh.material as MeshBasicMaterial;
+  if (!material.isMeshBasicMaterial || !isNearTreeMaterial(material)) return null;
+  const second = /^trees\.needle\./i.test(material.name);
+  if (!second && (material.map?.channel || material.aoMap || material.lightMap || material.alphaMap)) return null;
+  const floatUV1 = parts[0].mesh.geometry.getAttribute("uv1")?.array instanceof Float32Array;
+  let vertices = 0;
+  let indices = 0;
+  for (const { mesh, matrix } of parts) {
+    const g = mesh.geometry;
+    const { position, uv, uv1 } = g.attributes;
+    const e = matrix.elements;
+    if (!g.index || g.index.count % 3 !== 0 || Object.keys(g.attributes).length !== (uv1 ? 3 : 2)) return null;
+    if (!position || position.itemSize !== 3 || !position.normalized || !(position.array instanceof Int16Array)) return null;
+    if (!packedUV(uv, position.count, false) || (second && !packedUV(uv1, position.count, floatUV1))) return null;
+    if (e[3] !== 0 || e[7] !== 0 || e[11] !== 0 || e[15] !== 1) return null;
+    vertices += position.count;
+    indices += g.index.count;
+  }
+
+  const pos = new Float32Array(vertices * 3);
+  const uv = new Uint16Array(vertices * 2);
+  const uv1 = second ? new (floatUV1 ? Float32Array : Uint16Array)(vertices * 2) : null;
+  const index = vertices <= 65535 ? new Uint16Array(indices) : new Uint32Array(indices);
+  let base = 0;
+  let at = 0;
+  for (const { mesh, matrix } of parts) {
+    const g = mesh.geometry;
+    const a = g.attributes.position;
+    const source = rawLayout(a);
+    for (let i = 0; i < a.count; i += FLOAT_STEP) {
+      writeTreePositions(pos, base, source, matrix, i, Math.min(i + FLOAT_STEP, a.count));
+      if (i + FLOAT_STEP < a.count) yield;
+    }
+    uv.set(g.attributes.uv.array, base * 2);
+    if (uv1) uv1.set(g.attributes.uv1.array, base * 2);
+    const src = g.index!.array;
+    const flip = matrix.determinant() < 0;
+    for (let i = 0; i < src.length; i += 3) {
+      index[at++] = src[i] + base;
+      index[at++] = src[i + (flip ? 2 : 1)] + base;
+      index[at++] = src[i + (flip ? 1 : 2)] + base;
+      if (i % (FLOAT_STEP * 3) === FLOAT_STEP * 3 - 3) yield;
+    }
+    base += a.count;
+    yield;
+  }
+  const out = new BufferGeometry();
+  out.setAttribute("position", new BufferAttribute(pos, 3));
+  out.setAttribute("uv", new BufferAttribute(uv, 2, true));
+  if (uv1) out.setAttribute("uv1", new BufferAttribute(uv1, 2, !floatUV1));
+  out.setIndex(new BufferAttribute(index, 1));
+  return out;
+}
 
 /**
  * mergeGeometries(geoms, false) for the toFloat32 copies a prepare merges (plain Float32 attributes,
@@ -297,41 +407,6 @@ function signature(g: BufferGeometry): string {
   return `${attrs}|${g.index ? "i" : "n"}|${Object.keys(g.morphAttributes).length}`;
 }
 
-/** Decoded images this module has closed (shared by a texture and its clones, so kept by image). */
-const closedImages = new WeakSet<object>();
-
-function closeImage(img: ImageBitmap): void {
-  closedImages.add(img);
-  img.close();
-}
-
-/**
- * True once the texture's decoded image is closed (after its upload, or with its set). Its GPU copy
- * is then the only one: anything that would make three upload it again (needsUpdate, a new
- * anisotropy or filter, which three keeps as a separate GPU texture, or a draw after dispose())
- * would upload an empty image and draw black.
- */
-export function imageClosed(tex: Texture): boolean {
-  const img = tex.image as object | null | undefined;
-  return img != null && closedImages.has(img);
-}
-
-/**
- * three keeps each decoded ImageBitmap in memory after uploading it (about 67 MB per 4096 atlas).
- * Close it once the texture is on the GPU; the size is kept in userData for shaders that need it.
- */
-function releaseAfterUpload(tex: Texture): void {
-  const img = tex.image as { width?: number; height?: number; close?: () => void } | null;
-  if (!img || typeof ImageBitmap === "undefined" || !(img instanceof ImageBitmap)) return;
-  tex.userData.size = [img.width, img.height];
-  if (tex.userData.releaseHooked) return;
-  tex.userData.releaseHooked = true;
-  tex.onUpdate = () => {
-    closeImage(tex.image as ImageBitmap);
-    tex.onUpdate = null;
-  };
-}
-
 function textureSize(tex: Texture | null | undefined): Vector2 {
   const s = tex?.userData?.size as [number, number] | undefined;
   if (s) return new Vector2(s[0], s[1]);
@@ -388,9 +463,11 @@ function normalisedScale(a: BufferAttribute | InterleavedBufferAttribute): numbe
  * Vertex-colour (baked.vc) meshes: fills the vertices the bake left pure black (see
  * lib/sect/vertex-colors.ts). Once per geometry. A mesh with no black vertex (most of them) is told
  * from its raw array, before any copy; the positions are copied only if the fallback needs them,
- * and only the filled vertices are written back.
+ * and only the filled vertices are written back. A generator: it yields every few thousand
+ * vertices (REPAIR_SLICE), so a large mesh is spread over a sliced prepare's tasks (one backdrop
+ * piece took 30-60 ms in one go).
  */
-function repairVertexColors(mesh: Mesh): void {
+function* repairVertexColors(mesh: Mesh): Generator<void, void, void> {
   const g = mesh.geometry;
   const col = g.getAttribute("color") as BufferAttribute | InterleavedBufferAttribute | undefined;
   const pos = g.getAttribute("position");
@@ -400,12 +477,20 @@ function repairVertexColors(mesh: Mesh): void {
   if (Array.isArray(mesh.material) || !/^baked\.vc/i.test(mat.name) || col.itemSize < 3) return;
   const n = col.count;
   const raw = rawLayout(col);
-  if (!anyMissingColor(raw.array, n, raw.stride, raw.offset, normalisedScale(col))) return;
+  const scale = normalisedScale(col);
+  // The same test over runs of vertices (it stops at the first black one).
+  let missing = false;
+  for (let v0 = 0; v0 < n && !missing; v0 += REPAIR_SLICE) {
+    missing = anyMissingColor(raw.array, Math.min(REPAIR_SLICE, n - v0), raw.stride, raw.offset + v0 * raw.stride, scale);
+    yield;
+  }
+  if (!missing) return;
   const colors = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     colors[i * 3] = col.getX(i);
     colors[i * 3 + 1] = col.getY(i);
     colors[i * 3 + 2] = col.getZ(i);
+    if (i % REPAIR_SLICE === REPAIR_SLICE - 1) yield;
   }
   const positions = () => {
     const p = new Float32Array(pos.count * 3);
@@ -416,9 +501,13 @@ function repairVertexColors(mesh: Mesh): void {
     }
     return p;
   };
-  const filled = repairColors(colors, positions, g.index ? g.index.array : null);
+  const filled = yield* repairColorSteps(colors, positions, g.index ? g.index.array : null);
   if (filled.length === 0) return;
-  for (const v of filled) col.setXYZ(v, colors[v * 3], colors[v * 3 + 1], colors[v * 3 + 2]);
+  for (let k = 0; k < filled.length; k++) {
+    const v = filled[k];
+    col.setXYZ(v, colors[v * 3], colors[v * 3 + 1], colors[v * 3 + 2]);
+    if (k % REPAIR_SLICE === REPAIR_SLICE - 1) yield;
+  }
   if ((col as InterleavedBufferAttribute).isInterleavedBufferAttribute) (col as InterleavedBufferAttribute).data.needsUpdate = true;
   else (col as BufferAttribute).needsUpdate = true;
 }
@@ -506,16 +595,35 @@ export const PREPARE_SLICE_MS = 5;
 
 export interface SliceOptions {
   signal?: AbortSignal;
-  /** Time per slice (ms); PREPARE_SLICE_MS by default. */
-  budgetMs?: number;
+  /**
+   * Time per slice (ms); PREPARE_SLICE_MS by default. A function is asked at the start of every slice
+   * (the page's pace: more behind the loading screen, lib/sect/gpu-queue.ts PREPARE_SLICE).
+   */
+  budgetMs?: number | (() => number);
   /** Waits between two slices (default: yieldToBrowser). */
   pause?: () => Promise<void>;
   /** The clock (default performance.now). */
   now?: () => number;
 }
 
+/** A slice's time budget as a function asked at each slice (SliceOptions.budgetMs; PREPARE_SLICE_MS when absent or not a number). */
+export function sliceBudget(b: SliceOptions["budgetMs"]): () => number {
+  const ok = (x: number) => (Number.isFinite(x) && x >= 0 ? x : PREPARE_SLICE_MS);
+  if (typeof b === "function") {
+    return () => {
+      try {
+        return ok(b());
+      } catch {
+        return PREPARE_SLICE_MS;
+      }
+    };
+  }
+  const v = ok(b ?? PREPARE_SLICE_MS);
+  return () => v;
+}
+
 /** Resolves in a task of its own: a message to this window (no 4 ms clamp, unlike a chain of timeouts). */
-function nextTask(): Promise<void> {
+export function nextTask(): Promise<void> {
   if (typeof MessageChannel === "undefined") return new Promise((r) => setTimeout(r, 0));
   return new Promise((resolve) => {
     const ch = new MessageChannel();
@@ -549,12 +657,13 @@ export function yieldToBrowser(): Promise<void> {
  */
 export async function prepareSceneSliced(root: Object3D, opts: PrepareOptions, slice: SliceOptions = {}): Promise<PrepareResult> {
   const now = slice.now ?? (() => performance.now());
-  const budget = slice.budgetMs ?? PREPARE_SLICE_MS;
+  const budgetOf = sliceBudget(slice.budgetMs);
   const pause = slice.pause ?? yieldToBrowser;
   slice.signal?.throwIfAborted();
   const steps = prepareSteps(root, opts);
   try {
     let t0 = now();
+    let budget = budgetOf();
     for (;;) {
       const r = steps.next();
       if (r.done) return r.value;
@@ -562,6 +671,7 @@ export async function prepareSceneSliced(root: Object3D, opts: PrepareOptions, s
       await pause();
       slice.signal?.throwIfAborted();
       t0 = now();
+      budget = budgetOf();
     }
   } catch (e) {
     // Ends the generator where it stopped (it holds the copies; nothing else does).
@@ -676,6 +786,9 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
   };
 
   const mergeable: Mesh[] = [];
+  let farRock: Material | null = null;
+  let standInRock: Material | null = null;
+  const standInCards = new Map<Material, Material>();
 
   for (const mesh of meshes) {
     yield;
@@ -683,7 +796,7 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
       mesh.material = mesh.material.map(prepMaterial);
       continue;
     }
-    repairVertexColors(mesh);
+    yield* repairVertexColors(mesh);
     let mat = mesh.material as Material;
 
     if (/^water\./i.test(mat.name) && opts.waterSheetMaterial) {
@@ -701,6 +814,43 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
       continue;
     }
 
+    // The backdrop's far set (nodes far.c<n>: peaks and ridges only ever seen from far) is one vertex-coloured
+    // material with no detail class, so its spires drew as smooth clay tubes. They are rock: a copy of the
+    // material tagged as rock gets the same world-space rock detail and far strata the areas' cliffs get (its
+    // green gate leaves canopy and moss alone). The areas' stand-ins (proxy.<area>) hold buildings too and keep
+    // the plain material.
+    if (mat.name === "baked.vc" && !mat.userData?.detail && isFarSetMesh(mesh)) {
+      if (!farRock) {
+        farRock = mat.clone();
+        farRock.name = "baked.vc.far.rock";
+        farRock.userData = { ...mat.userData, detail: "rock" };
+        farRock.defines = { ...(mat.defines ?? {}), SECT_FAR_SET: "" };
+      }
+      mat = farRock;
+    } else if (mat.name === "baked.vc" && !mat.userData?.detail && proxyOf(mesh) !== null) {
+      // An area's stand-in: the same layers on its rock faces only (detail.ts SECT_STANDIN picks them by colour).
+      if (!standInRock) {
+        standInRock = mat.clone();
+        standInRock.name = "baked.vc.standin.rock";
+        standInRock.userData = { ...mat.userData, detail: "rock" };
+        standInRock.defines = { ...(mat.defines ?? {}), SECT_FAR_SET: "", SECT_STANDIN: "" };
+      }
+      mat = standInRock;
+    } else if (isTreeCardMaterial(mat) && proxyOf(mesh) !== null) {
+      // An area's stand-in trees. In the file they share one card material with the backdrop's own far trees.
+      // The crown shells cut the far trees' cards past a distance through a uniform on that material
+      // (veg-mesh.ts setCardFarCut), and stand-ins have no shells: on a copy with its own uniform they keep
+      // their cards. Sharing it left the far spires bare on High.
+      let copy = standInCards.get(mat);
+      if (!copy) {
+        copy = mat.clone();
+        const own = { ...mat.userData };
+        delete own.sectCardFar;
+        copy.userData = own;
+        standInCards.set(mat, copy);
+      }
+      mat = copy;
+    }
     mat = prepMaterial(mat);
 
     // The tag sits on the node, or (for a primitive of a multi-material node, e.g. a hotspot's
@@ -756,7 +906,18 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
         if (surface) copy.userData.sectSurface = surface;
         // patchMaterial only applies the tone curve to lit (standard) materials. The copy keeps
         // its rock / ground detail (userData is copied with it).
-        patchMaterial(copy, { lit: true, exposure: opts.exposure, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail) });
+        // The scan's supplemental lighting follows the export's vertex
+        // indices. Retain the ordinary material on earlier or edited packs.
+        const guardian = hs.id === "gate-lions" && !!opts.detail &&
+          mesh.geometry.attributes.position.count === 55476 && mesh.geometry.index?.count === 167976;
+        const vessel = hs.id === "forge" && !!opts.detail &&
+          mesh.geometry.attributes.position.count === 13250 && mesh.geometry.index?.count === 37020;
+        patchMaterial(copy, {
+          lit: true, exposure: opts.exposure, subject: hs.id, highlight: entry.uniform, detail: bakedDetail(copy, opts.detail),
+          guardian, vessel, weaponDetail: hs.id === "gate-swords" && !!opts.detail,
+          registry: (hs.id === "mission" || hs.id.startsWith("role:")) && !!opts.detail,
+          pavilion: (hs.id === "resume" || hs.id === "scroll") && !!opts.detail,
+        });
         // A tree card's copy (a click-target tree's sprites or needles) gets the card patch back,
         // which patchMaterial replaced, and joins the cards setCardCoverage switches.
         const card = copy as MeshBasicMaterial;
@@ -796,10 +957,6 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
 
   // Every static mesh (and every instance of a small instanced mesh) becomes a "part" with a
   // root-relative matrix. Parts are grouped by material, attribute layout and spatial cell.
-  interface Part {
-    mesh: Mesh;
-    matrix: Matrix4;
-  }
   const groups = new Map<string, Part[]>();
   const instMatrix = new Matrix4();
   const addPart = (mesh: Mesh, matrix: Matrix4) => {
@@ -841,13 +998,9 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
     }
     return f;
   }
-  const removable = new Set<Mesh>();
-  let mergedFrom = 0;
-  let mergedInto = 0;
-  for (const list of groups.values()) {
-    // A lone plain mesh gains nothing from merging; a lone instance still leaves its batch.
-    const lone = list.length < 2 && !(list[0].mesh as unknown as InstancedMesh).isInstancedMesh;
-    if (lone) continue;
+  function* mergeCell(list: Part[]): Generator<void, BufferGeometry | null, void> {
+    const trees = yield* treeCell(list);
+    if (trees) return trees;
     const geoms: BufferGeometry[] = [];
     for (const part of list) {
       yield;
@@ -870,6 +1023,16 @@ function* prepareSteps(root: Object3D, opts: PrepareOptions): Generator<void, Pr
     yield;
     const geo = yield* mergeSliced(geoms);
     for (const p of geoms) p.dispose();
+    return geo;
+  }
+  const removable = new Set<Mesh>();
+  let mergedFrom = 0;
+  let mergedInto = 0;
+  for (const list of groups.values()) {
+    // A lone plain mesh gains nothing from merging; a lone instance still leaves its batch.
+    const lone = list.length < 2 && !(list[0].mesh as unknown as InstancedMesh).isInstancedMesh;
+    if (lone) continue;
+    const geo = yield* mergeCell(list);
     if (!geo) continue;
     yield;
     yield* boundsSliced(geo);

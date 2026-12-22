@@ -55,6 +55,15 @@ export const CARD_LOOK = {
    * f1055 look-down still showed X crowns, since most of that frame looks down 25-40 degrees.)
    */
   viewFade: { top: [0.2, 0.42] as const, side: [0.38, 0.6] as const },
+  /**
+   * Where the crown shells take over from the sprite cards (lib/sect/veg.ts). A smooth variation in world
+   * space moves the crossover between `from` and `to` metres. Adjacent points of a card stay close to the
+   * same threshold. Near, a card has the baked detail; far and from above its
+   * flat top quad reads as a plate, and the shell reads as a crown. `above`: the camera's height over the tree
+   * divided by its level distance (the tangent of the angle it looks down at) from which the shell draws at any
+   * distance. The two representations overlap for a few metres or degrees on either side.
+   */
+  farCut: { cellM: 9, from: 150, to: 230, above: [0.2, 0.34] as const, blendM: 21, blendEl: 0.067 },
 };
 
 export type CardLook = typeof CARD_LOOK;
@@ -142,6 +151,10 @@ export function cardSpriteBoostGlsl(look: CardLook = CARD_LOOK): string {
     "    vec2 sectT = vMapUv * uSectTexSize;",
     "  #endif",
     `    float sectMip = ${MIP_GLSL};`,
+    // Preserve the warm, translucent fringe of a lit spray on the sprite-only
+    // tiers too. Suppress the lift when the entire card reaches a coarse mip.
+    "    float sectFringe = ( 1.0 - smoothstep( 0.16, 0.92, diffuseColor.a ) ) * ( 1.0 - smoothstep( 2.5, 5.5, sectMip ) );",
+    "    diffuseColor.rgb *= vec3( 1.0 ) + vec3( 0.36, 0.26, 0.09 ) * sectFringe;",
     `    diffuseColor.a *= 1.0 + sectMip * ${glslFloat(look.mipBoost.sprite)};`,
     "  }",
     "#endif",
@@ -166,6 +179,37 @@ export function cardViewFadeGlsl(look: CardLook = CARD_LOOK): string {
     `      float sectSide = 1.0 - smoothstep( ${glslFloat(f.side[0])}, ${glslFloat(f.side[1])}, sectEl );`,
     "      diffuseColor.a *= mix( sectSide, sectTop, smoothstep( 0.6, 0.9, sectUp ) );",
     "    }",
+    "  }",
+  ].join("\n");
+}
+
+/**
+ * The same world-space transition in the card's fragment stage and the shell's vertex stage.
+ * A continuous threshold avoids carving 9 m square holes through a 20 m crown at a cell boundary.
+ * `at` is a vec3 expression, `lim` a vec2.
+ */
+export function farCutCellGlsl(at: string, lim: string, look: CardLook = CARD_LOOK): string {
+  const { cellM, above, blendM, blendEl } = look.farCut;
+  return [
+    `    vec2 sectCell = ${at}.xz / ${glslFloat(cellM)};`,
+    "    float sectCellH = 0.5 + 0.5 * sin( dot( sectCell, vec2( 0.23, 0.31 ) ) );",
+    `    float sectCellD = distance( cameraPosition.xz, ${at}.xz );`,
+    // Seen from above a card's flat top quad is what shows: the shell takes over there at any distance.
+    `    float sectCellEl = ( cameraPosition.y - ${at}.y ) / max( sectCellD, 1.0 );`,
+    `    float sectByRange = ( sectCellD - mix( ${lim}.x, ${lim}.y, sectCellH ) ) / ${glslFloat(blendM)};`,
+    `    float sectByHeight = ( sectCellEl - mix( ${glslFloat(above[0])}, ${glslFloat(above[1])}, sectCellH ) ) / ${glslFloat(blendEl)};`,
+    "    float sectCrossover = max( sectByRange, sectByHeight );",
+    "    bool sectCellFar = sectCrossover > -1.0;",
+  ].join("\n");
+}
+
+/** Let the shell fill in before trimming the card. At zero (no shells) the card stays whole. */
+export function cardFarCutGlsl(look: CardLook = CARD_LOOK): string {
+  return [
+    "  if ( uSectCardFar.y > 0.0 ) {",
+    farCutCellGlsl("vSectCardWorld", "uSectCardFar", look),
+    "    if ( sectCrossover >= 1.0 ) discard;",
+    "    diffuseColor.a *= 1.0 - smoothstep( -0.28, 1.0, sectCrossover );",
     "  }",
   ].join("\n");
 }

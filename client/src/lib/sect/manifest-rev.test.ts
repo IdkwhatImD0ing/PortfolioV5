@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { LIVE_VIEW, liveIndexFile, liveMapFile, liveStopsFile, parseLiveIndex, parseLiveStops } from "./live";
 import { fetchUrl, parseManifest, resolveAsset } from "./parse";
+import { parseVegIndex } from "./veg";
 
 describe("manifest revisions (rev)", () => {
   const base = {
@@ -44,6 +46,24 @@ describe.skipIf(!existsSync(join(fullDir, "manifest.json")))("the published full
     expect(manifest.rev?.["manifest.json"]).toBeUndefined();
   });
 
+  it("uses a fingerprinted URL for each live map, view table, forest and their indexes", () => {
+    const json = (file: string) => JSON.parse(readFileSync(join(fullDir, file), "utf8"));
+    const { rev } = parseManifest(json("manifest.json"));
+    const files = [liveStopsFile(), LIVE_VIEW.file, "veg/index.json"];
+    for (const chunk of parseLiveStops(json(liveStopsFile()))) {
+      const index = liveIndexFile(chunk);
+      files.push(index);
+      for (const atlas of Object.values(parseLiveIndex(json(index))!.atlases)) {
+        for (const name of [atlas.albedo, atlas.ambient, atlas.normal]) files.push(liveMapFile(chunk, name));
+      }
+    }
+    for (const { file } of Object.values(parseVegIndex(json("veg/index.json")).chunks)) files.push(`veg/${file}`);
+    for (const file of files) {
+      const url = fetchUrl("/sect/full", file, rev);
+      expect(url, file).toMatch(/\?v=[0-9a-f]{16}$/);
+    }
+  });
+
   it("matches the bytes on disk, so a changed file cannot ship under an old ?v= URL", () => {
     const manifest = JSON.parse(readFileSync(join(fullDir, "manifest.json"), "utf8")) as { rev?: Record<string, string> };
     for (const [f, r] of Object.entries(manifest.rev ?? {})) {
@@ -57,7 +77,7 @@ describe.skipIf(!existsSync(join(fullDir, "manifest.json")))("the published full
         if (f.endsWith(".json")) b = Buffer.from(b.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
         h = createHash("sha256").update(b).digest("hex").slice(0, 16);
       }
-      expect(h, `${f}: file changed but manifest.json rev not updated (rerun sect_pack.py or update rev)`).toBe(r);
+      expect(h, `${f}: file changed but manifest.json rev not updated (rerun tools/sect_revs.py)`).toBe(r);
     }
   });
 });

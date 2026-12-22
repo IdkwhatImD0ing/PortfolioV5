@@ -18,6 +18,8 @@
  * Nothing moves with reduced motion. planIdleSliced (or planIdle, in one go) runs once per loaded
  * chunk; updateIdle every frame.
  */
+import { WIND_GLSL } from "@/lib/sect/wind";
+import { FAN_DRAPE, FAN_MOUNTS, FAN_VERTEX } from "@/lib/sect/banner-drape";
 import {
   Box3,
   BufferAttribute,
@@ -37,6 +39,7 @@ import {
   Vector3,
 } from "three";
 import {
+  ARENA_HANGS,
   BANNER_HANGS,
   CRANE_GLIDES,
   FILM_TURN_SPEED,
@@ -64,11 +67,14 @@ import {
   type V3,
 } from "@/lib/sect/idle";
 import { sectSurfaceOf } from "./materials";
-import { PREPARE_SLICE_MS, yieldToBrowser, type HotspotEntry, type SliceOptions } from "./prepare";
+import { bannerCoordinates, EMBROIDERY_FRAGMENT, EMBROIDERY_VERTEX, FAN_FINISH, FAN_PARS, SILK_FINISH, SILK_FOLD, SILK_PARS } from "./banner-cloth";
+import { fitBannerBars } from "./banner-mounts";
+import { finishScan } from "./finish-maps";
+import { sliceBudget, yieldToBrowser, type HotspotEntry, type SliceOptions } from "./prepare";
 
 /** Seconds since the page started, for the sway shader (one clock for every chunk). */
 export const IDLE_TIME: IUniform<number> = { value: 0 };
-/** 1 while things may sway, 0 with reduced motion (the cloth and branches rest as baked). */
+/** 1 while things may sway, 0 with reduced motion (the cloth and branches rest). */
 export const IDLE_ON: IUniform<number> = { value: 1 };
 
 interface MeshRef {
@@ -126,6 +132,17 @@ export interface IdlePlan {
   reset: () => void;
   /** At rest (reduced motion): everything shows as baked. */
   rested: boolean;
+}
+
+/**
+ * The meshes a plan moves as rigid pieces (the forge's artifacts on their hoop, the formation's
+ * core, the library's scrolls, the cranes). Live light's shadow maps are drawn once, so these must
+ * not cast into them: their shadow would stay behind while they travel.
+ */
+export function idleMovers(plan: IdlePlan | undefined): Set<Object3D> {
+  const out = new Set<Object3D>();
+  for (const r of plan?.rigid ?? []) for (const g of r.groups) for (const ref of g.meshes) out.add(ref.m);
+  return out;
 }
 
 // ---- what moves where ---------------------------------------------------------------------------
@@ -206,8 +223,10 @@ function glowMaterials(meshes: Mesh[]): { mat: MeshBasicMaterial; base: Color }[
  * Adds the sway offset to a hotspot material copy: the mesh's geometry carries `sectSway` (the
  * offset direction times its weight, and a phase), the shader moves each vertex along it.
  */
-function addSway(mat: Material, amp: number, freq: number): void {
+function addSway(mat: Material, amp: number, freq: number, hangs?: readonly BannerHang[]): void {
   if (mat.userData.sectSway) return;
+  const embroidered = !!hangs;
+  const arena = !!hangs?.length && ARENA_HANGS.includes(hangs[0]);
   mat.userData.sectSway = true;
   const prev = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey.bind(mat);
@@ -216,22 +235,70 @@ function addSway(mat: Material, amp: number, freq: number): void {
     prev.call(mat, shader, renderer);
     shader.uniforms.uSectTime = IDLE_TIME;
     shader.uniforms.uSectSwayOn = IDLE_ON;
+    if (arena) {
+      const silk = !(typeof window !== "undefined" && /[?&]silk=0\b/.test(window.location?.search ?? ""));
+      const mask = silk ? finishScan("brocade") : null;
+      shader.uniforms.tBrocade = mask?.tFinishScan ?? { value: null };
+      shader.uniforms.uBrocade = mask?.uFinishScan ?? { value: 0 };
+      shader.uniforms.uFanMounts = { value: FAN_MOUNTS };
+      shader.vertexShader = "#define ARENA_FAN\n" + shader.vertexShader
+        .replace("#include <common>", "#include <common>\n" + WIND_GLSL + FAN_DRAPE)
+        .replace("#include <project_vertex>", EMBROIDERY_VERTEX + FAN_VERTEX + "\n#include <project_vertex>");
+      // The west sun and the broader key are shadowed separately. On the
+      // baked tiers the panels keep the open sky and a softer fill.
+      shader.fragmentShader = "#define ARENA_FAN\n" + FAN_PARS + shader.fragmentShader
+        .replace("void main() {", "void main() {\n  vec2 fanLight = vec2(.35,.74);")
+        .replace("vec3 lIncident = lAmb * uSectLiveAmbient;", `
+          vec2 fanVisible = mix(vec2(lVis),min(vec2(lVis),vec2(lSun.x,lKey.x)),
+                               (1.-vec2(lSun.y,lKey.y))*lSoft);
+          fanLight = mix(fanLight,vec2(.067,.17)+vec2(.933,.83)*fanVisible,sectLiveShare);
+          vec3 lIncident = lAmb * uSectLiveAmbient;`)
+        .replace("#include <opaque_fragment>", FAN_FINISH + "\n#include <opaque_fragment>");
+      return;
+    }
     shader.uniforms.uSectSway = params;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec4 sectSway;\nuniform float uSectTime;\nuniform float uSectSwayOn;\nuniform vec2 uSectSway;",
+        "#include <common>\nattribute vec4 sectSway;\nuniform float uSectTime;\nuniform float uSectSwayOn;\nuniform vec2 uSectSway;\n" + WIND_GLSL,
       )
       .replace(
         "#include <begin_vertex>",
         [
           "#include <begin_vertex>",
           "  float sectSw = sin( uSectTime * uSectSway.y + sectSway.w ) + 0.35 * sin( uSectTime * uSectSway.y * 2.3 + sectSway.w * 1.7 );",
+          "  if (uSectSway.y < 3.) sectSw *= .23 + 1.04 * sectGust((modelMatrix*vec4(position,1.)).xyz,uSectTime-.19);",
           "  transformed += sectSway.xyz * ( uSectSway.x * sectSw * uSectSwayOn );",
         ].join("\n"),
       );
+    if (embroidered) {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute vec4 sectBrocade;\nvarying vec4 vSectBrocade;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\n" + EMBROIDERY_VERTEX);
+      shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec4 vSectBrocade;");
+      // A live receiver re-evaluates the old atlas after color_fragment.
+      // Take the physical lamp visibility there, then dye the cloth after
+      // that reconstruction so its 12-texel roundel cannot cover the weave.
+      if (shader.fragmentShader.includes("float sectLiveShare = 0.0;") &&
+          !(typeof window !== "undefined" && /[?&]silk=0\b/.test(window.location.search))) {
+        const mask = finishScan("brocade");
+        shader.uniforms.tBrocade = mask.tFinishScan;
+        shader.uniforms.uBrocade = mask.uFinishScan;
+        shader.vertexShader = "varying float vSectWeft;\n" + shader.vertexShader
+          .replace("#include <project_vertex>", SILK_FOLD + "\n#include <project_vertex>");
+        shader.fragmentShader = SILK_PARS + shader.fragmentShader
+          .replace("float sectLiveShare = 0.0;", "float silkLight = .51;\n  float sectLiveShare = 0.0;")
+          .replace("vec3 lIncident = lAmb * uSectLiveAmbient;", `
+            silkLight = mix(.51, .12+.88*mix(lVis, min(lVis,lSun.x), (1.-lSun.y)*lSoft), sectLiveShare);
+            vec3 lIncident = lAmb * uSectLiveAmbient;`)
+          .replace("#include <opaque_fragment>", SILK_FINISH + "\n#include <opaque_fragment>");
+      } else {
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <color_fragment>", "#include <color_fragment>\n" + EMBROIDERY_FRAGMENT);
+      }
+    }
   };
-  mat.customProgramCacheKey = () => `${prevKey()}|sway`;
+  mat.customProgramCacheKey = () => `${prevKey()}${arena ? "|arena" : ""}${embroidered ? "|brocade" : ""}|sway`;
   mat.needsUpdate = true;
 }
 
@@ -247,9 +314,12 @@ function rigidFitting(mat: Material): boolean {
 }
 
 /** Writes per-vertex sway weights (computed in world space) into the mesh's own frame. */
-function setSway(m: Mesh, weights: (world: Float32Array) => Float32Array, amp: number, freq: number): boolean {
+function setSway(m: Mesh, weights: (world: Float32Array) => Float32Array, amp: number, freq: number, hangs?: readonly BannerHang[]): boolean {
   if (Array.isArray(m.material) || m.geometry.getAttribute("sectSway")) return false;
-  const w = weights(worldPositions(m));
+  const world = worldPositions(m);
+  const w = weights(world);
+  if (hangs) m.geometry.setAttribute("sectBrocade", bannerCoordinates(world, hangs,
+    ARENA_HANGS.includes(hangs[0]) ? w : undefined));
   // Directions into the mesh's frame (identity for the baked chunks, whose nodes only translate).
   const toLocal = new Matrix3().setFromMatrix4(new Matrix4().copy(m.matrixWorld).invert());
   const v = new Vector3();
@@ -260,7 +330,7 @@ function setSway(m: Mesh, weights: (world: Float32Array) => Float32Array, amp: n
     w[i + 2] = v.z;
   }
   m.geometry.setAttribute("sectSway", new BufferAttribute(w, 4));
-  addSway(m.material, amp, freq);
+  addSway(m.material, amp, freq, hangs);
   return true;
 }
 
@@ -618,13 +688,14 @@ function* swayCut(
   weights: (world: Float32Array) => Float32Array,
   motion: { amp: number; freq: number },
   keepGreen = false,
+  hangs?: readonly BannerHang[],
 ): Generator<void, void, void> {
   const pieces = yield* carveRegion(main, skip, region);
   const copies = new Map<Material, Material>();
   for (const m of pieces) {
     yield;
     m.material = swayCopy(m.material as Material, copies, keepGreen);
-    if (setSway(m, weights, motion.amp, motion.freq)) plan.sway++;
+    if (setSway(m, weights, motion.amp, motion.freq, hangs)) plan.sway++;
   }
 }
 
@@ -686,11 +757,12 @@ export async function planIdleSliced(
   slice: SliceOptions = {},
 ): Promise<IdlePlan> {
   const now = slice.now ?? (() => performance.now());
-  const budget = slice.budgetMs ?? PREPARE_SLICE_MS;
+  const budgetOf = sliceBudget(slice.budgetMs);
   const pause = slice.pause ?? yieldToBrowser;
   const partial: { plan: IdlePlan | null } = { plan: null };
   const steps = planSteps(id, main, hotspotMeshes, hotspots, partial);
   let t0 = now();
+  let budget = budgetOf();
   for (;;) {
     const r = steps.next();
     if (r.done) return r.value;
@@ -701,6 +773,7 @@ export async function planIdleSliced(
       return partial.plan!;
     }
     t0 = now();
+    budget = budgetOf();
   }
 }
 
@@ -821,20 +894,21 @@ function* planSteps(
   // banners) is a whole node: its cloth flutters from its rod as a merged one's does, and its pole
   // and stones (in the atlas, outside the cloth's space) and its gold fittings and rod (in the metal,
   // left without a sway) hold still.
+  if (id === "arena") yield* fitBannerBars(main, hotspotMeshes);
   for (const [h, meshes] of hotspotMeshes) {
     const hang = hotspotHang(h);
     if (!hang) continue;
     for (const m of meshes) {
       yield;
       if (Array.isArray(m.material) || rigidFitting(m.material)) continue;
-      if (setSway(m, (w) => hangSway(w, [hang]), BANNER.amp, BANNER.freq)) plan.sway++;
+      if (setSway(m, (w) => hangSway(w, [hang]), BANNER.amp, BANNER.freq, [hang])) plan.sway++;
     }
   }
   // The banners merged into the baked scenery (BANNER_HANGS: the gate's, the forge's, the arena's
   // four that no hackathon claims, the mission hall's): their cloth is cut out where it hangs, onto
   // a copy of its material, and flutters as props.banner's wave did in Blender.
   const hangs = BANNER_HANGS[id];
-  if (hangs?.length && main) yield* swayCut(plan, main, skip, hangRegion(hangs), (w) => hangSway(w, hangs), BANNER);
+  if (hangs?.length && main) yield* swayCut(plan, main, skip, hangRegion(hangs), (w) => hangSway(w, hangs), BANNER, false, hangs);
   // The flags flying from their poles' tops (FLAG_FLIES: the formation's Five Element Banners, all in the
   // formation's chunk), the same way, rippling out from the pole. Their cloth keeps
   // its green through the grade, which takes green's lead out of every baked texel (look.ts

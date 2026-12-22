@@ -11,8 +11,10 @@ import {
   MeshBasicMaterial,
   type Object3D,
   PlaneGeometry,
+  ShaderLib,
   TorusGeometry,
   Vector3,
+  type WebGLRenderer,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
@@ -30,6 +32,7 @@ import {
   type Cylinder,
 } from "@/lib/sect/idle";
 import { planIdle, planIdleSliced } from "./idle";
+import { EMBROIDERY_FRAGMENT, EMBROIDERY_VERTEX } from "./banner-cloth";
 import type { HotspotEntry } from "./prepare";
 
 /** The library hotspot: the carve takes what lies 8-19 m from its axis, from 4.3 m up to 2 m above it. */
@@ -286,7 +289,12 @@ describe("planIdle (the gate's banners)", () => {
       expect(pos.count).toBe(7 * 21);
       expect(pos.array.constructor).toBe(mesh.geometry.getAttribute("position").array.constructor);
       expect(pos.normalized).toBe(mesh.geometry.getAttribute("position").normalized);
-      expect(Object.keys(piece.geometry.attributes).sort()).toEqual([...Object.keys(mesh.geometry.attributes), "sectSway"].sort());
+      expect(Object.keys(piece.geometry.attributes).sort()).toEqual([...Object.keys(mesh.geometry.attributes), "sectSway", "sectBrocade"].sort());
+      const brocade = piece.geometry.getAttribute("sectBrocade");
+      expect(brocade.array).toBeInstanceOf(Int16Array);
+      expect(brocade.count).toBe(pos.count);
+      expect(brocade.getW(0)).toBe(1);
+      expect(brocade.getZ(0) / 16384).toBeCloseTo(((8.4 / 1.7 - 0.42) / 1.26 - 0.07) / 3, 4);
       // The scenery keeps its material and program; the cloth sways on a copy.
       expect(mesh.material).toBe(mat);
       expect(mat.userData.sectSway).toBeUndefined();
@@ -295,7 +303,13 @@ describe("planIdle (the gate's banners)", () => {
       expect(copy).not.toBe(mat);
       expect(copy.name).toBe(mat.name);
       expect(copy.userData.sectSway).toBe(true);
-      expect(copy.customProgramCacheKey()).toMatch(/\|sway$/);
+      expect(copy.customProgramCacheKey()).toMatch(/\|brocade\|sway$/);
+      const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof copy.onBeforeCompile>[0];
+      copy.onBeforeCompile(shader, {} as WebGLRenderer);
+      expect(shader.vertexShader).toContain(EMBROIDERY_VERTEX);
+      expect(shader.fragmentShader).toContain(EMBROIDERY_FRAGMENT);
+      expect(shader.vertexShader + shader.fragmentShader).not.toContain("#define ARENA_FAN");
+      expect(EMBROIDERY_FRAGMENT).not.toContain("sampler");
       // Still from the hook down past the rod, a full swing at the tails, along the cloth's normal
       // (world z).
       const sway = piece.geometry.getAttribute("sectSway");
@@ -418,6 +432,12 @@ describe("planIdle (the forge's, the arena's and the mission hall's banners)", (
       expect(piece.geometry.index!.count).toBe(CLOTH_TRIS * 3 * hangs.length);
       expect(mesh.geometry.index!.count).toBe(before - CLOTH_TRIS * 3 * hangs.length);
       expect(piece.material).not.toBe(mesh.material);
+      const copy = piece.material as MeshBasicMaterial;
+      const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof copy.onBeforeCompile>[0];
+      copy.onBeforeCompile(shader, {} as WebGLRenderer);
+      for (const text of [shader.vertexShader, shader.fragmentShader]) {
+        expect(text.includes("#define ARENA_FAN")).toBe(area === "arena");
+      }
       // Each carved triangle lies in one banner's space, and every banner gives its own.
       const pos = piece.geometry.getAttribute("position");
       const ix = piece.geometry.index!.array;
@@ -448,16 +468,21 @@ describe("planIdle (the forge's, the arena's and the mission hall's banners)", (
         expect(metal.geometry.getAttribute("sectSway")).toBeUndefined();
         expect((metal.material as MeshBasicMaterial).userData.sectSway).toBeUndefined();
         const s = atlas.geometry.getAttribute("sectSway");
+        const clothUV = atlas.geometry.getAttribute("sectBrocade");
         const p = atlas.geometry.getAttribute("position");
         let pole = 0, head = 0, tail = 0, cloth = 0;
         for (let i = 0; i < p.count; i++) {
           v.fromBufferAttribute(p, i).applyMatrix4(atlas.matrixWorld);
           const w = Math.hypot(s.getX(i), s.getY(i), s.getZ(i));
           const along = (v.x - h.hook[0]) * h.out[0] + (v.z - h.hook[2]) * h.out[1];
-          if (along < -1) pole = Math.max(pole, w);
+          if (along < -1) {
+            expect(clothUV.getW(i)).toBe(0);
+            pole = Math.max(pole, w);
+          }
           else if (h.hook[1] - v.y <= hangStill(h)) head = Math.max(head, w);
           else {
             cloth++;
+            expect(clothUV.getW(i)).toBe(8); // First banner is ink black.
             if (Math.abs(v.y - (h.hook[1] - h.length)) < 1e-3) tail = Math.max(tail, w);
           }
         }

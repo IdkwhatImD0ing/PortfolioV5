@@ -26,8 +26,8 @@ export interface AreaPanelProps {
 }
 
 /**
- * Rendered hidden; the engine fades it in and out through the forwarded ref (style.opacity /
- * style.visibility / style.transform), like the prototype.
+ * Starts transparent and inert. The flight toggles inert and animates opacity
+ * and transform through the forwarded ref, keeping the panel on its layer.
  *
  * The place's Chinese name is in the brush hand with the sect's seal: beside the eyebrow on a phone;
  * on wider screens hung in a column down the panel's left edge, like the inscription on a hanging
@@ -41,7 +41,8 @@ export const AreaPanel = forwardRef<HTMLElement, AreaPanelProps>(function AreaPa
       ref={ref}
       aria-labelledby={`sect-panel-${area}`}
       className={`sect-panel sect-panel-lg sc-theme sc-panel ${(side ?? s.side) === "right" ? "sc-panel-right" : "sc-panel-left"}`}
-      style={{ opacity: 0, visibility: "hidden" }}
+      inert
+      style={{ opacity: 0 }}
     >
       <div className="sc-panel-mark" aria-hidden>
         <BrushName text={s.zh} vertical />
