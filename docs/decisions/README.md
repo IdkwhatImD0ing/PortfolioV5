@@ -475,6 +475,20 @@ mutes. A mute is remembered as before. Visitors whose browser blocks storage get
 
 **Why.** The owner: "Can we have it so by default audio is on?"
 
+### 2026-11-13 · An English lyric line changes only when it is broken
+
+**Decided.** Nine English lyric lines were corrected: one in 璀璨冒险人, two in 光之少年, five in 曙光
+and one in 化凡. Each was broken English or read wrong, and each fix keeps the words of the Chinese.
+Every other line stays as it was. From here on an English line is changed only when it is broken or
+says the wrong thing. A number, a name or an image from the story is translated as it stands. The
+rule and where the nine lines sit are in
+[`../music/karaoke-lyrics.md`](../music/karaoke-lyrics.md).
+
+**Why.** The owner found that some English lines "dont feel the same as the chinese lyrics". The
+first rewrites were too literal: he kept 逍遥's "A pot of wine to drown our dreams". The next set
+explained the story behind a line, and he turned those down too. On 破茧's 重回到十九层深渊: "19th
+llevel of abyss is the correct translation".
+
 ### 2026-11-13 · The music gets a page of its own
 
 **Decided.** `/music` is a player for the soundtrack, with no 3D. It lists the twelve songs, shows
@@ -1050,6 +1064,17 @@ named when it was built ("the camera can no longer rest halfway between two scen
 **Limits.** The two reach numbers are a first guess and wait for his verdict.
 
 **See.** "Which stop, and when it stays" in [`../sect/scroll-snap.md`](../sect/scroll-snap.md).
+
+### 2026-11-14 · English lyric lines follow the order of the Chinese
+
+**Decided.** An English lyric line keeps its phrases in the order the Chinese sings them, where
+English allows. Thirteen lines that ran the other way were turned round, in seven songs. 这个世界
+是什么模样 was "What does this world look like" and is now "This world, what does it look like".
+A flipped order is a third reason to change a line, next to broken English and a wrong meaning.
+The times of the lines are in [`../music/karaoke-lyrics.md`](../music/karaoke-lyrics.md).
+
+**Why.** The owner: "translations should match the sentence structure". That line was his example,
+and he added "Later lines do this quite admirably".
 
 ### 2026-11-15 · Four fixes from the review of the pull request
 
