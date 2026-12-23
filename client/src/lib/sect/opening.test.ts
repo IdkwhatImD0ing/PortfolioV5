@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { fovForAspect } from "./camera-path";
 import { STOP_FRAMING } from "./framing";
-import { downloadFraction, openingMegabytes, PORTRAIT_TURN_DEG, portraitTurn, POSTER, posterBox, posterMatches, type DownloadGroup } from "./opening";
+import { downloadFraction, openingMegabytes, PORTRAIT_TURN_DEG, PORTRAIT_TURN_NEW_DEG, portraitTurn, POSTER, posterBox, posterMatches, SHORT_TURN_NEW_DEG, type DownloadGroup } from "./opening";
 import { buildScrollMap, FLIGHT_SCROLL } from "./scroll-map";
 
 const DEG = Math.PI / 180;
@@ -143,6 +143,24 @@ describe("openingMegabytes", () => {
 });
 
 describe("portraitTurn", () => {
+  it("turns a phone on its side to the left, clear of the panel, in the new scene only", () => {
+    expect(portraitTurn("mirror", false, "new", true).yaw).toBeCloseTo((SHORT_TURN_NEW_DEG.mirror.yaw ?? 0) * DEG, 9);
+    expect(portraitTurn("mirror", false, "old", true)).toEqual({ yaw: 0, pitch: 0 });
+    expect(portraitTurn("mirror", false, "new", false)).toEqual({ yaw: 0, pitch: 0 });
+    // Held upright its own table counts, whatever its height.
+    expect(portraitTurn("mirror", true, "new", true).yaw).toBeCloseTo((PORTRAIT_TURN_NEW_DEG.mirror.yaw ?? 0) * DEG, 9);
+    for (const t of Object.values(SHORT_TURN_NEW_DEG)) expect(t.yaw).toBeGreaterThan(0);
+  });
+
+  it("turns the new scene its own way, and only on portrait screens", () => {
+    expect(portraitTurn("gate", true, "new").pitch).toBeCloseTo(-3 * DEG, 9);
+    expect(portraitTurn("summit", true, "new").yaw).toBeCloseTo(-9 * DEG, 9);
+    expect(portraitTurn("summit", true)).toEqual({ yaw: 0, pitch: 0 });
+    expect(portraitTurn("gate", false, "new")).toEqual({ yaw: 0, pitch: 0 });
+    // Small enough that the free look's own limits never stop them.
+    for (const t of Object.values(PORTRAIT_TURN_NEW_DEG)) expect(Math.max(Math.abs(t.yaw ?? 0), Math.abs(t.pitch ?? 0))).toBeLessThan(10);
+  });
+
   it("turns toward the items at the stops that need it, on portrait screens only", () => {
     // 10 and 13 degrees left of the path's own view in all, 4 and 8 of them the stops' framing on
     // every screen.

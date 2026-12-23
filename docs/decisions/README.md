@@ -1486,3 +1486,84 @@ and performance measurements](../scene/craft.md) and [the sky bake](../sect/lux.
 | 2026-12-17 | Replaced exposed pine sprites with measured branches, broke up the forest canopy and distant crests, and used the sun map to shade neighbouring peaks and valley mist. | [Landscape review](../scene/landscape.md) |
 | 2026-12-17 | Rebuilt the gate trees and bridge banks, grounded the cliff growth on fractured rock and reused the sun map for shadows on the nearby ledges. | [Foreground review](../scene/foreground.md) |
 | 2026-12-17 | Separated the morning gate’s indirect light from the moving daylight. Kept static shadows cached while orbiting artefacts cast their own shadows. Added depth-aware mist, a bounded wave field and fitted masonry, timber and metalwork along the flight. | [The mountain flight](../scene/flight.md) · [Photo and technical sources](../scene/flight-references.md) |
+
+### 2026-12-21 · Our own small WebGPU renderer for the new flight
+
+**Decided.** The new flight is drawn by a renderer written for this one scene, without three.js. The
+graphics card decides what to draw, one surface program covers everything solid, and nothing is left to
+build after Enter. The old flight stays behind a switch until the new one replaces it.
+
+**Why.** The owner looked at 60 rounds of polish and "saw no difference". He asked for a rebuild that
+makes people say "holy shit, this is running in a browser?" and that never stutters.
+
+**See.** [`2026-12-21-own-webgpu-renderer.md`](2026-12-21-own-webgpu-renderer.md).
+
+### 2026-12-21 · The sun crosses the sky and the moon rises at the end
+
+**Decided.** In the new flight the sun moves with the scroll. It rises ahead at the gate, passes high over
+the middle stops and sets behind the visitor. The moon then rises ahead at the summit. The sun never
+stands straight overhead, because that light is flat.
+
+**Why.** The owner: "the moon kind of stays in place at the end, and I think the sun also stays in place
+[...] what if we have like the sun sort of go overhead, and then as we reach the end, the moon rises up?"
+
+### 2026-12-22 · The new flight is the one everybody gets
+
+**Decided.** All eleven stops stand in the new scene, so it is the default. `?scene=old` still shows the old one. A
+browser without WebGPU, or a card that fails at the new scene, gets the old one by itself; nobody downloads both. The
+old scene's code stays until the owner says that those visitors may get the plain page instead.
+
+**Why.** The owner saw the first stretch on 22 December and said yes to the other nine stops in the same style.
+
+**See.** [`../scene/new-renderer-log.md`](../scene/new-renderer-log.md), [`../scene/quality-levels.md`](../scene/quality-levels.md).
+
+### 2026-12-22 · The flight looks down on the formation, and night is silver
+
+**Decided.** While it passes over the Grand Sect-Protecting Formation the new camera tilts down on it (`TILT` in
+`client/scripts/stage/camera.mjs`), up to 61 degrees below the horizon, never faster than the old film turned. Moonlight
+is silver although a low moon is orange, shade turns blue from dusk on, and at the summit every window of the sect is
+lit for whoever turns round.
+
+**Why.** The plaza was built to be seen from above and the old path looked past it. And eyes see moonlight silver.
+
+### 2026-12-22 · Myth before realism: realistic light on impossible things
+
+**Decided.** The new flight gets back what makes a xianxia sect: floating islands in nearly every view (the Ice-Fire Island
+floats again), forested mountains that rise out of the cloud, relics that circle the forge's cauldron on threads of qi. The
+light, the stone and the plants stay photoreal. Banners are simulated as cloth, and one wind moves everything that is light.
+
+**Why.** The owner after his first flight through the finished rebuild: "even though like yes, I asked for photorealism, but it
+doesn't have to be like realistic. It's mostly tailored towards xianxia [...] And then those usually have like floating islands
+and more mythical elements." About the backdrop: "I do kind of miss like the sprawling green scenery of the previous scene".
+About the forge: "what's your thoughts about making it floating [...] where they float based on like magic or chi power".
+
+**Details.** [`../scene/xianxia-pass.md`](../scene/xianxia-pass.md), [`../scene/green-country.md`](../scene/green-country.md).
+
+### 2026-12-22 · The sun crosses the sky ahead of the visitor, and the flight ends at night
+
+**Decided.** The sun rises in the picture at the bridge and the pond, stands high ahead at midday and sets in the picture beside
+the formation; the cave home lies in blue dusk and the summit in full night with stars and the Milky Way. While the visitor
+rests at a stop the day goes on a little, so shadows creep. The library's rainbow had to go: it needs the sun behind the eye.
+
+**Why.** "at the end of the scene, it should be nighttime with stars and everything", and "I also don't really see the sun
+traveling across the sky, at least in terms of shadows". It had moved before, but beside and behind him.
+
+### 2026-12-22 · Every place answers the visitor
+
+**Decided.** The pointer is a breath of wind that bends grass, swells banners, parts petals and furrows the cloud. At each stop one
+thing answers a tap (the bell rings, the great sword sends out a wave, a tap on the night sky sends up a lantern). A second tap
+opens what such a thing has to say. Whatever holds a project, a job, a win, a skill or a school opens on the first tap. No sounds.
+
+**Why.** "I would want to see some more smaller stuff where like the environment interacts with the scenes", then: "Apart from
+interacting with the pond, like other place should be maybe interactable ?"
+
+### 2026-12-22 · Nothing is dialled by a tap in the sky
+
+**Decided.** The moon follows the rule of the other things that answer: one tap sends up a sky lantern, the label says a
+second tap asks the senior disciple, and a double tap opens the voice panel without dialling. A sheet or that panel ignores
+a pointer for 400 ms after it opens. A finger's label stays under a phone's top bar and goes after 3 s. A thing of another
+stop says where a tap flies. "Twice to read" only where there is something to read. The hint is "Touch things. They answer."
+on a mouse; a phone gets one line naming something at the stop ("Tap the sword") where the swipe hint was.
+
+**Why.** The last check before the flight went to everybody: one tap on the moon started a real call and asked for the
+microphone while the sky round it said "Send up a lantern", and "click anything that glows" was not true.

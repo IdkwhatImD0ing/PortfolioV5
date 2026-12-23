@@ -1,6 +1,6 @@
 <!--
   art3m1s.me · 日月神教 · the Sun Moon Divine Sect
-  Bill Zhang's portfolio: a three.js fly-through of a floating xianxia sect, guided by a senior disciple.
+  Bill Zhang's portfolio: a fly-through of a mountain xianxia sect in the browser, guided by a senior disciple.
   Author: Bill Zhang (@IdkwhatImD0ing)
 -->
 
@@ -63,8 +63,8 @@ The camera stops at each of these, in order.
 | Layer | Tech | Why |
 |---|---|---|
 | Site | Next.js 15 (App Router), React 19, TypeScript 5, Tailwind v4 | One page that renders the sect, plus the portfolio as text under it for search engines and no-JS browsers |
-| 3D | three.js, React Three Fiber, postprocessing, three-mesh-bvh | The fly-through, clicking things in the scene, and the glow |
-| Scene build | Blender 5.2 Python, Cycles on a rented cloud GPU, glTF Transform with meshopt, WebP, Git LFS | Every stop is built in Python, with the lighting baked once and loaded in small files |
+| 3D | Our own WebGPU renderer in TypeScript and WGSL, no game engine. three.js and React Three Fiber for browsers without WebGPU | The fly-through. The graphics card itself works out what to draw |
+| Scene build | Blender 5.2 Python, scripts for rock and plants, our own path tracer on a rented cloud GPU, meshopt, AVIF, Git LFS | Every stop is built by code, with its bounced light baked for the hour you see it in |
 | Music | Suno, Web Audio | A track for each stop that crossfades as you fly |
 | Voice and chat | Retell (voice calls), FastAPI, OpenAI Agents SDK, Pusher (page moves and captions) | A streaming agent that can move the page while it talks |
 | Soundtrack | Web Audio, FastAPI, private Cloud Storage | Twelve area songs, streamed through short-lived capabilities, with a left-side song-info and timed bilingual lyrics panel |
@@ -163,18 +163,20 @@ cd server && uv run pytest tests/ -m "not integration"   # what CI runs
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#15101b','primaryTextColor':'#f5ecdc','primaryBorderColor':'#c9a14f','lineColor':'#c9a14f','secondaryColor':'#2c2233','tertiaryColor':'#0e0c14','fontFamily':'Georgia, serif'}}}%%
 flowchart TB
-  A["Blender Python<br/>every stop built by code"] --> B["Cycles light bake<br/>on a rented cloud GPU"]
-  B --> C["sect_pack.py<br/>glTF, meshopt, WebP, gzip"]
-  C --> D[("Per-stop files<br/>in Git LFS")]
-  D --> E["three.js in the browser<br/>streams stops as you fly"]
-  E --> F["Live layers<br/>reflections, banners, water,<br/>clouds, birds, qi motes"]
+  A["Blender Python<br/>every building, by code"] --> C["Packs<br/>levels of detail, meshopt"]
+  R["Rock and plant scripts<br/>mountains, 100,000 plants"] --> C
+  C --> B["Light bake<br/>each stop under its own hour,<br/>on a rented cloud GPU"]
+  B --> D[("Per-stop files<br/>in Git LFS")]
+  D --> E["WebGPU renderer<br/>the card picks what to draw"]
+  E --> F["All live<br/>sun, moon, shadows, clouds, water,<br/>fire, banners, birds, sky lanterns"]
 ```
 
-1. The whole sect is Python that runs inside Blender: one module per stop, plus shared libraries for buildings, props, trees, rock and water. That is about 66,000 lines, not counting one-off patch scripts. A few free photo textures and two CC BY models, the Divine Condor and the gate's guardian lions, come from outside (see [Credits](#鸣谢--credits)).
-2. Cycles, Blender's path tracer, bakes the lighting into textures on a rented RTX 5090. A development bake takes about an hour and a half, and the browser only reads the result.
-3. [`sect_pack.py`](blender/xianxia-sect/tools/sect_pack.py) packs each stop into its own glTF files and checks every file before installing it. There are 48 scene files: a full set of about 121 MB and a lighter phone set of about 97 MB. A visitor downloads only one set, a few stops at a time.
-4. three.js shows the baked light and adds live layers on top: real reflections in the Heart-Mirror and its pond, banners that wave, flowing water, drifting clouds, birds, cranes, glowing qi motes and peach petals.
-5. The loading screen picks Low, Medium or High quality from your device, and you can change it. If frames run slow, it steps down. On a fast desktop, the stop you're at and two on each side stay at full detail. Phones keep one on each side.
+1. Python in Blender builds every hall, bridge, relic and stone, with a folder of scripts for each stop. Other scripts carve the mountains and grow the trees. That's about 51,000 lines, renderer included. A few free photo textures and the gate's guardian lions come from outside (see [Credits](#鸣谢--credits)).
+2. The flight covers one day: the sun comes up at the gate, passes over the middle stops and sets behind you, and the moon rises at the summit. A path tracer bakes each stop's bounced light under the sky of its own hour on a rented RTX 5090. All eleven take about ten minutes.
+3. The browser loads what the first view needs (about 23 MB), then the rest while you fly, about 130 MB in all. Phones get lighter files.
+4. The [renderer](client/src/stage) is ours, WebGPU with no engine. The graphics card picks which of the millions of triangles to draw. Sun, moon, shadows, clouds, mist, water, fire, banners, birds and sky lanterns are all live.
+5. The loading screen picks Low, Medium or High from your device, and you can change it. If frames run slow, it steps down.
+6. Browsers without WebGPU get the older three.js flight ([`sect_pack.py`](blender/xianxia-sect/tools/sect_pack.py) and `client/public/sect/full`).
 
 Every design choice behind this, with its date and reason, is in the [decisions log](docs/decisions/README.md).
 

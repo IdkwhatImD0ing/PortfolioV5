@@ -10,7 +10,7 @@
  *   wrapper as data-talisman, so the talisman and its panel glow while it listens and speaks (and
  *   the music, ./music.tsx, ducks under the call);
  * - startTalk() presses the orb's own button (the orb exposes no API for it), or focuses its panel
- *   when that is already open;
+ *   when that is already open; openTalk() opens the panel without dialling (the moon);
  * - useVoiceRouting() turns VoiceBus commands (the agent's navigation, the orb's suggestion chips)
  *   into fast travel under the map's ink (sect-experience.tsx routeVoice) and readers;
  * - talismanBox() says where the talisman is, for the ink to spread from.
@@ -89,6 +89,11 @@ export function startTalk(): boolean {
   const panel = root.querySelector<HTMLElement>('[role="dialog"]');
   panel?.focus({ preventScroll: true });
   return panel !== null;
+}
+
+/** Opens the orb's panel without dialling: nothing is asked for and nothing is paid until its button is pressed. */
+export function openTalk(): void {
+  window.dispatchEvent(new Event(VOICE_ORB.open));
 }
 
 /**

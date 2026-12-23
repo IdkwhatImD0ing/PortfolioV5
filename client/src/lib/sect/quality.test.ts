@@ -1,27 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
   AUTO_FRAME_BUDGET_MS,
-  CAPPED_FPS,
   CHOICE_FRAME_BUDGET_MS,
+  FrameLadder,
+  LADDER,
+  ladderStep,
+  slowFrameMs,
+  typicalFrameMs,
+  type LadderView,
+} from "./frame-ladder";
+import {
+  CAPPED_FPS,
   climbCost,
   climbRebuildsPipeline,
   degradeQuality,
   effectiveDpr,
   FEATURE_CLIMB_COST,
-  FrameLadder,
-  LADDER,
   ladderCeiling,
-  ladderStep,
   LIVE_LIGHT_TRIES,
   RENDER_SCALE_MIN,
-  slowFrameMs,
   tierQuality,
-  typicalFrameMs,
   upgradeQuality,
   type DegradeOptions,
-  type LadderView,
   type Quality,
-} from "./runtime";
+} from "./quality";
 
 const view = (o: Partial<LadderView>): LadderView => ({
   deltas: [],

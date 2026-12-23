@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { flightHref, pageViewHref, POSTER_ATTR, POSTER_SCRIPT, posterStart, skippedNote, startView, startYaw, type NetworkHint } from "./content-start";
-import { POSTER } from "./opening";
+import { POSTER_STILLS } from "./opening";
 
-/** Runs POSTER_SCRIPT against a fake page; true when it set the attribute. */
-function runPosterScript(search: string, hash: string, net?: NetworkHint): boolean {
+/** Runs POSTER_SCRIPT against a fake page; the scene whose still it set, or null. */
+function runPosterScript(search: string, hash: string, net?: NetworkHint, card: { gpu?: object; failed?: boolean } = { gpu: {} }): string | null {
   const attrs = new Map<string, string>();
   const links: Record<string, string>[] = [];
   const document = {
@@ -14,17 +14,19 @@ function runPosterScript(search: string, hash: string, net?: NetworkHint): boole
     },
     head: { appendChild: (l: Record<string, string>) => links.push(l) },
   };
-  Function("location", "navigator", "document", POSTER_SCRIPT)({ search, hash }, { connection: net }, document);
-  // It preloads both stills, each for its own orientation (the browser fetches the matching one).
+  const sessionStorage = { getItem: () => (card.failed ? "1" : null) };
+  Function("location", "navigator", "document", "sessionStorage", POSTER_SCRIPT)({ search, hash }, { connection: net, gpu: card.gpu }, document, sessionStorage);
+  // It preloads both stills of the scene that is coming, each for its own orientation (the browser fetches the matching one).
+  const stills = POSTER_STILLS[attrs.get(POSTER_ATTR) as keyof typeof POSTER_STILLS];
   expect(links.map((l) => [l.rel, l.as, l.href, l.media])).toEqual(
     attrs.has(POSTER_ATTR)
       ? [
-          ["preload", "image", POSTER.landscape, "(orientation: landscape)"],
-          ["preload", "image", POSTER.portrait, "(orientation: portrait)"],
+          ["preload", "image", stills?.landscape, "(orientation: landscape)"],
+          ["preload", "image", stills?.portrait, "(orientation: portrait)"],
         ]
       : [],
   );
-  return attrs.has(POSTER_ATTR);
+  return attrs.get(POSTER_ATTR) ?? null;
 }
 
 describe("posterStart", () => {
@@ -40,6 +42,9 @@ describe("posterStart", () => {
     ["?frame=93", "", undefined, false],
     ["?yaw=90", "", undefined, false],
     ["?set=proto", "", undefined, false],
+    // Each scene has its own stills, or none.
+    ["?scene=old", "", undefined, POSTER_STILLS.old !== null],
+    ["?scene=new", "", undefined, POSTER_STILLS.new !== null],
     // The page view: no flight at all.
     ["?view=page", "", undefined, false],
     ["", "", { saveData: true }, false],
@@ -54,11 +59,26 @@ describe("posterStart", () => {
   });
 
   it("decides the same in the script that runs before the first paint", () => {
-    for (const [search, hash, net, want] of cases) expect(runPosterScript(search, hash, net), `${search}${hash} ${JSON.stringify(net)}`).toBe(want);
+    for (const [search, hash, net, want] of cases) expect(runPosterScript(search, hash, net) !== null, `${search}${hash} ${JSON.stringify(net)}`).toBe(want);
   });
 
   it("names the attribute the loading screen's class spells out", () => {
     expect(POSTER_ATTR).toBe("data-sect-poster");
+  });
+
+  it("goes by the scene the page ended up with, when that is not the one asked for", () => {
+    expect(posterStart("?scene=new", "", undefined, "old")).toBe(true);
+    expect(posterStart("?scene=old", "", undefined, "new")).toBe(POSTER_STILLS.new !== null);
+  });
+
+  it("sets the old scene's still at once where the new one cannot be drawn", () => {
+    expect(runPosterScript("", "")).toBe("new");
+    expect(runPosterScript("", "", undefined, {})).toBe("old");
+    expect(runPosterScript("?scene=new", "", undefined, {})).toBe("old");
+    expect(runPosterScript("", "", undefined, { gpu: {}, failed: true })).toBe("old");
+    // Asked for by the address, the new scene is tried again.
+    expect(runPosterScript("?scene=new", "", undefined, { gpu: {}, failed: true })).toBe("new");
+    expect(runPosterScript("?scene=old", "")).toBe("old");
   });
 
   it("never throws from the script", () => {
@@ -89,7 +109,7 @@ describe("startView", () => {
   it("always flies with ?view=flight or the flight's own test options", () => {
     expect(startView("?view=flight", { saveData: true })).toEqual({ view: "flight" });
     expect(startView("?view=3d", { effectiveType: "2g" })).toEqual({ view: "flight" });
-    for (const q of ["?frame=93", "?debug=1", "?tier=low", "?set=proto", "?ui=0", "?flyer=1", "?yaw=180"]) {
+    for (const q of ["?frame=93", "?debug=1", "?tier=low", "?set=proto", "?ui=0", "?flyer=1", "?yaw=180", "?scene=new"]) {
       expect(startView(q, { saveData: true }), q).toEqual({ view: "flight" });
     }
   });

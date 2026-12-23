@@ -700,7 +700,7 @@ export function contentInventory(): InventoryEntry[] {
     texts: [FOOTER.tapOrb],
     where: reach(
         "summit",
-        "Starts a call through onTalk (left out without it). Clicking the moon (hotspot moon) does the same on the 3D page.",
+        "Starts a call through onTalk (left out without it). Clicking the moon (hotspot moon) on the 3D page sends up a sky lantern; a double click opens the voice panel without dialling, and the visitor presses its call button.",
       ),
   });
   for (const [label, href] of [

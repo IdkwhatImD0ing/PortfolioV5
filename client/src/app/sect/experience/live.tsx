@@ -102,7 +102,7 @@ import {
 import { createFetchGate } from "@/lib/sect/fetch-gate";
 import { fetchUrl } from "@/lib/sect/parse";
 import { keepProgramFields, programVariant } from "@/lib/sect/program-key";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { AreaMeta, Vec3 } from "@/lib/sect/types";
 import { drawable, type LoadedSet, type WorldContext } from "./assets";
 import { gpuQueue } from "./gpu-queue";

@@ -26,6 +26,7 @@ import {
 import { createTalkDetector } from "@/lib/talk-detector";
 import { PROD_AGENT_ID, resolveAgentId } from "@/lib/retell-agent";
 import { waitForBackend, warmBackend } from "@/lib/backend-warmup";
+import { pressedTooSoon } from "@/lib/sect/open-guard";
 import {
   applyReplyChunk,
   createSseParser,
@@ -542,9 +543,7 @@ export function VoiceOrb() {
     closeTimerRef.current = window.setTimeout(finishClose, CLOSE_FALLBACK_MS);
   }, [open, closing, finishClose, abandonCall]);
 
-  /** The orb tap: open the panel and dial in one go. */
-  const openAndStart = useCallback(() => {
-    if (open) return;
+  const openVoice = useCallback(() => {
     // Opening the panel is the strongest "about to talk" signal we get. The
     // prod call path waits on the backend anyway; this nudge also covers a
     // visitor who switches straight to text chat, and it is deduplicated
@@ -555,8 +554,31 @@ export function VoiceOrb() {
     setMode("voice");
     setDraft("");
     setOpen(true);
+  }, []);
+
+  /** The orb tap: open the panel and dial in one go. */
+  const openAndStart = useCallback(() => {
+    if (open) return;
+    openVoice();
     void startCall();
-  }, [open, startCall]);
+  }, [open, openVoice, startCall]);
+
+  /** When the panel was last opened without dialling: its presses wait a moment (lib/sect/open-guard.ts). */
+  const openedAtRef = useRef(-Infinity);
+  // Opened from outside without dialling (the sect's moon): the visitor presses the call button.
+  useEffect(() => {
+    const onOpen = () => {
+      if (!openRef.current) {
+        openedAtRef.current = performance.now();
+        openVoice();
+        // Nothing is dialling, so the panel does not say it is connecting.
+        setHint("About Bill's work, by voice or text.");
+      }
+      requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener(VOICE_ORB.open, onOpen);
+    return () => window.removeEventListener(VOICE_ORB.open, onOpen);
+  }, [openVoice]);
 
   const switchToText = useCallback(() => {
     modeRef.current = "text";
@@ -652,6 +674,9 @@ export function VoiceOrb() {
           aria-label={VOICE_ORB.panel}
           tabIndex={-1}
           onKeyDown={onPanelKeyDown}
+          onClickCapture={(e) => {
+            if (pressedTooSoon(e.detail, openedAtRef.current, performance.now())) e.stopPropagation();
+          }}
           onAnimationEnd={onPanelAnimationEnd}
           className={cn(
             // One fixed size, like any chat widget: the window doesn't grow or

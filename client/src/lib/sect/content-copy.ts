@@ -54,6 +54,8 @@ export const VOICE_ORB = {
   pill: "Ask a senior disciple · or scroll",
   button: "Ask a senior disciple by voice",
   panel: "Speak with a senior disciple",
+  /** A window event: open the panel without dialling (the sect's moon, app/sect/experience/voice.tsx). */
+  open: "voice-orb:open",
   panelTitle: "Ask anything.",
 };
 
@@ -197,24 +199,24 @@ export const ARCH_HEAD = {
   eyebrow: "HOW THIS SITE WORKS",
   heading: [{ t: "A portfolio that " }, { t: "talks back.", em: true }] as Run[],
   intro:
-    "I built the whole sect in Blender with Python and baked its light on a rented GPU. Your browser draws it with three.js and plays a different song at each stop. The voice agent runs on Retell and GPT-5.6, and it can fly you to whatever it's talking about.",
+    "The whole sect is built with code, and its light is baked on a rented GPU. Your browser draws it with a WebGPU renderer made just for this site, and plays a different song at each stop. The voice agent runs on Retell and GPT-5.6, and it can fly you to whatever it's talking about.",
 };
 
 export const ARCH_FLOW = [
   {
     k: "01",
     title: "Built in code",
-    body: "The sect is Python that runs in Blender 5.2. Each stop has its own script, and shared code builds the halls, cliffs and water. About 66,000 lines in all.",
+    body: "Python in Blender 5.2 builds the halls, bridges and relics, with its own scripts for each stop. More scripts carve the mountains and grow every tree. About 51,000 lines, renderer included.",
   },
   {
     k: "02",
     title: "Baked and packed",
-    body: "Cycles, Blender's path tracer, bakes all the light and shadow into textures on a rented RTX 5090. Then a script packs each stop into its own compressed files and checks them before they ship.",
+    body: "You fly through one whole day, so each stop's bounced light is baked under the sky of its own hour. A path tracer does that on a rented RTX 5090. Then each stop is packed into its own small files.",
   },
   {
     k: "03",
     title: "Drawn live",
-    body: "three.js draws the baked stops in your browser, a few at a time, and adds what a bake can't hold: reflections, waving banners, water, fire, clouds and birds. It picks Low, Medium or High for your device and steps down if frames run slow.",
+    body: "There's no game engine. The renderer hands the scene to your graphics card, and the card works out what you can see. It draws sun and shadow, clouds you fly through, water, fire, banners and birds live. It picks Low, Medium or High for your device and steps down if frames run slow.",
   },
   {
     k: "04",
@@ -236,11 +238,11 @@ export const ARCH_FLOW = [
 export const ARCH_STACK = [
   {
     group: "Scene",
-    items: ["Blender 5.2, all Python", "Cycles bake on a rented RTX 5090", "glTF Transform, meshopt, WebP", "Git LFS"],
+    items: ["Blender 5.2, all Python", "Rock and trees grown by scripts", "Light baked on a rented RTX 5090", "meshopt, AVIF, Git LFS"],
   },
   {
     group: "Browser",
-    items: ["Next.js 15 + React 19", "three.js + React Three Fiber", "postprocessing + custom GLSL", "three-mesh-bvh for clicks"],
+    items: ["Next.js 15 + React 19", "Own WebGPU renderer, no engine", "WGSL shaders", "three.js where there's no WebGPU"],
   },
   { group: "Music", items: ["12 Suno tracks", "One five-note scale", "Web Audio crossfades"] },
   {

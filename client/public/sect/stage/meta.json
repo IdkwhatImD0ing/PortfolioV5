@@ -1,0 +1,2491 @@
+{
+ "version": 1,
+ "source": "hotspots, references and areas of public/sect/full/meta.json; edited by hand from here on. scripts/stage/collision.mjs writes `collision`.",
+ "areas": [
+  {
+   "id": "gate",
+   "label": "Mountain Gate",
+   "anchor": [
+    0,
+    40,
+    0
+   ],
+   "footprint": 40,
+   "frameStart": 1,
+   "frameEnd": 165,
+   "heroFrame": 93
+  },
+  {
+   "id": "mirror",
+   "label": "Heart-Mirror Terrace",
+   "anchor": [
+    -95,
+    70,
+    -185
+   ],
+   "footprint": 45,
+   "frameStart": 166,
+   "frameEnd": 286,
+   "heroFrame": 217
+  },
+  {
+   "id": "forge",
+   "label": "Artifact Forge Peak",
+   "anchor": [
+    115,
+    95,
+    -335
+   ],
+   "footprint": 50,
+   "frameStart": 287,
+   "frameEnd": 496,
+   "heroFrame": 389
+  },
+  {
+   "id": "arena",
+   "label": "Sword-Discussion Arena",
+   "anchor": [
+    -35,
+    120,
+    -485
+   ],
+   "footprint": 48,
+   "frameStart": 497,
+   "frameEnd": 604,
+   "heroFrame": 516
+  },
+  {
+   "id": "mission",
+   "label": "Mission Hall",
+   "anchor": [
+    -150,
+    140,
+    -625
+   ],
+   "footprint": 50,
+   "frameStart": 605,
+   "frameEnd": 738,
+   "heroFrame": 619
+  },
+  {
+   "id": "library",
+   "label": "Scripture Pavilion",
+   "anchor": [
+    125,
+    165,
+    -765
+   ],
+   "footprint": 42,
+   "frameStart": 739,
+   "frameEnd": 942,
+   "heroFrame": 818
+  },
+  {
+   "id": "steles",
+   "label": "Stele Forest of Techniques",
+   "anchor": [
+    5,
+    185,
+    -905
+   ],
+   "footprint": 50,
+   "frameStart": 943,
+   "frameEnd": 1053,
+   "heroFrame": 967
+  },
+  {
+   "id": "scroll",
+   "label": "Jade Slip Pavilion",
+   "anchor": [
+    -125,
+    205,
+    -1045
+   ],
+   "footprint": 40,
+   "frameStart": 1054,
+   "frameEnd": 1187,
+   "heroFrame": 1103
+  },
+  {
+   "id": "formation",
+   "label": "Grand Sect-Protecting Formation",
+   "anchor": [
+    65,
+    220,
+    -1195
+   ],
+   "footprint": 58,
+   "frameStart": 1188,
+   "frameEnd": 1343,
+   "heroFrame": 1277
+  },
+  {
+   "id": "abode",
+   "label": "Cave Abode",
+   "anchor": [
+    185,
+    250,
+    -1335
+   ],
+   "footprint": 45,
+   "frameStart": 1344,
+   "frameEnd": 1534,
+   "heroFrame": 1449
+  },
+  {
+   "id": "summit",
+   "label": "Moon-Gazing Summit",
+   "anchor": [
+    0,
+    320,
+    -1500
+   ],
+   "footprint": 40,
+   "frameStart": 1535,
+   "frameEnd": 1729,
+   "heroFrame": 1647
+  }
+ ],
+ "hotspots": [
+  {
+   "id": "project:dispatchai",
+   "label": "Dispatch AI",
+   "center": [
+    107.78,
+    102.6,
+    -316.77
+   ],
+   "size": [
+    2.69,
+    5.04,
+    0.85
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:talktuahbank",
+   "label": "TalkTuahBank",
+   "center": [
+    98.58,
+    101.18,
+    -320.17
+   ],
+   "size": [
+    6.08,
+    3.41,
+    5.62
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:sentinelai",
+   "label": "SentinelAI",
+   "center": [
+    94.45,
+    101.84,
+    -328.56
+   ],
+   "size": [
+    2.31,
+    5.42,
+    2.31
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:adapted",
+   "label": "AdaptEd",
+   "center": [
+    94.99,
+    106.59,
+    -335.61
+   ],
+   "size": [
+    4.8,
+    3.91,
+    1.52
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:soundsearch",
+   "label": "SoundSearch",
+   "center": [
+    100.37,
+    103.3,
+    -339.41
+   ],
+   "size": [
+    5.54,
+    2.75,
+    5.41
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:vocalyze",
+   "label": "Vocalyze",
+   "center": [
+    104.94,
+    106.64,
+    -342.35
+   ],
+   "size": [
+    4.88,
+    3.99,
+    2.97
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:tft",
+   "label": "TeamFood Tactics",
+   "center": [
+    116.86,
+    107.35,
+    -338.94
+   ],
+   "size": [
+    5.93,
+    4.68,
+    5.65
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:slugmeditate",
+   "label": "SlugMeditate",
+   "center": [
+    124.71,
+    105.65,
+    -322.82
+   ],
+   "size": [
+    2.94,
+    4.93,
+    1.29
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:splatnft",
+   "label": "SplatNFT",
+   "center": [
+    121.42,
+    106.14,
+    -325
+   ],
+   "size": [
+    2.05,
+    5.15,
+    2.81
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:swarmaid",
+   "label": "SwarmAid",
+   "center": [
+    121.72,
+    111.49,
+    -320.73
+   ],
+   "size": [
+    6.5,
+    4.41,
+    7.13
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "project:slugloop",
+   "label": "SlugLoop",
+   "center": [
+    111.8,
+    103.88,
+    -317.45
+   ],
+   "size": [
+    4.94,
+    5,
+    0.79
+   ],
+   "area": "forge",
+   "meshes": []
+  },
+  {
+   "id": "hackathon:0",
+   "label": "Berkeley AI Hackathon 2024",
+   "center": [
+    -5.98,
+    125.93,
+    -466.23
+   ],
+   "size": [
+    5.2,
+    12.3,
+    4.31
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:1",
+   "label": "HackUTD 2024",
+   "center": [
+    -3.83,
+    125.74,
+    -470.05
+   ],
+   "size": [
+    5.1,
+    11.92,
+    5.18
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:2",
+   "label": "HackDavis 2025",
+   "center": [
+    -1.84,
+    126.11,
+    -474.32
+   ],
+   "size": [
+    5.04,
+    12.66,
+    4.89
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:3",
+   "label": "VTHacks 2024",
+   "center": [
+    -1.45,
+    126.06,
+    -479.24
+   ],
+   "size": [
+    3.81,
+    12.56,
+    4.09
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:4",
+   "label": "YaleHacks 2024",
+   "center": [
+    -1.83,
+    125.75,
+    -483.91
+   ],
+   "size": [
+    3.23,
+    11.94,
+    2.93
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:5",
+   "label": "LAHacks 2024",
+   "center": [
+    -0.77,
+    125.95,
+    -488.84
+   ],
+   "size": [
+    5.13,
+    12.34,
+    4.74
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:6",
+   "label": "AIATL 2023",
+   "center": [
+    -0.82,
+    126.62,
+    -493.69
+   ],
+   "size": [
+    7.01,
+    13.68,
+    3.68
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:7",
+   "label": "AIATL 2024",
+   "center": [
+    -1.22,
+    125.64,
+    -497.41
+   ],
+   "size": [
+    7.67,
+    11.72,
+    2.23
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:8",
+   "label": "HackMerced 2025",
+   "center": [
+    -2.96,
+    126.5,
+    -499.77
+   ],
+   "size": [
+    7.51,
+    13.43,
+    5.2
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:9",
+   "label": "SpartaHacks 2025",
+   "center": [
+    -7.93,
+    126.33,
+    -504.72
+   ],
+   "size": [
+    6.03,
+    13.09,
+    3.88
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:10",
+   "label": "CruzHacks 2025",
+   "center": [
+    -10.25,
+    126.68,
+    -507.73
+   ],
+   "size": [
+    5.46,
+    13.81,
+    4.29
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:11",
+   "label": "SoCalTechWeek 2024",
+   "center": [
+    -12.35,
+    124.84,
+    -510.85
+   ],
+   "size": [
+    6.16,
+    10.12,
+    3.11
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:12",
+   "label": "HackMerced 2024",
+   "center": [
+    -15.64,
+    125.31,
+    -512.93
+   ],
+   "size": [
+    7.27,
+    11.05,
+    2.16
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:13",
+   "label": "DiamondHacks 2024",
+   "center": [
+    -17.74,
+    125.86,
+    -515.21
+   ],
+   "size": [
+    7.16,
+    12.16,
+    2.86
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:14",
+   "label": "IrvineHacks 2024",
+   "center": [
+    -21.89,
+    126.74,
+    -514.4
+   ],
+   "size": [
+    6.29,
+    13.93,
+    2.86
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:15",
+   "label": "HackDearborn 2024",
+   "center": [
+    -26.96,
+    126.07,
+    -517
+   ],
+   "size": [
+    6.32,
+    12.58,
+    5.32
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:16",
+   "label": "Uncommon Hacks 2024",
+   "center": [
+    -30.12,
+    124.91,
+    -516.18
+   ],
+   "size": [
+    6.4,
+    10.25,
+    3.12
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:17",
+   "label": "HackDavis 2024",
+   "center": [
+    -33.65,
+    126.03,
+    -515.97
+   ],
+   "size": [
+    6.37,
+    12.49,
+    5.43
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:18",
+   "label": "QWER Hacks 2024",
+   "center": [
+    -35.18,
+    125.32,
+    -516.16
+   ],
+   "size": [
+    6.39,
+    11.09,
+    3.74
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:19",
+   "label": "CruzHacks 2023",
+   "center": [
+    -60.55,
+    126.1,
+    -502.06
+   ],
+   "size": [
+    6.6,
+    12.65,
+    2.59
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:20",
+   "label": "CruzHacks 2022",
+   "center": [
+    -62.99,
+    126.26,
+    -496.17
+   ],
+   "size": [
+    5.74,
+    12.96,
+    3.94
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:21",
+   "label": "SBHacks 2023",
+   "center": [
+    -63.73,
+    125.72,
+    -492.43
+   ],
+   "size": [
+    6.74,
+    11.89,
+    3.41
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:22",
+   "label": "HackDavis 2023",
+   "center": [
+    -63.3,
+    125.69,
+    -490.76
+   ],
+   "size": [
+    6.86,
+    11.82,
+    1.97
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:23",
+   "label": "CitrusHacks 2023",
+   "center": [
+    -64.83,
+    125.71,
+    -482.24
+   ],
+   "size": [
+    6.11,
+    11.86,
+    3.06
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:24",
+   "label": "ACMHacks 2023",
+   "center": [
+    -64.06,
+    125.52,
+    -479.09
+   ],
+   "size": [
+    5.58,
+    11.48,
+    2.84
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:25",
+   "label": "Hackrithmitic 2023",
+   "center": [
+    -62.46,
+    124.86,
+    -475.98
+   ],
+   "size": [
+    6.73,
+    10.15,
+    4.62
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:26",
+   "label": "AI Hacks 2022",
+   "center": [
+    -61.11,
+    126.48,
+    -470.89
+   ],
+   "size": [
+    6.7,
+    13.41,
+    3.07
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:27",
+   "label": "WildHacks 2022",
+   "center": [
+    -59.61,
+    125.33,
+    -467.18
+   ],
+   "size": [
+    8.48,
+    11.09,
+    3.25
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:28",
+   "label": "Hacks for Hackers 2023",
+   "center": [
+    -57.09,
+    124.89,
+    -465.4
+   ],
+   "size": [
+    7.39,
+    10.23,
+    2.86
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:29",
+   "label": "Opportunity Hacks 2022",
+   "center": [
+    -55.63,
+    124.91,
+    -461.28
+   ],
+   "size": [
+    5.68,
+    10.27,
+    2.89
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:30",
+   "label": "Web3Apps 2023",
+   "center": [
+    -51.91,
+    125.5,
+    -459.95
+   ],
+   "size": [
+    5.92,
+    11.44,
+    4.83
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:31",
+   "label": "Planet Unity 2023",
+   "center": [
+    -48.27,
+    124.89,
+    -457.32
+   ],
+   "size": [
+    6.05,
+    10.22,
+    4.08
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:32",
+   "label": "GraceHacks 2022",
+   "center": [
+    -45.2,
+    124.95,
+    -455.73
+   ],
+   "size": [
+    7.03,
+    10.33,
+    1.84
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:33",
+   "label": "PeddieHacks 2022",
+   "center": [
+    -40.9,
+    126.6,
+    -454.69
+   ],
+   "size": [
+    6.3,
+    13.64,
+    2.74
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:34",
+   "label": "Funathon 2022",
+   "center": [
+    -36.8,
+    124.87,
+    -453.32
+   ],
+   "size": [
+    7.69,
+    10.19,
+    3.93
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "hackathon:35",
+   "label": "FullyHacks 2024",
+   "center": [
+    -33.15,
+    125.44,
+    -451.66
+   ],
+   "size": [
+    6.03,
+    11.31,
+    4.75
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "role:0",
+   "label": "Software Engineer II",
+   "center": [
+    -137.49,
+    145.95,
+    -596.06
+   ],
+   "size": [
+    4.10703,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role0"
+   ]
+  },
+  {
+   "id": "role:1",
+   "label": "Applied AI Engineer (Forward-Deployed)",
+   "center": [
+    -133.01,
+    145.95,
+    -599.75
+   ],
+   "size": [
+    4.10703,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role1"
+   ]
+  },
+  {
+   "id": "role:2",
+   "label": "AI Engineer",
+   "center": [
+    -128.53,
+    145.95,
+    -603.43
+   ],
+   "size": [
+    4.10703,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role2"
+   ]
+  },
+  {
+   "id": "role:3",
+   "label": "Co-founder + CFO",
+   "center": [
+    -124.04,
+    145.95,
+    -607.11
+   ],
+   "size": [
+    4.10704,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role3"
+   ]
+  },
+  {
+   "id": "role:4",
+   "label": "Founder",
+   "center": [
+    -135.25,
+    143.04,
+    -597.9
+   ],
+   "size": [
+    4.10703,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role4"
+   ]
+  },
+  {
+   "id": "role:5",
+   "label": "CS Instructor + Teaching Assistant",
+   "center": [
+    -130.77,
+    143.04,
+    -601.59
+   ],
+   "size": [
+    4.10703,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role5"
+   ]
+  },
+  {
+   "id": "role:6",
+   "label": "Hackathon Mainstay",
+   "center": [
+    -126.29,
+    143.04,
+    -605.27
+   ],
+   "size": [
+    4.10704,
+    2.60001,
+    3.40881
+   ],
+   "area": "mission",
+   "meshes": [
+    "role6"
+   ]
+  },
+  {
+   "id": "school:2",
+   "label": "Lynbrook",
+   "center": [
+    132.13,
+    174.2,
+    -768.63
+   ],
+   "size": [
+    14.51498,
+    2.66905,
+    14.51501
+   ],
+   "area": "library"
+  },
+  {
+   "id": "school:1",
+   "label": "UCSC",
+   "center": [
+    132.13,
+    185.26,
+    -768.63
+   ],
+   "size": [
+    12.31192,
+    2.7769,
+    12.31189
+   ],
+   "area": "library"
+  },
+  {
+   "id": "school:0",
+   "label": "USC",
+   "center": [
+    132.13,
+    196.31,
+    -768.63
+   ],
+   "size": [
+    10.10888,
+    2.88535,
+    10.10889
+   ],
+   "area": "library"
+  },
+  {
+   "id": "skills:0",
+   "label": "Stele row 1",
+   "center": [
+    22.18,
+    189.29,
+    -884.96
+   ],
+   "size": [
+    33.04354,
+    7.78,
+    29.08624
+   ],
+   "area": "steles",
+   "meshes": [
+    "steles.slab0*",
+    "steles.turtle*",
+    "steles.crown*"
+   ],
+   "stands": [
+    [
+     13.7,
+     -876.5
+    ],
+    [
+     7.2,
+     -873.1
+    ],
+    [
+     32.3,
+     -891.7
+    ],
+    [
+     36.5,
+     -898
+    ]
+   ]
+  },
+  {
+   "id": "skills:1",
+   "label": "Stele row 2",
+   "center": [
+    16.97,
+    189.52,
+    -891.03
+   ],
+   "size": [
+    33.46272,
+    8.25,
+    29.52185
+   ],
+   "area": "steles",
+   "meshes": [
+    "steles.slab1*",
+    "steles.turtle*",
+    "steles.crown*",
+    "steles.tokens"
+   ],
+   "stands": [
+    [
+     8,
+     -883.1
+    ],
+    [
+     1.5,
+     -879.6
+    ],
+    [
+     26.3,
+     -898
+    ],
+    [
+     31.5,
+     -904
+    ],
+    [
+     12.6,
+     -880.7
+    ]
+   ]
+  },
+  {
+   "id": "skills:2",
+   "label": "Stele row 3",
+   "center": [
+    11.77,
+    189.76,
+    -897.1
+   ],
+   "size": [
+    33.8819,
+    8.71,
+    29.95746
+   ],
+   "area": "steles",
+   "meshes": [
+    "steles.slab2*",
+    "steles.turtle*",
+    "steles.crown*"
+   ],
+   "stands": [
+    [
+     2.3,
+     -888.9
+    ],
+    [
+     -3.2,
+     -884.8
+    ],
+    [
+     20.9,
+     -906
+    ],
+    [
+     25.5,
+     -910.6
+    ]
+   ]
+  },
+  {
+   "id": "skills:3",
+   "label": "Stele row 4",
+   "center": [
+    6.56,
+    189.99,
+    -903.18
+   ],
+   "size": [
+    34.30107,
+    9.18,
+    30.39313
+   ],
+   "area": "steles",
+   "meshes": [
+    "steles.slab3*",
+    "steles.turtle*",
+    "steles.crown*"
+   ],
+   "stands": [
+    [
+     -2.4,
+     -894.7
+    ],
+    [
+     -7.8,
+     -891.1
+    ],
+    [
+     15.8,
+     -910.7
+    ],
+    [
+     20.7,
+     -916.3
+    ]
+   ]
+  },
+  {
+   "id": "skills:4",
+   "label": "Stele row 5",
+   "center": [
+    1.36,
+    190.22,
+    -909.25
+   ],
+   "size": [
+    34.72025,
+    9.64,
+    30.82867
+   ],
+   "area": "steles",
+   "meshes": [
+    "steles.slab4*",
+    "steles.turtle*",
+    "steles.crown*"
+   ],
+   "stands": [
+    [
+     -7.2,
+     -901
+    ],
+    [
+     -13.7,
+     -897.2
+    ],
+    [
+     10.7,
+     -916.2
+    ],
+    [
+     15.6,
+     -921.8
+    ]
+   ]
+  },
+  {
+   "id": "arch:0",
+   "label": "01 Mic input",
+   "center": [
+    90.21,
+    225.67,
+    -1180.85
+   ],
+   "size": [
+    8.3707,
+    11.44144,
+    8.16504
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:1",
+   "label": "02 LLM agent",
+   "center": [
+    92.65,
+    225.67,
+    -1202.89
+   ],
+   "size": [
+    7.92094,
+    11.44144,
+    7.40625
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:2",
+   "label": "03 Tool calls",
+   "center": [
+    79.15,
+    225.67,
+    -1220.21
+   ],
+   "size": [
+    8.16508,
+    11.44144,
+    8.37073
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:3",
+   "label": "04 VoiceBus",
+   "center": [
+    57.11,
+    225.67,
+    -1222.65
+   ],
+   "size": [
+    7.40628,
+    11.44144,
+    7.9209
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:4",
+   "label": "05 Sections react",
+   "center": [
+    39.79,
+    225.67,
+    -1209.15
+   ],
+   "size": [
+    8.3707,
+    11.44144,
+    8.16504
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:5",
+   "label": "06 Voice reply",
+   "center": [
+    37.35,
+    225.67,
+    -1187.11
+   ],
+   "size": [
+    7.92094,
+    11.44144,
+    7.40625
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:6",
+   "label": "Stack",
+   "center": [
+    50.85,
+    225.67,
+    -1169.79
+   ],
+   "size": [
+    8.16508,
+    11.44144,
+    8.37073
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "arch:7",
+   "label": "Code",
+   "center": [
+    72.89,
+    225.67,
+    -1167.35
+   ],
+   "size": [
+    7.40628,
+    11.44144,
+    7.9209
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "fact:0",
+   "label": "Waterfall",
+   "center": [
+    210.48,
+    272.44,
+    -1341.68
+   ],
+   "size": [
+    23.4285,
+    48.23906,
+    23.38501
+   ],
+   "area": "abode",
+   "meshes": []
+  },
+  {
+   "id": "fact:1",
+   "label": "Peach Blossom",
+   "center": [
+    176.63,
+    253.83,
+    -1357.26
+   ],
+   "size": [
+    16.16132,
+    7.8721,
+    16.06738
+   ],
+   "area": "abode",
+   "meshes": [
+    "cherry-gate",
+    "sprig-*",
+    "paper-lantern"
+   ]
+  },
+  {
+   "id": "fact:2",
+   "label": "Cliff Inscription",
+   "center": [
+    178.77,
+    279.83,
+    -1369.2
+   ],
+   "size": [
+    3.97385,
+    16.97562,
+    1.48877
+   ],
+   "area": "abode"
+  },
+  {
+   "id": "fact:3",
+   "label": "Qin Table",
+   "center": [
+    193.09,
+    251.63,
+    -1344.46
+   ],
+   "size": [
+    6.21275,
+    3.53542,
+    3.3147
+   ],
+   "area": "abode"
+  },
+  {
+   "id": "fact:4",
+   "label": "Tea Table",
+   "center": [
+    202.7,
+    255.5,
+    -1347.5
+   ],
+   "size": [
+    3.2,
+    1.6,
+    3.2
+   ],
+   "area": "abode"
+  },
+  {
+   "id": "fact:5",
+   "label": "Crane",
+   "center": [
+    188.95,
+    250.86,
+    -1341.02
+   ],
+   "size": [
+    1.24524,
+    1.71005,
+    1.06262
+   ],
+   "area": "abode"
+  },
+  {
+   "id": "fact:6",
+   "label": "Koi Pool",
+   "center": [
+    207.89,
+    249.62,
+    -1339.56
+   ],
+   "size": [
+    20.69699,
+    1.63667,
+    20.4718
+   ],
+   "area": "abode"
+  },
+  {
+   "id": "resume",
+   "label": "Jade Slip Scroll",
+   "center": [
+    -130,
+    218,
+    -1033
+   ],
+   "size": [
+    19.4,
+    9.4,
+    18.4
+   ],
+   "area": "scroll"
+  },
+  {
+   "id": "moon",
+   "label": "The Moon",
+   "center": [
+    1839.29,
+    1708.19,
+    -5940.45
+   ],
+   "size": [
+    1882.98865,
+    1786.98145,
+    1916.2793
+   ],
+   "area": "summit"
+  },
+  {
+   "id": "gate",
+   "label": "Mountain Gate",
+   "center": [
+    0,
+    52.59,
+    12
+   ],
+   "size": [
+    35.09325,
+    25.7703,
+    6.67594
+   ],
+   "area": "gate"
+  },
+  {
+   "id": "gate-lions",
+   "label": "Guardian Lions",
+   "center": [
+    0,
+    42.26,
+    29.99
+   ],
+   "size": [
+    23.04008,
+    4.56085,
+    2.62866
+   ],
+   "area": "gate"
+  },
+  {
+   "id": "gate-swords",
+   "label": "Sword Monoliths",
+   "center": [
+    0,
+    47.8,
+    22
+   ],
+   "size": [
+    38.40472,
+    15.6,
+    6.40472
+   ],
+   "area": "gate"
+  },
+  {
+   "id": "mirror",
+   "label": "Heart-Mirror Terrace",
+   "center": [
+    -101.19,
+    77.4,
+    -208.53
+   ],
+   "size": [
+    8.8191,
+    12.19331,
+    5.38971
+   ],
+   "area": "mirror"
+  },
+  {
+   "id": "mirror-pavilion",
+   "label": "Pond Pavilion",
+   "center": [
+    -102.55,
+    74.4,
+    -180
+   ],
+   "size": [
+    15.19423,
+    8.89536,
+    14.55301
+   ],
+   "area": "mirror"
+  },
+  {
+   "id": "mirror-pond",
+   "label": "Still Pond",
+   "center": [
+    -96.15,
+    69.59,
+    -181.14
+   ],
+   "size": [
+    45.69305,
+    1.98479,
+    42.7231
+   ],
+   "area": "mirror",
+   "meshes": [
+    "pond"
+   ]
+  },
+  {
+   "id": "mirror-blossom",
+   "label": "Peach Blossom",
+   "center": [
+    -89.98,
+    74.59,
+    -221.04
+   ],
+   "size": [
+    20.84573,
+    9.44653,
+    20.83426
+   ],
+   "area": "mirror",
+   "meshes": [
+    "cherry-old",
+    "sprig-*"
+   ]
+  },
+  {
+   "id": "mirror-censer",
+   "label": "Incense Burner",
+   "center": [
+    -100.6,
+    73.51,
+    -204.48
+   ],
+   "size": [
+    1.36025,
+    4.01073,
+    1.41492
+   ],
+   "area": "mirror"
+  },
+  {
+   "id": "forge",
+   "label": "Artifact Forge Peak",
+   "center": [
+    107.68,
+    101.31,
+    -329.77
+   ],
+   "size": [
+    22.20398,
+    13.81599,
+    22.20398
+   ],
+   "area": "forge"
+  },
+  {
+   "id": "forge-hall",
+   "label": "Forge Hall",
+   "center": [
+    134.5,
+    106.3,
+    -348.9
+   ],
+   "size": [
+    44.6,
+    23.6,
+    48.1
+   ],
+   "area": "forge"
+  },
+  {
+   "id": "arena",
+   "label": "Sword-Discussion Arena",
+   "center": [
+    -63.66,
+    117.98,
+    -510.75
+   ],
+   "size": [
+    9.23,
+    79.96,
+    12.98
+   ],
+   "area": "arena"
+  },
+  {
+   "id": "arena-judges",
+   "label": "Judges' Pavilion",
+   "center": [
+    -4.17,
+    127.39,
+    -515.83
+   ],
+   "size": [
+    16.15,
+    9.27,
+    16.15
+   ],
+   "area": "arena",
+   "also": {
+    "meshes": [
+     "arena.hall*",
+     "arena.bracket",
+     "pan5.*",
+     "tile5b.*",
+     "drip5",
+     "disc5b",
+     "beast5.*"
+    ],
+    "at": [
+     [
+      7.3,
+      -495.5
+     ],
+     [
+      -4.2,
+      -515.8
+     ],
+     [
+      -24.5,
+      -527.3
+     ]
+    ],
+    "within": 9
+   }
+  },
+  {
+   "id": "mission",
+   "label": "Mission Hall",
+   "center": [
+    -167.52,
+    155.3,
+    -646.33
+   ],
+   "size": [
+    48.17,
+    24.6,
+    45.85
+   ],
+   "area": "mission",
+   "also": {
+    "meshes": [
+     "wall.*",
+     "wing.*",
+     "slip.*"
+    ]
+   }
+  },
+  {
+   "id": "mission-bell",
+   "label": "Bell Tower",
+   "center": [
+    -126.25,
+    148.8,
+    -642.57
+   ],
+   "size": [
+    19.42,
+    17.6,
+    19.42
+   ],
+   "area": "mission"
+  },
+  {
+   "id": "library",
+   "label": "Scripture Pavilion",
+   "center": [
+    132.1,
+    189.3,
+    -768.6
+   ],
+   "size": [
+    26.1,
+    48.8,
+    26.1
+   ],
+   "area": "library"
+  },
+  {
+   "id": "library-pond",
+   "label": "Lotus Pond",
+   "center": [
+    102.33,
+    165.02,
+    -776.87
+   ],
+   "size": [
+    19.59544,
+    2.44377,
+    20.8335
+   ],
+   "area": "library"
+  },
+  {
+   "id": "steles",
+   "label": "Stele Forest of Techniques",
+   "center": [
+    -9.58,
+    191.09,
+    -922.01
+   ],
+   "size": [
+    9.15664,
+    8.03281,
+    9.39954
+   ],
+   "area": "steles"
+  },
+  {
+   "id": "scroll",
+   "label": "Jade Slip Pavilion",
+   "center": [
+    -136.28,
+    214.02,
+    -1074.78
+   ],
+   "size": [
+    24.00153,
+    19.23422,
+    23.8811
+   ],
+   "area": "scroll"
+  },
+  {
+   "id": "formation",
+   "label": "Grand Sect-Protecting Formation",
+   "center": [
+    65,
+    230.5,
+    -1195
+   ],
+   "size": [
+    13.03247,
+    10.63428,
+    10.75952
+   ],
+   "area": "formation"
+  },
+  {
+   "id": "abode",
+   "label": "Cave Abode",
+   "center": [
+    197.22,
+    259,
+    -1361.83
+   ],
+   "size": [
+    9.70938,
+    8.5,
+    9.90576
+   ],
+   "area": "abode",
+   "also": {
+    "meshes": [
+     "abode.room",
+     "abode.roomfloor",
+     "abode.roomlantern",
+     "abode.shelf*",
+     "abode.screen",
+     "abode.bed",
+     "abode.desk",
+     "abode.cushion",
+     "abode.stove",
+     "abode.picture",
+     "abode.leaf*",
+     "abode.lining",
+     "abode.lintel",
+     "abode.sill*",
+     "abode.wedge*"
+    ]
+   }
+  },
+  {
+   "id": "abode-cranes",
+   "label": "Cranes in Flight",
+   "center": [
+    186.89,
+    279.26,
+    -1335.4
+   ],
+   "size": [
+    6.63043,
+    5.54935,
+    12.36182
+   ],
+   "area": "abode",
+   "meshes": []
+  },
+  {
+   "id": "summit",
+   "label": "Moon-Gazing Summit",
+   "center": [
+    0,
+    330.98,
+    -1500
+   ],
+   "size": [
+    20.95,
+    16.33,
+    20.95
+   ],
+   "area": "summit"
+  },
+  {
+   "id": "summit-arch",
+   "label": "Crescent Moon Arch",
+   "center": [
+    25.54,
+    329.1,
+    -1477.24
+   ],
+   "size": [
+    15.89,
+    18.39,
+    17.57
+   ],
+   "area": "summit"
+  },
+  {
+   "id": "summit-cranes",
+   "label": "Cranes to the Moon",
+   "center": [
+    -2,
+    342,
+    -1484
+   ],
+   "size": [
+    11,
+    5,
+    12
+   ],
+   "area": "summit",
+   "meshes": []
+  }
+ ],
+ "lore": [
+  {
+   "id": "heaven-sword",
+   "area": "gate",
+   "boxes": [
+    {
+     "center": [
+      -16,
+      47.8,
+      22
+     ],
+     "size": [
+      6.40472,
+      15.6,
+      6.40472
+     ],
+     "hotspot": "gate-swords"
+    }
+   ]
+  },
+  {
+   "id": "dragon-saber",
+   "area": "gate",
+   "boxes": [
+    {
+     "center": [
+      16,
+      47.8,
+      22
+     ],
+     "size": [
+      6.40472,
+      15.6,
+      6.40472
+     ],
+     "hotspot": "gate-swords"
+    }
+   ]
+  },
+  {
+   "id": "sun-moon",
+   "area": "gate",
+   "boxes": [
+    {
+     "center": [
+      -4.66,
+      57.52,
+      12.28
+     ],
+     "size": [
+      2.00605,
+      2.00605,
+      0.22783
+     ],
+     "hotspot": "gate"
+    },
+    {
+     "center": [
+      4.66,
+      57.52,
+      12.25
+     ],
+     "size": [
+      2.00605,
+      2.00605,
+      0.17015
+     ],
+     "hotspot": "gate"
+    },
+    {
+     "center": [
+      0,
+      64.07,
+      12
+     ],
+     "size": [
+      2.23284,
+      2.808,
+      0.89024
+     ],
+     "hotspot": "gate"
+    }
+   ]
+  },
+  {
+   "id": "jade-flute",
+   "area": "mirror",
+   "boxes": [
+    {
+     "center": [
+      -102.57,
+      71.31,
+      -180.68
+     ],
+     "size": [
+      1.80447,
+      0.64762,
+      0.42729
+     ],
+     "hotspot": "mirror-pavilion"
+    }
+   ]
+  },
+  {
+   "id": "cliff-of-reflection",
+   "area": "mirror",
+   "boxes": [
+    {
+     "center": [
+      -135.22,
+      86.45,
+      -399.55
+     ],
+     "size": [
+      14.46838,
+      25.70355,
+      10.58731
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "five-wheels",
+   "area": "forge",
+   "boxes": [
+    {
+     "center": [
+      125.76,
+      96.18,
+      -326.37
+     ],
+     "size": [
+      4.30936,
+      2.35,
+      3.6297
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "heavy-iron-sword",
+   "area": "arena",
+   "boxes": [
+    {
+     "center": [
+      -62.98,
+      118.15,
+      -510.65
+     ],
+     "size": [
+      10.05525,
+      79.92195,
+      15.11203
+     ],
+     "hotspot": "arena"
+    }
+   ]
+  },
+  {
+   "id": "mount-hua",
+   "area": "arena",
+   "boxes": [
+    {
+     "center": [
+      -42.57,
+      120.02,
+      -492.57
+     ],
+     "size": [
+      3.74767,
+      0.07999,
+      3.74768
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -27.43,
+      120.02,
+      -492.57
+     ],
+     "size": [
+      3.74767,
+      0.07999,
+      3.74768
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -27.43,
+      120.02,
+      -477.43
+     ],
+     "size": [
+      3.74767,
+      0.07999,
+      3.74768
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -42.57,
+      120.02,
+      -477.43
+     ],
+     "size": [
+      3.74767,
+      0.07999,
+      3.74768
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "big-dipper-array",
+   "area": "mission",
+   "boxes": [
+    {
+     "center": [
+      -113.86,
+      140.17,
+      -601.95
+     ],
+     "size": [
+      1.65111,
+      0.38,
+      1.65112
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -118.86,
+      140.17,
+      -600.37
+     ],
+     "size": [
+      1.76248,
+      0.38,
+      1.76245
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -123.48,
+      140.25,
+      -598.71
+     ],
+     "size": [
+      1.82954,
+      0.38,
+      1.82959
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -127.84,
+      140.25,
+      -595.14
+     ],
+     "size": [
+      1.86503,
+      0.38,
+      1.86499
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -130.39,
+      140.17,
+      -590.89
+     ],
+     "size": [
+      1.85855,
+      0.38,
+      1.85852
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -136.12,
+      140.25,
+      -588.33
+     ],
+     "size": [
+      1.81226,
+      0.38,
+      1.81226
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      -136.04,
+      140.25,
+      -591.3
+     ],
+     "size": [
+      1.83768,
+      0.38,
+      1.83765
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "icefire-island",
+   "area": "library",
+   "boxes": [
+    {
+     "center": [
+      350.93,
+      241,
+      -1063.88
+     ],
+     "size": [
+      112,
+      92,
+      112
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "holy-fire-tokens",
+   "area": "steles",
+   "boxes": [
+    {
+     "center": [
+      12.59,
+      186.72,
+      -880.16
+     ],
+     "size": [
+      1.58493,
+      2.49721,
+      2.62378
+     ],
+     "hotspot": "skills:1"
+    }
+   ]
+  },
+  {
+   "id": "dugu-nine-swords",
+   "area": "steles",
+   "boxes": [
+    {
+     "center": [
+      -9.58,
+      191.09,
+      -922.01
+     ],
+     "size": [
+      9.15664,
+      8.03281,
+      9.39954
+     ],
+     "hotspot": "steles"
+    }
+   ]
+  },
+  {
+   "id": "sword-tomb",
+   "area": "scroll",
+   "boxes": [
+    {
+     "center": [
+      -114.41,
+      206.65,
+      -1079.67
+     ],
+     "size": [
+      5.44106,
+      5.94377,
+      5.50439
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "five-element-banners",
+   "area": "formation",
+   "boxes": [
+    {
+     "center": [
+      97.4,
+      227.89,
+      -1166.65
+     ],
+     "size": [
+      4.91537,
+      15.87801,
+      5.70068
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      103.6,
+      227.89,
+      -1175.68
+     ],
+     "size": [
+      5.00603,
+      15.87801,
+      5.72852
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      107.57,
+      227.89,
+      -1185.92
+     ],
+     "size": [
+      4.83222,
+      15.87801,
+      5.68958
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      108.72,
+      227.89,
+      -1196.78
+     ],
+     "size": [
+      5.08728,
+      15.87801,
+      5.63184
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      107.36,
+      227.89,
+      -1207.69
+     ],
+     "size": [
+      5.01748,
+      15.87801,
+      5.68457
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "holy-fire-altar",
+   "area": "formation",
+   "boxes": [
+    {
+     "center": [
+      43.68,
+      222.45,
+      -1159.06
+     ],
+     "size": [
+      8.42716,
+      5.00999,
+      8.42725
+     ],
+     "hotspot": null
+    },
+    {
+     "center": [
+      25.09,
+      222.45,
+      -1182.61
+     ],
+     "size": [
+      8.42716,
+      5.00999,
+      8.42725
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "wanderer-duet",
+   "area": "abode",
+   "boxes": [
+    {
+     "center": [
+      193.09,
+      251.63,
+      -1344.46
+     ],
+     "size": [
+      6.21275,
+      3.53542,
+      3.3147
+     ],
+     "hotspot": "fact:3"
+    }
+   ]
+  },
+  {
+   "id": "golden-bell-ribbon",
+   "area": "summit",
+   "boxes": [
+    {
+     "center": [
+      -33.34,
+      329.28,
+      -1531.87
+     ],
+     "size": [
+      2.89,
+      3.2,
+      1.73
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "divine-condor",
+   "area": "summit",
+   "boxes": [
+    {
+     "center": [
+      -34.71,
+      332.99,
+      -1532.23
+     ],
+     "size": [
+      6.18,
+      5.2,
+      7.46
+     ],
+     "hotspot": null
+    }
+   ]
+  },
+  {
+   "id": "green-bamboo",
+   "area": "summit",
+   "boxes": [
+    {
+     "center": [
+      0.17,
+      325.55,
+      -1497.08
+     ],
+     "size": [
+      13.02266,
+      5.32828,
+      13.07019
+     ],
+     "hotspot": "summit"
+    }
+   ]
+  }
+ ],
+ "collision": {
+  "file": "collision.bin",
+  "bytes": 6833128,
+  "rev": "90d0f8877b"
+ }
+}

@@ -47,16 +47,28 @@ export interface Projection {
   distance: number;
 }
 
-/** Projects world point `x` through a camera at `p` with orientation `q` (looks down local -Z). */
-export function projectPoint(p: Vec3, q: Quat, fovYDeg: number, aspect: number, x: Vec3): Projection {
+/**
+ * Projects world point `x` through a camera at `p` with orientation `q` (looks down local -Z). `shiftY`:
+ * the whole picture sits this share of its height higher (portrait screens).
+ */
+export function projectPoint(p: Vec3, q: Quat, fovYDeg: number, aspect: number, x: Vec3, shiftY = 0): Projection {
   const rel: Vec3 = [x[0] - p[0], x[1] - p[1], x[2] - p[2]];
   const inv: Quat = [-q[0], -q[1], -q[2], q[3]];
   const local = rotate(inv, rel);
   const depth = -local[2];
   const t = Math.tan(((fovYDeg * Math.PI) / 180) / 2);
   return {
-    ndc: [local[0] / (depth * t * aspect), local[1] / (depth * t)],
+    ndc: [local[0] / (depth * t * aspect), local[1] / (depth * t) + 2 * shiftY],
     depth,
     distance: Math.hypot(rel[0], rel[1], rel[2]),
   };
+}
+
+/** The unit direction of the ray through a point of the picture (normalised device coordinates), the way back from projectPoint. */
+export function rayThrough(q: Quat, fovYDeg: number, aspect: number, ndc: readonly [number, number], shiftY = 0): Vec3 {
+  const t = Math.tan(((fovYDeg * Math.PI) / 180) / 2);
+  const x = ndc[0] * t * aspect;
+  const y = (ndc[1] - 2 * shiftY) * t;
+  const l = Math.hypot(x, y, 1);
+  return rotate(q, [x / l, y / l, -1 / l]);
 }

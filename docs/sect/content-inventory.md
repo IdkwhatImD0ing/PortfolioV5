@@ -229,8 +229,8 @@ Reader: Grand Sect-Protecting Formation (护宗大阵). Scroll (or use the area 
 - [x] **C-133** Flow step 04: A song per stop. *carried.* Grand Sect-Protecting Formation reader. Its array-flag pillar is hotspot arch:3.
 - [x] **C-134** Flow step 05: Talks back. *carried.* Grand Sect-Protecting Formation reader. Its array-flag pillar is hotspot arch:4.
 - [x] **C-135** Flow step 06: Flies you there. *carried.* Grand Sect-Protecting Formation reader. Its array-flag pillar is hotspot arch:5.
-- [x] **C-136** Stack group Scene: Blender 5.2, all Python, Cycles bake on a rented RTX 5090, glTF Transform, meshopt, WebP, Git LFS. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
-- [x] **C-137** Stack group Browser: Next.js 15 + React 19, three.js + React Three Fiber, postprocessing + custom GLSL, three-mesh-bvh for clicks. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
+- [x] **C-136** Stack group Scene: Blender 5.2, all Python, Rock and trees grown by scripts, Light baked on a rented RTX 5090, meshopt, AVIF, Git LFS. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
+- [x] **C-137** Stack group Browser: Next.js 15 + React 19, Own WebGPU renderer, no engine, WGSL shaders, three.js where there's no WebGPU. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
 - [x] **C-138** Stack group Music: 12 Suno tracks, One five-note scale, Web Audio crossfades. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
 - [x] **C-139** Stack group Voice: Retell (voice calls), Deepgram speech-to-text, ElevenLabs text-to-speech, Pusher (page moves, live captions). *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
 - [x] **C-140** Stack group Brain: GPT-5.6 Terra (the agent), GPT-5.6 Luna (guardrail, call summary), OpenAI Agents SDK, 13 tools, Pinecone project search. *carried.* Grand Sect-Protecting Formation reader. The stack is pillar hotspot arch:6.
@@ -258,7 +258,7 @@ Reader: Moon-Gazing Terrace (望月台). Scroll (or use the area rail) to the Mo
 
 - [ ] **C-153** Eyebrow "CONTACT", heading "Let's talk. (Literally.)" and "Tap the talisman and a senior disciple of the sect will answer. Or, if you're old-school, send a normal email. I read every one." *not carried.* Not in the sect. The reader's title already says Contact; the email and the talk button follow.
 - [x] **C-154** Direct: email billzhangsc@gmail.com. *carried.* Moon-Gazing Terrace reader. The summit panel also has an Email button.
-- [x] **C-155** Direct: "Ask a senior disciple". *carried.* Moon-Gazing Terrace reader. Starts a call through onTalk (left out without it). Clicking the moon (hotspot moon) does the same on the 3D page.
+- [x] **C-155** Direct: "Ask a senior disciple". *carried.* Moon-Gazing Terrace reader. Starts a call through onTalk (left out without it). Clicking the moon (hotspot moon) on the 3D page sends up a sky lantern; a double click opens the voice panel without dialling, and the visitor presses its call button.
 - [x] **C-156** Elsewhere: GitHub (https://github.com/IdkwhatImD0ing). *carried.* Moon-Gazing Terrace reader.
 - [x] **C-157** Elsewhere: LinkedIn (https://www.linkedin.com/in/bill-zhang1/). *carried.* Moon-Gazing Terrace reader.
 - [x] **C-158** Elsewhere: Devpost (https://devpost.com/IdkwhatImD0ing). *carried.* Moon-Gazing Terrace reader.

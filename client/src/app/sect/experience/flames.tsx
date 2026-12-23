@@ -94,7 +94,7 @@ import {
   type FireSource,
 } from "@/lib/sect/flames";
 import { fogLibrary, glslFloat, SCREEN_GRADE_GLSL, type FogConstants } from "@/lib/sect/glsl";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { SectMeta } from "@/lib/sect/types";
 import { distanceFade, fxTier } from "@/lib/sect/water";
 import type { LoadedSet } from "./assets";

@@ -1,7 +1,7 @@
 /**
  * Far places in full. Where the page holds every area (experience/streaming.ts
  * STREAM_BUDGETS.everything), a loaded area outside its need range but within 600 m can show its meshes in
- * place of the backdrop's stand-in (runtime.ts Quality.farFull, High only, the quality ladder's
+ * place of the backdrop's stand-in (quality.ts Quality.farFull, High only, the quality ladder's
  * first step down). scene.tsx World runs applyShow over the loaded chunks every rendered frame.
  *
  * Only the area's meshes: everything else that follows LoadedSet.drawn (grass, fires, decoration,
@@ -137,8 +137,8 @@ export function parseFarParam(search: string): FarSwitch {
 }
 
 /**
- * Far places in full for the tier's quality (runtime.ts TierOptions.holdsAll): where the page holds
- * every area (`holdsAll`), unless ?far= says otherwise. High only either way (runtime.ts tierQuality).
+ * Far places in full for the tier's quality (quality.ts TierOptions.holdsAll): where the page holds
+ * every area (`holdsAll`), unless ?far= says otherwise. High only either way (quality.ts tierQuality).
  */
 export function farFullOn(holdsAll: boolean, sw: FarSwitch): boolean {
   if (sw !== null) return sw === "on";

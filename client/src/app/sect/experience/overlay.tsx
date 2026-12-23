@@ -21,6 +21,7 @@
 import { forwardRef, memo, useEffect, useRef, useState } from "react";
 import type { HotspotLabel } from "@/lib/sect/content";
 import type { HoverNote } from "@/lib/sect/lore";
+import type { TapLine } from "@/lib/sect/tap-line";
 import { TIER_LABELS, type Tier } from "@/lib/sect/runtime";
 import { BrushName, InkRing, SealStamp, SectLogo } from "../ornaments";
 import { QualityPicker } from "../quality-picker";
@@ -42,16 +43,15 @@ export const IntroTitle = forwardRef<HTMLDivElement>(function IntroTitle(_, ref)
           Sun Moon Divine Sect
         </p>
       </div>
-      <div className="fixed inset-x-0 bottom-[6vh] flex justify-center px-4">
+      <div className="sect-intro-hint fixed inset-x-0 bottom-[6vh] flex justify-center px-4">
         <div className="sect-plate flex max-w-[34rem] flex-col items-center rounded-[3px] px-4 py-2.5 text-center">
           <span className="text-[0.75rem] uppercase tracking-[0.3em] text-[var(--sect-paper)]">Scroll to ascend</span>
-          <span className="mt-1 hidden text-[0.8125rem] text-[var(--sect-paper-soft)] md:inline">
+          {/* By the pointer, not the width: a tablet has no J and nothing to click with. */}
+          <span className="mt-1 hidden text-[0.8125rem] text-[var(--sect-paper-soft)] md:inline pointer-coarse:hidden">
             or press J / K to fly between places, M for the map
           </span>
-          <span className="mt-1 text-[0.8125rem] leading-snug text-[var(--sect-paper-soft)]">
-            <span className="md:hidden">Tap anything that glows</span>
-            <span className="hidden md:inline">Click anything that glows</span>
-          </span>
+          {/* A finger gets its line at the first stop instead (LookHint). */}
+          <span className="mt-1 text-[0.8125rem] leading-snug text-[var(--sect-paper-soft)] pointer-coarse:hidden">Touch things. They answer.</span>
           <svg className="sect-hint-arrow mt-2 text-[var(--sect-gold)]" width="14" height="18" viewBox="0 0 14 18" aria-hidden>
             <path d="M7 1v15M1 10l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="1.2" />
           </svg>
@@ -195,7 +195,7 @@ export const CompactRail = memo(function CompactRail({
   return (
     <nav
       aria-label="Places along the flight"
-      className="pointer-events-none fixed inset-x-0 top-[3.85rem] z-20 flex flex-col items-center [@media(min-width:48rem)_and_(min-height:31.25rem)]:hidden"
+      className="sect-rail-row pointer-events-none fixed inset-x-0 top-[3.85rem] z-20 flex flex-col items-center [@media(min-width:48rem)_and_(min-height:31.25rem)]:hidden"
     >
       <Arrival stops={stops} active={active} atHold={atHold} />
       <ol className="sect-rail-thread-h pointer-events-auto flex items-center">
@@ -412,8 +412,8 @@ export function Notice({ text, onDismiss }: { text: string; onDismiss: () => voi
  * line (lib/sect/lore.ts hoverNote), the Jin Yong reference the pointer is on when the hotspot holds
  * one (the gate's swords) or the hotspot's fixed note (the jade scroll's verses).
  */
-export const HoverLabel = forwardRef<HTMLDivElement, { label: HotspotLabel | null; note?: HoverNote | null }>(function HoverLabel(
-  { label, note },
+export const HoverLabel = forwardRef<HTMLDivElement, { label: HotspotLabel | null; note?: HoverNote | null; tap?: TapLine | null }>(function HoverLabel(
+  { label, note, tap },
   ref,
 ) {
   return (
@@ -434,6 +434,12 @@ export const HoverLabel = forwardRef<HTMLDivElement, { label: HotspotLabel | nul
             )}
           </p>
           {label.blurb && <p className="mb-0.5 line-clamp-2 text-[0.75rem] leading-snug text-[var(--sect-paper-soft)]">{label.blurb}</p>}
+          {tap && (
+            <p data-sect-tap className="mb-0.5 text-[0.75rem] leading-snug text-[var(--sect-paper-soft)]">
+              <span className="text-[var(--sect-gold)]">{tap.does}</span>
+              {tap.more && `, ${tap.more}`}
+            </p>
+          )}
           {note && (
             <p data-sect-note className="mb-0.5 break-keep text-[0.7rem] leading-snug text-[var(--sect-paper-soft)]">
               {note.zh && (
@@ -559,17 +565,17 @@ function focusVisible(el: HTMLElement): boolean {
  * takes the place name's spot under the place row, at a stop, where the name hides (CompactRail);
  * the page shows it there once the intro has gone, and during a voice call it steps away for the
  * name (sect.css). A touch screen is told to swipe: sideways, that turns the view toward items a
- * narrow screen leaves out. The page hides it after the first turn, or after a while
+ * narrow screen leaves out. A phone in the new scene reads instead what to tap at this stop (`tap`). The page hides it after the first turn, or after a while
  * (lib/sect/look-hint.ts).
  */
-export function LookHint({ visible, touch = false }: { visible: boolean; touch?: boolean }) {
+export function LookHint({ visible, touch = false, tap = null }: { visible: boolean; touch?: boolean; tap?: string | null }) {
   return (
     <p
       aria-hidden
       className="sect-lookhint sect-plate pointer-events-none fixed left-1/2 top-[6.6rem] z-20 -translate-x-1/2 whitespace-nowrap rounded-[2px] px-2.5 py-1 text-[0.62rem] uppercase tracking-[0.24em] text-[var(--sect-paper-soft)] transition-opacity duration-500 md:left-5 md:top-[4.4rem] md:translate-x-0"
       style={{ opacity: visible ? 1 : 0 }}
     >
-      {touch ? "Swipe to look around" : "Drag to look around"}
+      {tap ?? (touch ? "Swipe to look around" : "Drag to look around")}
     </p>
   );
 }

@@ -3,7 +3,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PORTFOLIO } from "@/lib/portfolio-data";
 import { pageViewHref } from "@/lib/sect/content-start";
-import { POSTER, posterBox } from "@/lib/sect/opening";
+import { POSTER_STILLS, posterBox } from "@/lib/sect/opening";
+import type { SceneKind } from "@/lib/sect/scene-choice";
 import { BrushName, SealStamp } from "./ornaments";
 import { QualityPicker, QualityPickerSpace, type QualityPickerProps } from "./quality-picker";
 
@@ -169,9 +170,10 @@ export function LoadingScreen({
       data-leaving={visible ? undefined : ""}
       aria-busy={!error && visible && !ready}
     >
-      {poster && <Poster />}
+      {poster && <Poster scene="old" />}
+      {poster && <Poster scene="new" />}
       {/* The emblem sits above the name; short screens (a phone on its side) drop it. */}
-      <SunMoonEmblem className="mt-auto mb-5 h-[clamp(2.75rem,7vw,3.75rem)] w-[clamp(2.75rem,7vw,3.75rem)] shrink-0 [@media(max-height:31.24rem)]:hidden" />
+      <SunMoonEmblem className="sect-veil-emblem mt-auto mb-5 h-[clamp(2.75rem,7vw,3.75rem)] w-[clamp(2.75rem,7vw,3.75rem)] shrink-0 [@media(max-height:31.24rem)]:hidden" />
       <div className="sect-veil-head flex flex-col items-center">
         <p className="sect-sealed sect-ink text-[clamp(3rem,9vw,5.4rem)] leading-none text-[var(--sect-paper)] [@media(max-height:31.24rem)]:text-[2.7rem]">
           <BrushName text="日月神教" even={0.1} />
@@ -267,26 +269,33 @@ function EnterButton({ onEnter, className }: { onEnter?: () => void; className: 
   );
 }
 
+const POSTER_SHOWN: Readonly<Record<SceneKind, string>> = {
+  old: "[[data-sect-poster=old]_&]:block",
+  new: "[[data-sect-poster=new]_&]:block",
+};
+
 /**
  * The poster still behind the veil's text (lib/sect/opening.ts POSTER): one image per orientation,
  * sized as the canvas will draw the same view, under an ink scrim that keeps the text legible. Shown
  * only while <html> has data-sect-poster (content-start.ts POSTER_ATTR, spelled out in the class for
- * Tailwind), which is set before the first paint for the default start. The images load lazily, so
+ * Tailwind) with this scene's name, which is set before the first paint for the default start. The images load lazily, so
  * a hidden poster (a deep link) fetches nothing; the script that sets the attribute preloads the
  * one the screen needs.
  */
-function Poster() {
+function Poster({ scene }: { scene: SceneKind }) {
+  const stills = POSTER_STILLS[scene];
+  if (!stills) return null;
   const land = posterBox("landscape");
   const port = posterBox("portrait");
   const img = "absolute left-1/2 top-1/2 h-full w-full max-w-none -translate-x-1/2 -translate-y-1/2 object-cover";
   return (
-    <div aria-hidden className="sect-poster pointer-events-none fixed inset-0 -z-10 hidden overflow-hidden [container-type:size] [[data-sect-poster]_&]:block">
+    <div aria-hidden className={`sect-poster pointer-events-none fixed inset-0 -z-10 hidden overflow-hidden [container-type:size] ${POSTER_SHOWN[scene]}`}>
       {/* A still behind the loading text, art-directed by orientation and sized from the camera's
           field of view: next/image cannot size it that way. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={POSTER.landscape} alt="" loading="lazy" decoding="async" className={`${img} portrait:hidden`} style={land} />
+      <img src={stills.landscape} alt="" loading="lazy" decoding="async" className={`${img} portrait:hidden`} style={land} />
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={POSTER.portrait} alt="" loading="lazy" decoding="async" className={`${img} landscape:hidden`} style={port} />
+      <img src={stills.portrait} alt="" loading="lazy" decoding="async" className={`${img} landscape:hidden`} style={port} />
       <div
         className="absolute inset-0"
         style={{

@@ -12,7 +12,8 @@
  */
 
 import { wrapYaw } from "./free-look";
-import { POSTER } from "./opening";
+import { POSTER_STILLS } from "./opening";
+import { askedScene, DEFAULT_SCENE, GAVE_UP, type SceneKind } from "./scene-choice";
 
 export type StartReason = "asked" | "save-data" | "slow-network";
 
@@ -25,7 +26,7 @@ export interface NetworkHint {
 }
 
 /** URL options that only mean something to the flight (screenshots, tests, tiers). */
-const FLIGHT_OPTIONS = ["frame", "debug", "tier", "set", "ui", "flyer", "yaw"];
+const FLIGHT_OPTIONS = ["frame", "debug", "tier", "set", "ui", "flyer", "yaw", "scene"];
 
 export function startView(search: string, net?: NetworkHint | null): StartView {
   const params = new URLSearchParams(search);
@@ -49,15 +50,16 @@ const ELSEWHERE_OPTIONS = ["open", "frame", "yaw"];
  */
 export const SUMMARY_ID = "sect-summary";
 
-/** The attribute on <html> that shows the poster still behind the loading screen. */
+/** The attribute on <html> that shows the poster still behind the loading screen. Its value names the scene. */
 export const POSTER_ATTR = "data-sect-poster";
 
 /**
  * The flight opens on its default start view, the one the poster still shows: no deep link
- * (?open= or any hash: the hash names a place), no ?frame= or ?yaw= view, and the full asset set.
+ * (?open= or any hash: the hash names a place), no ?frame= or ?yaw= view, and the full asset set. And
+ * the scene has stills of its own (`scene`: the one the page chose, else the one the address asks for).
  */
-export function posterStart(search: string, hash: string, net?: NetworkHint | null): boolean {
-  if (startView(search, net).view !== "flight") return false;
+export function posterStart(search: string, hash: string, net?: NetworkHint | null, scene: SceneKind = askedScene(search)): boolean {
+  if (POSTER_STILLS[scene] === null || startView(search, net).view !== "flight") return false;
   if (hash.replace(/^#/, "") !== "") return false;
   const params = new URLSearchParams(search);
   if (ELSEWHERE_OPTIONS.some((k) => params.has(k))) return false;
@@ -69,10 +71,11 @@ export function posterStart(search: string, hash: string, net?: NetworkHint | nu
  * posterStart as a script that runs in the server-rendered page before its first paint (the page's
  * own scripts come seconds later on a phone): it sets POSTER_ATTR on <html>, so the loading screen's
  * poster shows from the first paint, and preloads the still for the screen's orientation (the
- * browser fetches only the one whose media matches). The flight then keeps the attribute in step
+ * browser fetches only the one whose media matches). Without WebGPU, or on a card that failed at the new scene in this
+ * tab, it is the old scene's still at once. The flight then keeps the attribute in step
  * with its own decision (sect-experience.tsx). Plain ES5, and it never throws.
  */
-export const POSTER_SCRIPT = `(function(){try{var p=new URLSearchParams(location.search),v=(p.get("view")||"").trim().toLowerCase(),f=${JSON.stringify(FLIGHT_OPTIONS)},e=${JSON.stringify(ELSEWHERE_OPTIONS)},has=function(k){return p.has(k)};if(v==="page"||location.hash.replace(/^#/,"")!=="")return;if(v!=="flight"&&v!=="3d"&&!f.some(has)){var n=navigator.connection;if(n&&(n.saveData||/^(slow-2g|2g)$/i.test(n.effectiveType||"")))return}if(e.some(has))return;var s=(p.get("set")||"").trim().toLowerCase();if(s!==""&&s!=="full")return;document.documentElement.setAttribute(${JSON.stringify(POSTER_ATTR)},"");[[${JSON.stringify(POSTER.landscape)},"landscape"],[${JSON.stringify(POSTER.portrait)},"portrait"]].forEach(function(i){var l=document.createElement("link");l.rel="preload";l.as="image";l.href=i[0];l.media="(orientation: "+i[1]+")";l.setAttribute("fetchpriority","high");document.head.appendChild(l)})}catch(x){}})();`;
+export const POSTER_SCRIPT = `(function(){try{var p=new URLSearchParams(location.search),v=(p.get("view")||"").trim().toLowerCase(),f=${JSON.stringify(FLIGHT_OPTIONS)},e=${JSON.stringify(ELSEWHERE_OPTIONS)},has=function(k){return p.has(k)};if(v==="page"||location.hash.replace(/^#/,"")!=="")return;if(v!=="flight"&&v!=="3d"&&!f.some(has)){var n=navigator.connection;if(n&&(n.saveData||/^(slow-2g|2g)$/i.test(n.effectiveType||"")))return}if(e.some(has))return;var s=(p.get("set")||"").trim().toLowerCase();if(s!==""&&s!=="full")return;var c=(p.get("scene")||"").trim().toLowerCase();if(c!=="new"&&c!=="old"){c=${JSON.stringify(DEFAULT_SCENE)};try{if(sessionStorage.getItem(${JSON.stringify(GAVE_UP)})==="1")c="old"}catch(y){}}if(!navigator.gpu)c="old";var t=${JSON.stringify(POSTER_STILLS)}[c];if(!t)return;document.documentElement.setAttribute(${JSON.stringify(POSTER_ATTR)},c);[[t.landscape,"landscape"],[t.portrait,"portrait"]].forEach(function(i){var l=document.createElement("link");l.rel="preload";l.as="image";l.href=i[0];l.media="(orientation: "+i[1]+")";l.setAttribute("fetchpriority","high");document.head.appendChild(l)})}catch(x){}})();`;
 
 /**
  * The page view's line on why the flight was skipped for the visitor (empty when they asked for the

@@ -31,7 +31,8 @@ import {
   windowCentreAt,
 } from "@/lib/sect/chunks";
 import type { DeviceInfo, Tier } from "@/lib/sect/runtime";
-import { chunkArriving, chunkDone, destinationChunks, SETTLE, type SettleSnapshot } from "@/lib/sect/settle";
+import { destinationChunks } from "@/lib/sect/destination";
+import { chunkArriving, chunkDone, SETTLE, type SettleSnapshot } from "@/lib/sect/settle";
 import type { ChunkInfo } from "@/lib/sect/types";
 import { chunkFiles, disposeSet, loadSet, retireSet, type LoadedSet, type SetLoadOptions, type WorldContext } from "./assets";
 

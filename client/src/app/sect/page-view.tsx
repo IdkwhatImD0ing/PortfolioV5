@@ -9,8 +9,10 @@ import { useCallback, useEffect, useState } from "react";
 import { commandTarget } from "@/lib/sect/content";
 import { flightHref, skippedNote, type StartReason } from "@/lib/sect/content-start";
 import { openingMegabytes } from "@/lib/sect/opening";
+import { stageMegabytes } from "@/lib/sect/stage-files";
 import { resolveAsset } from "@/lib/sect/parse";
 import { parseSectParams, sectAssetBase } from "@/lib/sect/runtime";
+import { askedScene, STAGE_SET } from "@/lib/sect/scene-choice";
 import { ContentFallback, hotspotTarget, type ContentTarget } from "./content";
 import { SectVoice, startTalk, useVoiceRouting } from "./experience/voice";
 
@@ -35,11 +37,12 @@ export default function PageView({ reason }: { reason: StartReason }) {
   useEffect(() => {
     if (reason === "asked") return;
     const ac = new AbortController();
-    const base = sectAssetBase(parseSectParams(window.location.search).set, process.env.NEXT_PUBLIC_SECT_ASSET_BASE);
+    const stage = askedScene(window.location.search) === "new";
+    const base = sectAssetBase(stage ? STAGE_SET : parseSectParams(window.location.search).set, process.env.NEXT_PUBLIC_SECT_ASSET_BASE);
     const low = window.matchMedia("(pointer: coarse)").matches;
-    fetch(resolveAsset(base, "manifest.json"), { signal: ac.signal })
+    fetch(resolveAsset(base, stage ? "scene.json" : "manifest.json"), { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((raw: unknown) => setMegabytes(openingMegabytes(raw, low)))
+      .then((raw: unknown) => setMegabytes(stage ? stageMegabytes(raw, low) : openingMegabytes(raw, low)))
       .catch(() => {});
     return () => ac.abort();
   }, [reason]);

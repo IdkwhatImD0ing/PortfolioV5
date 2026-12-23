@@ -95,6 +95,22 @@ export function locate(frames: readonly PathFrame[], f: number): { i: number; s:
   return { i: lo, s: span > 0 ? (t - frames[lo].f) / span : 0 };
 }
 
+/**
+ * The turn between sample i and the next, along a curve through its neighbours too. Straight pieces from sample to sample
+ * change the speed of the turn at every one of them, and a slow scroll shows that as a faint shake.
+ */
+function turnBetween(frames: readonly PathFrame[], i: number, s: number): Quat {
+  const b = frames[i].q;
+  const near = (q: Quat): Quat => (q[0] * b[0] + q[1] * b[1] + q[2] * b[2] + q[3] * b[3] < 0 ? [-q[0], -q[1], -q[2], -q[3]] : q);
+  const a = near(frames[Math.max(i - 1, 0)].q);
+  const c = near(frames[i + 1].q);
+  // A jump or a wide turn between samples (never in the film's own path): the plain shortest way.
+  if (b[0] * c[0] + b[1] * c[1] + b[2] * c[2] + b[3] * c[3] < 0.99) return slerp(b, c, s);
+  const d = near(frames[Math.min(i + 2, frames.length - 1)].q);
+  const at = (k: number) => 0.5 * (2 * b[k] + (c[k] - a[k]) * s + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * s * s + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * s * s * s);
+  return normalizeQuat([at(0), at(1), at(2), at(3)]);
+}
+
 export function samplePath(frames: readonly PathFrame[], f: number): PathSample {
   const n = frames.length;
   if (n === 1) return { p: [...frames[0].p], q: [...frames[0].q] };
@@ -103,7 +119,7 @@ export function samplePath(frames: readonly PathFrame[], f: number): PathSample 
   const p1 = frames[i].p;
   const p2 = frames[i + 1].p;
   const p3 = frames[Math.min(i + 2, n - 1)].p;
-  return { p: catmullRom(p0, p1, p2, p3, s), q: slerp(frames[i].q, frames[i + 1].q, s) };
+  return { p: catmullRom(p0, p1, p2, p3, s), q: turnBetween(frames, i, s) };
 }
 
 export function sampleCamera(frames: readonly CameraFrame[], f: number): CameraSample {

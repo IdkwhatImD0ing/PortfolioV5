@@ -101,9 +101,10 @@ export function useItemDetail(
     const id = returnTo.current;
     returnTo.current = null;
     const card = document.getElementById(itemDomId(id));
-    if (!card) return;
-    card.scrollIntoView({ block: "nearest" });
-    (card.querySelector<HTMLElement>("button.sc-open") ?? card).focus({ preventScroll: true });
+    card?.scrollIntoView({ block: "nearest" });
+    (card?.querySelector<HTMLElement>("button.sc-open") ?? card)?.focus({ preventScroll: true });
+    // No card, or one that takes no focus: the sheet keeps it, so its keys (Escape) still work.
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(".sc-sheet")?.focus({ preventScroll: true });
   }, [openItem]);
 
   return { openItem: enabled ? openItem : null, enabled, open, back, go };

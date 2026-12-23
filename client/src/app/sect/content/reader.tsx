@@ -4,9 +4,10 @@
  * The reader: a large themed sheet over the scene with the complete content of one area, on faint
  * rice paper inside cloud corners, the place's name in the brush hand with the sect's seal.
  */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PORTFOLIO } from "@/lib/portfolio-data";
 import { areaInfo } from "@/lib/sect/areas";
+import { pressedTooSoon } from "@/lib/sect/open-guard";
 import { SECTION_NAMES, areaSummary, itemDomId, neighborAreas, type ContentTarget } from "@/lib/sect/content";
 import { SealedName } from "../ornaments";
 import { flightFocusFallback, focusIsKept, trapTab, useModalLifecycle } from "./modal";
@@ -56,10 +57,32 @@ function ReaderSheet({
 
   useModalLifecycle(sheetRef, true, flightFocusFallback);
 
+  // The second click of a double click lands on the sheet that the first one opened (lib/sect/open-guard.ts).
+  const [openedAt] = useState(() => performance.now());
+  const holdBack = (e: React.MouseEvent) => {
+    if (!pressedTooSoon(e.detail, openedAt, performance.now())) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   // Clear any scene highlight when the reader goes away.
   const highlightRef = useRef(onHighlight);
   highlightRef.current = onHighlight;
   useEffect(() => () => highlightRef.current?.(null), []);
+
+  // Escape when focus has dropped to the page (the thing that held it left the screen): the sheet's own keys never
+  // hear it then.
+  const escape = useRef(() => {});
+  escape.current = () => (nestedBack.current ?? onClose)();
+  useEffect(() => {
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || (document.activeElement && document.activeElement !== document.body)) return;
+      e.preventDefault();
+      escape.current();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, []);
 
   // Focus the item the target names (scrolled into view), or the sheet's title. Not when the
   // visitor is typing to the orb: the agent opens readers mid-reply, and the caret stays put.
@@ -108,6 +131,8 @@ function ReaderSheet({
   return (
     <div
       className="sc-theme sc-scrim"
+      onMouseDownCapture={holdBack}
+      onClickCapture={holdBack}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

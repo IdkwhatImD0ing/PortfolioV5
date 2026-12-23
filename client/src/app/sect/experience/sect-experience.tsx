@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * The sect (the home page): a fixed WebGL canvas behind a tall scroll track. Scrolling flies the
+ * The sect (the home page): a fixed canvas behind a tall scroll track. Scrolling flies the
  * camera along the exported chase-camera path through the eleven areas of the sect, holding at each
  * one with its panel; every piece of the portfolio opens from there in the reader, or all of it as one
- * page ("Read as page", and always when WebGL 2 is missing).
+ * page ("Read as page", and always when the machine cannot draw the flight).
  *
- * The world streams: the global set (backdrop with a reduced proxy of every area) loads first, then
- * each area's chunk around the camera (streaming.ts).
+ * Two scenes can draw it, the old one and the new one (lib/sect/scene-choice.ts): this file is everything a
+ * visitor reads or presses, with no renderer in it. It mounts the chosen scene's component and talks to
+ * it through the store and scene-view.ts; scene-start.ts has fetched its code and first files.
  *
  * Navigation: scroll (once the visitor's scrolling rests, the camera glides on to a stop by itself:
  * lib/sect/snap.ts); the rail (desktop) or its compact row (phones); the map (the Map button or
@@ -32,15 +33,16 @@
  * ?debug=1 (HUD with fps, draw calls, triangles, textures, resident chunks), ?flyer=1 (show the
  * flyer), ?ui=0 (no overlays), ?tier=low|mid|high (force a quality tier: the graphics picker hides
  * and nothing is stored), ?set=<name> (load public/sect/<name>/manifest.json; default "full",
- * "proto" is the first test; development only),
+ * "proto" is the first test; development only), ?scene=old|new (which scene draws the flight),
  * ?yaw=<degrees> (start with the view turned that far, positive left: screenshots of what lies
  * beside and behind a stop, with ?frame=N).
  * NEXT_PUBLIC_SECT_ASSET_BASE moves the asset sets off the site (a CDN or bucket).
  *
  * Graphics: the device probe picks a tier (lib/sect/runtime.ts chooseTier); the visitor may pick
  * another on the loading screen or with the graphics button, and that pick is stored for the next
- * visit (?tier= beats both). Desktop Medium and High swap in place; any other change cancels the
- * load (or the running page), frees it and loads again for the new tier, back at the same place.
+ * visit (?tier= beats both). A scene swaps what it can in place (the old one: desktop Medium and
+ * High); any other change cancels the load (or the running page), frees it and loads again for the new
+ * tier, back at the same place.
  *
  * Opening: a page that opens at the top of the path shows the poster still of that view behind the
  * loading screen from its first paint (lib/sect/opening.ts), and the veil's fade is a crossfade to
@@ -50,50 +52,23 @@
  * ("ready"); meanwhile the next areas stream in. A load again for a new tier after that, and the
  * screenshot views (?ui=0, ?frame=N), go straight on.
  */
-// First of all: a ?look= (development only) is written into the look tables before any module that
-// builds shaders from them loads (look-switch.ts).
-import "./look-switch";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
-import type { Object3D } from "three";
 import { AREAS, areaInfo, isAreaId, type AreaId } from "@/lib/sect/areas";
 import { sampleCamera } from "@/lib/sect/camera-path";
 import { agentRoute, talismanInkOrigin } from "@/lib/sect/agent-travel";
 import { areaItemHotspots, commandTarget, isThing, parseContentHash, SECTION_NAMES } from "@/lib/sect/content";
 import { POSTER_ATTR, posterStart, startYaw, type NetworkHint } from "@/lib/sect/content-start";
 import { framingAt, framingFrame } from "@/lib/sect/framing";
-import { farFullOn, parseFarParam } from "@/lib/sect/far";
 import { composeLook, isDragging, isLookingBack, isTurned, type LookOffset } from "@/lib/sect/free-look";
-import { PREPARE_SLICE } from "@/lib/sect/gpu-queue";
 import { PageHistory } from "@/lib/sect/history";
 import { plainUrl, readHistoryState, readerUrl, resolveDeepLink } from "@/lib/sect/links";
-import { LIVE_LOOK } from "@/lib/sect/live";
-import { lookFogConstants } from "@/lib/sect/look";
 import { countLookHintShown, LOOK_HINT_MS, lookHintRetired, retireLookHint } from "@/lib/sect/look-hint";
 import { hoverNote, loreByArea } from "@/lib/sect/lore";
+import { offerSays, stopTap, tapLine } from "@/lib/sect/tap-line";
 import { flightSeconds, navKeyIntent, navKeyTarget, nearestHold, panelSide } from "@/lib/sect/nav";
-import { downloadFraction, PORTRAIT_TURN_SECONDS, portraitTurn, posterMatches, type FileProgress } from "@/lib/sect/opening";
-import { resolveAsset } from "@/lib/sect/parse";
-import { parseFloorParam } from "@/lib/sect/range-look";
-import {
-  AUTO_FRAME_BUDGET_MS,
-  CHOICE_FRAME_BUDGET_MS,
-  chooseTier,
-  degradeQuality,
-  isAppleGpu,
-  ladderCeiling,
-  parseSectParams,
-  readTierChoice,
-  resolveTier,
-  sectAssetBase,
-  TIER_LABELS,
-  tierChange,
-  tierQuality,
-  upgradeQuality,
-  waitsForEnter,
-  writeTierChoice,
-  type Quality,
-  type Tier,
-} from "@/lib/sect/runtime";
+import { CardTrouble, giveUpNewScene } from "@/lib/sect/scene-choice";
+import { PORTRAIT_TURN_SECONDS, portraitTurn, posterMatches } from "@/lib/sect/opening";
+import { parseSectParams, readTierChoice, resolveTier, sectAssetBase, TIER_LABELS, waitsForEnter, writeTierChoice, type Tier } from "@/lib/sect/runtime";
 import {
   FLIGHT_SCROLL,
   buildScrollMap,
@@ -110,37 +85,19 @@ import {
   uToScroll,
   type TrackViewport,
 } from "@/lib/sect/scroll-map";
-import { detailHolds, SETTLE, SETTLE_GATE, SettleWatch } from "@/lib/sect/settle";
+import { SETTLE, SETTLE_GATE, SettleWatch } from "@/lib/sect/settle";
 import { coastTarget, commitUnits, planCarry, planGlide, SNAP, snapTarget, wheelPixels } from "@/lib/sect/snap";
 import { createTouchTakeover, createWheelTail, endWheelTail, touchDown, touchScrolled, touchUp, wheelSettling, wheelTail } from "@/lib/sect/takeover";
-import type { Vec3 } from "@/lib/sect/types";
 import type { VoiceCommand } from "@/lib/voice-bus";
 import { AreaPanel, AreaReader, ContentFallback, hotspotLabel, hotspotTarget, type ContentTarget } from "../content";
 import { flightFocusFallback, keepsFocus } from "../content/modal";
 import { LoadingScreen } from "../loading-screen";
-import {
-  chunkFiles,
-  createWorldContext,
-  detailState,
-  disposeSet,
-  disposeWorldContext,
-  globalFiles,
-  loadFlyer,
-  loadSectData,
-  loadSet,
-  loadSky,
-  retuneWorld,
-  startDetail,
-  type LoadedSet,
-  type SectData,
-  type WorldContext,
-} from "./assets";
 import { InkTravel, type TravelRequest } from "./ink-travel";
 import { LoreCard, useLoreCard } from "./lore-card";
 import type { MapViewProps } from "./map-view";
-import { installAreas, installFog, setForestFloor } from "./materials";
 import { SectMusic } from "./music";
 import type { MusicEngine } from "./music-engine";
+import { probeWebGl } from "./old-probe";
 import {
   CompactRail,
   DebugHud,
@@ -159,14 +116,14 @@ import {
   type PlaceGroup,
   type RailStop,
 } from "./overlay";
-import { disposeObjects } from "./prepare";
-import SectCanvas, { MOON_HOTSPOT } from "./scene";
+import { MOON_HOTSPOT } from "./picking";
+import type { SceneStart } from "./scene-start";
+import type { SceneData, SceneHandle, SceneModule } from "./scene-view";
 import { SoundPrompt } from "./sound-toggle";
-import { cameraStill, createStore, isMoving, recenterView, sceneView, wake, type SectStore } from "./store";
-import { ChunkStreamer, streamBudget, withoutFill, type StreamBudget } from "./streaming";
-import { SectVoice, startTalk, talismanBox, useVoiceRouting } from "./voice";
+import { cameraStill, createStore, isMoving, recenterView, wake, type SectStore } from "./store";
+import { openTalk, SectVoice, startTalk, talismanBox, useVoiceRouting } from "./voice";
 
-/** "loaded": the scene has rendered behind the loading screen, which waits for "Enter". */
+/** "loaded": the scene has rendered behind the loading screen, which waits for "Enter". "nowebgl": this machine cannot draw it. */
 type Phase = "data" | "assets" | "loaded" | "ready" | "error" | "nowebgl";
 
 /**
@@ -201,66 +158,12 @@ function inkOrigin(): [number, number] {
   return [w / 2, h / 2];
 }
 
-interface Probe {
-  webgl2: boolean;
-  /** The probe's pick (the picker's "Recommended"). */
-  tier: Tier;
-  /** A touch screen (phones, tablets). */
-  coarse: boolean;
-  /** Safari's "Apple GPU" (lib/sect/runtime.ts isAppleGpu): Medium starts sharper there. */
-  appleGpu?: boolean;
-}
-
-function probeDevice(): Probe {
-  const coarse = window.matchMedia("(pointer: coarse)").matches;
-  try {
-    const c = document.createElement("canvas");
-    const gl = c.getContext("webgl2");
-    // Without DecompressionStream (Safari before 16.4) the scene files cannot be unpacked: the page
-    // view, rather than a 24 MB download that then fails.
-    if (!gl || typeof DecompressionStream === "undefined") return { webgl2: false, tier: "low", coarse };
-    const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-    // Firefox and Safari answer RENDERER with the real GPU; Chrome still needs the extension.
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    const renderer = String((dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) ?? "");
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
-    const nav = navigator as Navigator & { deviceMemory?: number };
-    return {
-      webgl2: true,
-      coarse,
-      appleGpu: isAppleGpu(renderer),
-      tier: chooseTier({
-        coarsePointer: coarse,
-        deviceMemory: nav.deviceMemory,
-        hardwareConcurrency: nav.hardwareConcurrency,
-        maxTextureSize,
-        renderer,
-      }),
-    };
-  } catch {
-    return { webgl2: false, tier: "low", coarse };
-  }
-}
-
-/**
- * What the renderer does at tier `t` on this device (the ladder's top for it). High draws the far
- * areas in full (Quality.farFull) where the page holds every area: background filling, unless it
- * has struck out (`struck`, fillStruck), or ?far= says otherwise (lib/sect/far.ts farFullOn).
- */
-function tierLook(t: Tier, probe: Probe, struck: boolean): Quality {
-  const holdsAll = farFullOn(pageBudget(t, probe, struck).fillTexBytes > 0, parseFarParam(window.location.search));
-  return tierQuality(t, window.devicePixelRatio, { coarse: probe.coarse, appleGpu: probe.appleGpu, holdsAll });
-}
-
-/** The stream budget for tier `t` on this device, without background filling once it has struck out (fillStruck). */
-function pageBudget(t: Tier, probe: Probe, struck: boolean): StreamBudget {
-  const budget = streamBudget(t, probe.coarse);
-  return struck ? withoutFill(budget) : budget;
-}
-
 function maxScroll(): number {
   return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
 }
+
+/** How long the label a finger brought up stays (ms). */
+const TOUCH_LABEL_MS = 3000;
 
 /** The screen has the side rail (overlay.tsx WIDE_HUD); every other screen is a phone here. */
 function subscribeWideHud(onChange: () => void): () => void {
@@ -298,6 +201,7 @@ function localStore(): Storage | null {
   }
 }
 
+const LOAD_FAILED = "The scene failed to load.";
 const CONTEXT_LOST = "The graphics card dropped the scene.";
 /** How many times a visit the sect loads again by itself after the graphics card dropped it... */
 const CONTEXT_RESTARTS = 2;
@@ -310,8 +214,6 @@ const LOADING = "Loading the sect";
  * pass), so arrowing from High to Low loads once.
  */
 const RESTART_DELAY_MS = 400;
-/** The opening view waits at most this long for its chunks (the backdrop proxies stand in after). */
-const OPENING_TIMEOUT_MS = 25000;
 /**
  * How long the loading screen may hold "Enter" back past the first picture while the first stop
  * finishes (its live light, grass, uploads and shader programs): a slow device still gets in. Files
@@ -342,10 +244,9 @@ const HoldPanel = memo(AreaPanel);
 /** How opening a reader or the page view touches browser history. */
 type HistoryMode = "push" | "replace" | "none";
 
-export default function SectExperience() {
+export default function SectExperience({ start }: { start: SceneStart }) {
   const params = useMemo(() => parseSectParams(window.location.search), []);
-  const base = sectAssetBase(params.set, process.env.NEXT_PUBLIC_SECT_ASSET_BASE);
-  const probe = useMemo(() => probeDevice(), []);
+  const probe = useMemo(() => start.probe ?? probeWebGl(), [start]);
   // Where the page opens: ?open=<hotspot>, else the URL hash (#projects, #project/dispatchai). A link
   // to something that is not here says so (the notice) instead of landing silently at the start.
   const deepLink = useMemo(() => resolveDeepLink(params.open, window.location.hash), [params]);
@@ -356,90 +257,47 @@ export default function SectExperience() {
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   /** The page opens on the view the poster still shows (the loading screen shows it behind its text). */
   const posterOk = useMemo(
-    () => posterStart(window.location.search, window.location.hash, (navigator as Navigator & { connection?: NetworkHint }).connection),
-    [],
+    () => posterStart(window.location.search, window.location.hash, (navigator as Navigator & { connection?: NetworkHint }).connection, start.kind),
+    [start],
   );
   /** False once the camera data shows a start the stills were not captured from. */
   const [posterFits, setPosterFits] = useState(true);
 
   // The tier: ?tier= (testing), else the visitor's pick (stored), else the probe's.
   const [stored, setStored] = useState<Tier | null>(() => (params.tier ? null : readTierChoice(localStore())));
-  const { tier, source } = resolveTier({ recommended: probe.tier, stored, forced: probe.webgl2 ? params.tier : null });
+  const { tier, source } = resolveTier({ recommended: probe.tier, stored, forced: probe.ok ? params.tier : null });
   /**
-   * The load under way or done: the tier its world and texture set are for, a count that reloads,
-   * and what the loading screen says meanwhile (a new tier is named, so the bar going back makes sense).
-   * `resumed`: it opens where a running page was (not the poster's view). `suspended`: the page view
-   * opened during loading, and the load waits (nothing downloads) until the flight comes back.
+   * The load under way or done: a count that reloads, and what the loading screen says meanwhile (a new
+   * tier is named, so the bar going back makes sense). `resumed`: it opens where a running page was (not
+   * the poster's view). `suspended`: the page view opened during loading, and the load waits (nothing
+   * downloads) until the flight comes back.
    */
-  const [load, setLoad] = useState(() => ({ tier, key: 0, label: LOADING, resumed: false, suspended: false }));
-  /**
-   * The tier the renderer's settings are for. A live change moves it off `load.tier` (desktop Medium
-   * and High share the textures and the pipeline); a new load sets both.
-   */
+  const [load, setLoad] = useState(() => ({ key: 0, label: LOADING, resumed: false, suspended: false }));
+  /** The tier the scene draws at, or will. */
   const shownTier = useRef(tier);
-  const [quality, setQuality] = useState<Quality>(() => tierLook(tier, probe, false));
-  /** The shown tier's own quality: the ladder steps down from it. */
-  const [tierCeiling, setTierCeiling] = useState<Quality>(() => tierLook(tier, probe, false));
-  /** Times a ladder step turned live light off since the tier's ceiling was set (ladderCeiling). */
-  const [liveOffs, setLiveOffs] = useState(0);
-  /**
-   * Where the ladder climbs back to, in onClimb and the scene's climb maths: the tier's own quality,
-   * without live light once the ladder has turned it off LIVE_LIGHT_TRIES times.
-   */
-  const ceiling = useMemo(() => ladderCeiling(tierCeiling, liveOffs), [tierCeiling, liveOffs]);
-  /** The quality the ladder steps from: the one shown, or a step taken that React has not rendered yet. */
-  const ladderNow = useRef(quality);
-  ladderNow.current = quality;
-  /**
-   * One strike: the first step down the quality ladder in this page view after the far areas' one
-   * (Quality.farFull, which goes first and keeps everything held) ends background filling
-   * (streaming.ts STREAM_BUDGETS.everything) for good. A machine short on GPU memory shows it as slow
-   * frames, and the ladder's step is the only sign of that the page has. It never comes back (a step
-   * up does not undo it), so the stream cannot swing between filling and dropping. Kept for the page
-   * view: a world loaded again for another tier starts without filling too, and without far areas
-   * in full (tierLook).
-   */
-  const fillStruck = useRef(false);
-  /**
-   * The renderer back at tier `t`'s own settings (the ladder starts over from there, live light's
-   * tries too); far areas in full only while filling has not struck out.
-   */
-  const resetQuality = useCallback(
-    (t: Tier) => {
-      const q = tierLook(t, probe, fillStruck.current);
-      ladderNow.current = q;
-      setQuality(q);
-      setTierCeiling(q);
-      setLiveOffs(0);
-    },
-    [probe],
-  );
   /** The pick could be stored (false: storage blocked, it lasts for this visit only). */
   const choiceSaved = useRef(true);
   /** Where a page loaded again for a new tier resumes (the scroll position, and a ?frame=N view). */
   const resume = useRef<{ u: number; frame: number | null } | null>(null);
-  /** The world being built or shown, for a live change (set as soon as it exists, before React has it). */
-  const world = useRef<{ ctx: WorldContext; streamer: ChunkStreamer } | null>(null);
+  /** What the scene remembers from one load to the next (SceneViewProps.carry). */
+  const carry = useRef<unknown>(undefined);
   /** The focus was in the graphics popover when the page loaded again: the loading screen's picker takes it. */
   const [refocusPicker, setRefocusPicker] = useState(false);
 
-  const [phase, setPhase] = useState<Phase>(probe.webgl2 ? "data" : "nowebgl");
+  const [phase, setPhase] = useState<Phase>(probe.ok ? "data" : "nowebgl");
   /** The first stop has finished behind the loading screen (or the wait ran out): "Enter" may turn gold. */
   const [firstStopDone, setFirstStopDone] = useState(false);
   /** The visitor pressed "Enter" (a later load for a new tier then goes straight on). */
   const entered = useRef(!waitsForEnter(params));
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState({ value: 0.02, label: LOADING });
-  const [data, setData] = useState<SectData | null>(null);
-  const [ctx, setCtx] = useState<WorldContext | null>(null);
+  const [data, setData] = useState<SceneData | null>(null);
   const [store, setStore] = useState<SectStore | null>(null);
-  const [globalSet, setGlobalSet] = useState<LoadedSet | null>(null);
-  const [streamer, setStreamer] = useState<ChunkStreamer | null>(null);
-  /** Resident chunks in flight order (a new array whenever the streamer changes anything). */
-  const [chunks, setChunks] = useState<LoadedSet[]>([]);
-  const [flyer, setFlyer] = useState<{ object: Object3D; lit: number } | null>(null);
-  const [openingIds, setOpeningIds] = useState<string[] | null>(null);
-  const [openingTimedOut, setOpeningTimedOut] = useState(false);
+  /** The chosen scene's component, once its code is here (kept from one load to the next). */
+  const [SceneView, setSceneView] = useState<SceneModule["default"] | null>(null);
+  /** The scene, from when it can be asked things until it goes. The ref is there first, for a tier change in the same moment. */
+  const [scene, setScene] = useState<SceneHandle | null>(null);
+  const sceneRef = useRef<SceneHandle | null>(null);
   const [track, setTrack] = useState<TrackViewport>(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const [veil, setVeil] = useState(true);
   /** The music (SectMusic hands it out), for the loading screen's "Turn on sound". */
@@ -457,8 +315,8 @@ export default function SectExperience() {
   const [reader, setReader] = useState<ContentTarget | null>(null);
   /** Bumped to remount the reader when Back/Forward changes what it shows inside. */
   const [readerKey, setReaderKey] = useState(0);
-  // Without WebGL the page view is the page: it opens where the link points (?open= too).
-  const [fallback, setFallback] = useState<FallbackState | null>(probe.webgl2 ? null : { initial: deep?.target ?? null, key: 0 });
+  // Without a scene the page view is the page: it opens where the link points (?open= too).
+  const [fallback, setFallback] = useState<FallbackState | null>(probe.ok ? null : { initial: deep?.target ?? null, key: 0 });
   const [gathering, setGathering] = useState<AreaId | null>(null);
   /**
    * A phone here: no side rail, so the place row runs along the top, and the HUD keeps to what fits
@@ -571,6 +429,7 @@ export default function SectExperience() {
       window.removeEventListener("touchend", touchEnd);
       window.removeEventListener("touchcancel", touchEnd);
       delete document.body.dataset.sectReady;
+      delete document.body.dataset.sectFrame;
     };
   }, []);
 
@@ -593,182 +452,90 @@ export default function SectExperience() {
     loadAbort.current?.abort();
   }, []);
 
-  // 1. Data files; 2. the global set and the chunks the opening view needs, together, with the sky
-  // beside them; 3. the detail texture once the opening files are in.
-  // Again for a new tier (restart): the cleanup cancels the downloads and frees the old world first.
-  // Not while the page view, opened during loading, holds the load (suspended).
+  /** Bytes in, as the scene counts them. The bar shows a running maximum, and moves only when the percentage does. */
+  const label = useRef(load.label);
+  label.current = load.label;
+  const onProgress = useCallback((done: number) => {
+    // Every file is here at 1: decoding, uploading and compiling follow.
+    const all = done >= 1;
+    const value = Math.round((all ? 0.96 : 0.05 + done * 0.89) * 100) / 100;
+    setProgress((p) => {
+      const next = { value: Math.max(p.value, value), label: all ? "Compiling shaders" : label.current };
+      return next.value === p.value && next.label === p.label ? p : next;
+    });
+  }, []);
+
+  // The scene's data files, then its component with the store (the scene loads the rest by itself).
+  // Again for a new tier (restart): the cleanup cancels the downloads, and the scene, unmounted, frees
+  // what it held. Not while the page view, opened during loading, holds the load (suspended).
   useEffect(() => {
-    if (!probe.webgl2 || load.suspended) return;
+    if (!probe.ok || load.suspended) return;
     const ac = new AbortController();
     loadAbort.current = ac;
-    let made: { ctx: WorldContext; streamer: ChunkStreamer; global: LoadedSet | null; flyer: Object3D | null } | null = null;
-    (async () => {
-      try {
-        const d = await loadSectData(base, params.flyer, ac.signal);
-        installFog(lookFogConstants(d.meta));
-        // The stops' footprints, which the range look leaves alone (lib/sect/range-look.ts).
-        installAreas(d.meta.areas);
-        setForestFloor(parseFloorParam(window.location.search));
-        const map = buildScrollMap(d.camera.startFrame, d.camera.frameEnd, d.camera.holds, FLIGHT_SCROLL);
-        const deepHold = deep ? map.holds.find((h) => h.id === deep.target.area) : undefined;
-        // Loaded again for a new tier: back where the visitor was (a ?frame=N view still held, too).
-        const r = resume.current;
-        const f = r ? r.frame : params.frame;
-        const startU = r ? r.u : f !== null ? frameToU(map, f) : deepHold ? deepHold.uMid : 0;
-        const s = createStore(map, d.camera, startU, f, reducedMotion);
-        s.frame = f ?? uToFrame(map, startU);
-        // ?yaw=<degrees>: start turned, as a drag would leave it (the first scroll swings it back).
-        s.look.yaw = r ? 0 : (startYaw(window.location.search) ?? 0);
-        // The poster stills show this camera's start; a new path (another start or lens) does not match.
-        const first = d.camera.frames.find((x) => x.f === d.camera.startFrame);
-        if (!posterMatches(first?.fovY, d.camera.refAspect, d.camera.startFrame)) setPosterFits(false);
-        // The sky downloads beside the scene files rather than before them: it is small, and in long
-        // before the first set is prepared (which reads it).
-        const skyLoad = loadSky(d.meta.sky.texture ? resolveAsset(d.base, d.meta.sky.texture) : null);
-        // The shown tier: load.tier, or one a live change moved to since (same textures and pipeline).
-        // Read after the last wait before the world exists: a live change until then has no world to
-        // retune, so the world must be built for it.
-        const t = shownTier.current;
-        const q = tierQuality(t, window.devicePixelRatio, { coarse: probe.coarse });
-        const c = createWorldContext(d, null, {
-          shadows: q.post && q.msaa > 0,
-          alphaToCoverage: q.post ? q.msaa > 0 : true,
-          lowTextures: q.lowTextures,
-          tier: t,
-          deferDetail: true,
-        });
-        // A set's preparation takes bigger slices of the main thread while nothing of the scene shows.
-        c.sliceMs = () => PREPARE_SLICE[sceneView(s)];
-        // Phones and tablets keep only the area they are in (the backdrop's proxies stand in for the rest).
-        const budget = pageBudget(t, probe, fillStruck.current);
-        const st: ChunkStreamer = new ChunkStreamer(
-          c,
-          () => {
-            if (!ac.signal.aborted) setChunks(st.list());
-          },
-          budget,
-        );
-        made = { ctx: c, streamer: st, global: null, flyer: null };
-        world.current = { ctx: c, streamer: st };
-        const opening = st.needAt(s.frame);
-        const gFiles = globalFiles(d.manifest, c.lowTextures);
-        // Progress by bytes over the opening files, the manifest's figures standing in for sizes not
-        // known yet (lib/sect/opening.ts downloadFraction). Shown as a running maximum, and only when
-        // the percentage changes (each change re-renders the page). "Compiling shaders" once every
-        // opening file has all its bytes (decoding, uploading and compiling follow): the line is free
-        // then, and the detail texture starts downloading.
-        const files = new Map<string, FileProgress>();
-        const group = (list: readonly string[], bytes: number) => ({
-          files: list.map((x) => {
-            const f: FileProgress = { loaded: 0, total: 0, done: false };
-            files.set(resolveAsset(d.base, x), f);
-            return f;
-          }),
-          bytes,
-        });
-        const groups = [
-          group(gFiles, 0),
-          ...opening.map((id) => {
-            const ch = d.manifest.chunks.find((x) => x.id === id);
-            return ch ? group(chunkFiles(ch, c.lowTextures), c.lowTextures ? (ch.bytesLow ?? ch.bytes) : ch.bytes) : group([], 0);
-          }),
-        ];
-        let shownPct = -1;
-        let filesIn = false;
-        const report = () => {
-          if (ac.signal.aborted) return;
-          const all = [...files.values()].every((f) => f.done || (f.total > 0 && f.loaded >= f.total));
-          if (all && !filesIn) {
-            filesIn = true;
-            startDetail(c);
-          }
-          const value = all ? 0.96 : 0.05 + downloadFraction(groups) * 0.89;
-          const pct = Math.round(value * 100);
-          if (pct === shownPct) return;
-          shownPct = pct;
-          setProgress((p) => ({ value: Math.max(p.value, value), label: all ? "Compiling shaders" : load.label }));
-        };
-        const io = {
-          onBytes: (url: string) => (loaded: number, total: number) => {
-            const f = files.get(url);
-            if (!f) return;
-            f.loaded = loaded;
-            if (total > 0) f.total = total;
-            report();
-          },
-          onFileDone: (url: string) => {
-            const f = files.get(url);
-            if (f) f.done = true;
-            report();
-          },
-        };
-        // The opening files start downloading now, before the sky is in and React has the world.
-        st.update(s.frame, s.frame, false, io);
-        const sets = Promise.all([
-          loadSet(c, "global", null, gFiles, { signal: ac.signal, ...io }),
-          params.flyer ? loadFlyer(c, ac.signal) : Promise.resolve(null),
-        ]);
-        // Awaited below, after the sky: a failure meanwhile is not an unhandled rejection.
-        sets.catch(() => {});
-        const sky = await skyLoad;
-        if (ac.signal.aborted) sky?.dispose();
-        ac.signal.throwIfAborted();
-        c.sky = sky;
-        setData(d);
-        setStore(s);
-        setCtx(c);
-        setStreamer(st);
-        setOpeningIds(opening);
-        setPhase("assets");
-        setProgress((p) => ({ value: Math.max(p.value, 0.05), label: p.label }));
-        const [g, fl] = await sets;
-        if (ac.signal.aborted) {
-          // Cancelled just after they arrived: nothing else will free them.
-          disposeSet(c, g);
-          if (fl) disposeObjects([fl.object], new Set([c.waterfallMaterial]));
-        }
-        ac.signal.throwIfAborted();
-        made.global = g;
-        made.flyer = fl?.object ?? null;
-        st.setGlobalTris(g.tris);
-        setGlobalSet(g);
-        setFlyer(fl);
-      } catch (e) {
-        if (ac.signal.aborted) return;
-        console.error(e);
-        fail("The scene failed to load.");
-      }
-    })();
-    return () => {
-      ac.abort();
-      // Free the GPU memory when the page goes away (or loads again for a new tier).
-      if (made) {
-        if (world.current?.ctx === made.ctx) world.current = null;
-        made.streamer.dispose();
-        if (made.global) disposeSet(made.ctx, made.global);
-        if (made.flyer) disposeObjects([made.flyer], new Set([made.ctx.waterfallMaterial]));
-        disposeWorldContext(made.ctx);
-        // The streamer's callbacks close over this scope, and an old React closure can keep the
-        // streamer a while after a reload: it must not keep the old world's sets with it.
-        made = null;
-      }
+    const failed = (e: unknown) => {
+      if (ac.signal.aborted) return;
+      console.error(e);
+      fail(LOAD_FAILED);
     };
+    start.view().then((m) => {
+      if (!ac.signal.aborted) setSceneView(() => m.default);
+    }, failed);
+    (async () => {
+      const d = await start.files(ac.signal);
+      ac.signal.throwIfAborted();
+      const map = buildScrollMap(d.camera.startFrame, d.camera.frameEnd, d.camera.holds, FLIGHT_SCROLL);
+      const deepHold = deep ? map.holds.find((h) => h.id === deep.target.area) : undefined;
+      // Loaded again for a new tier: back where the visitor was (a ?frame=N view still held, too).
+      const r = resume.current;
+      const f = r ? r.frame : params.frame;
+      const startU = r ? r.u : f !== null ? frameToU(map, f) : deepHold ? deepHold.uMid : 0;
+      const s = createStore(map, d.camera, startU, f, reducedMotion);
+      s.frame = f ?? uToFrame(map, startU);
+      // ?yaw=<degrees>: start turned, as a drag would leave it (the first scroll swings it back).
+      s.look.yaw = r ? 0 : (startYaw(window.location.search) ?? 0);
+      // The poster stills show this camera's start; a new path (another start or lens) does not match.
+      const first = d.camera.frames.find((x) => x.f === d.camera.startFrame);
+      if (!posterMatches(first?.fovY, d.camera.refAspect, d.camera.startFrame)) setPosterFits(false);
+      setData(d);
+      setStore(s);
+      setPhase("assets");
+      onProgress(0);
+      // The new scene's downloads began before its code: the bar follows them from here on.
+      if (d.kind === "new") {
+        d.files.open(s.frame);
+        d.files.onProgress(onProgress);
+      }
+    })().catch(failed);
+    return () => ac.abort();
     // reducedMotion and deep are read once for the initial store; later changes go through effects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params, probe, fail, base, load]);
+  }, [params, probe, fail, start, load, onProgress]);
 
-  // The opening view waits for its chunks, but not forever.
-  useEffect(() => {
-    if (phase !== "assets") return;
-    const t = window.setTimeout(() => setOpeningTimedOut(true), OPENING_TIMEOUT_MS);
-    return () => clearTimeout(t);
-  }, [phase]);
-
-  // The detail texture waits for the opening files; an opening that went on without one of them
-  // (the timeout) starts it now.
-  useEffect(() => {
-    if ((phase === "loaded" || phase === "ready") && ctx) startDetail(ctx);
-  }, [phase, ctx]);
+  const onScene = useCallback((s: SceneHandle | null) => {
+    sceneRef.current = s;
+    setScene(s);
+  }, []);
+  /** The new scene does not work on this card: the page loads again, with the old one. False when it cannot. */
+  const switchToOldScene = useCallback((): boolean => {
+    if (start.kind !== "new") return false;
+    let shelf: Storage | null = null;
+    try {
+      shelf = window.sessionStorage;
+    } catch {
+      return false;
+    }
+    if (!giveUpNewScene(window.location.search, shelf)) return false;
+    window.location.reload();
+    return true;
+  }, [start]);
+  const onSceneFailed = useCallback(
+    (e: unknown) => {
+      console.error(e);
+      if (e instanceof CardTrouble && switchToOldScene()) return;
+      fail(LOAD_FAILED);
+    },
+    [fail, switchToOldScene],
+  );
 
   // The poster still behind the loading screen (the attribute shows it; the server's script may have
   // set it already): only while the opening view is the poster's, and not over an error.
@@ -776,52 +543,10 @@ export default function SectExperience() {
     posterOk && posterFits && !load.resumed && veil && (phase === "data" || phase === "assets" || phase === "loaded" || phase === "ready");
   useEffect(() => {
     const html = document.documentElement;
-    if (posterOn) html.setAttribute(POSTER_ATTR, "");
+    if (posterOn) html.setAttribute(POSTER_ATTR, start.kind);
     else html.removeAttribute(POSTER_ATTR);
-  }, [posterOn]);
+  }, [posterOn, start]);
   useEffect(() => () => document.documentElement.removeAttribute(POSTER_ATTR), []);
-
-  // Stream chunks around the camera. Not on the error screen (it would fetch the failed area again
-  // and again), and nothing loads or drops while the page view covers the flight.
-  useEffect(() => {
-    if (!streamer || !store || phase === "error") return;
-    // Looking back at rest: once the view has come to rest turned round, the area behind may load
-    // (desktops: the phone budget has no look-back slot). It stays until the camera moves on, so
-    // turning to and fro at a stop does not load and drop it again and again.
-    let lookingBack = false;
-    // Waiting for Enter, the scene is up and still: the next areas stream in as at any stop.
-    const up = phase === "loaded" || phase === "ready";
-    const tick = () => {
-      if (store.paused) return;
-      // Until the opening view is up, plan as a stop at the shown frame: only the area it lands in
-      // loads (the next area would share its bandwidth and delay the first picture). A far jump
-      // that is gathering wins over a flight still under way (End pressed during a J flight).
-      const opening = !up ? store.frame : null;
-      const target = store.gatherFrame ?? (store.flight ? store.flight.toFrame : opening);
-      const ready = up && !store.paused;
-      const back = isLookingBack(store.look);
-      if (!ready || isMoving(store) || target !== null) lookingBack = false;
-      else if (back && cameraStill(store)) lookingBack = true;
-      setLookedBack(ready && back);
-      setIntroUp(introPresence(store.u, 12) > 0.01);
-      // Background loads (a strong desktop's budget) only once the visitor is in: the loading
-      // screen's wait for the first stop never shares the line with them.
-      streamer.fillOpen = phase === "ready";
-      streamer.update(store.frame, target, ready && !isMoving(store), undefined, lookingBack);
-    };
-    tick();
-    const id = window.setInterval(tick, 150);
-    return () => clearInterval(id);
-  }, [streamer, store, phase]);
-
-  // Dropped chunks leave the scene in the commit that follows; free them after it.
-  useEffect(() => {
-    streamer?.flushDisposals();
-  }, [streamer, chunks]);
-
-  const openingReady =
-    openingTimedOut ||
-    (openingIds !== null && streamer !== null && openingIds.every((id) => streamer.isReady(id) || streamer.status().failed.includes(id)));
 
   // The world has rendered: the loading screen offers "Enter" (the first time), or the page opens.
   const onRendered = useCallback(() => {
@@ -836,61 +561,6 @@ export default function SectExperience() {
     setPhase((p) => (p === "loaded" ? "ready" : p));
   }, []);
 
-  // The quality ladder (scene.tsx Driver). For a tier the visitor picked it is a safety net only:
-  // under 25 fps (not 50) and only the resolution steps down, so High still looks like High (and
-  // they can pick a lower tier themselves). Either way it climbs back once frames have room again.
-  // ?tier= keeps it off.
-  const keepLook = source === "choice";
-  const keepLookRef = useRef(keepLook);
-  keepLookRef.current = keepLook;
-  // A step is worked out from ladderNow here, not inside a state updater: React runs updaters twice
-  // in development, and the live light count would go up twice for one step.
-  // `down`: a step down. The far areas' step (Quality.farFull, the first) only puts them back to
-  // their stand-ins: every area stays held. The first other step down ends background filling
-  // (fillStruck): the live stream drops at its next update what its window does not hold, which
-  // gives that memory back. So on a slow machine: stand-ins first, then the strike as before.
-  const stepLadder = useCallback(
-    (next: Quality | null, down = false) => {
-      if (next) {
-        const farStep = ladderNow.current.farFull === true && next.farFull !== true;
-        if (down && !farStep && !fillStruck.current) {
-          fillStruck.current = true;
-          world.current?.streamer.setBudget(pageBudget(shownTier.current, probe, true));
-        }
-        if (ladderNow.current.liveLight && !next.liveLight) setLiveOffs((n) => n + 1);
-        ladderNow.current = next;
-        setQuality(next);
-      }
-      return ladderNow.current;
-    },
-    [probe],
-  );
-  const onDegrade = useCallback(
-    (cadenceMs: number | null) => {
-      stepLadder(degradeQuality(ladderNow.current, window.devicePixelRatio, { keepLook: keepLookRef.current, cadenceMs }), true);
-    },
-    [stepLadder],
-  );
-  const onClimb = useCallback(() => {
-    stepLadder(upgradeQuality(ladderNow.current, ceiling, window.devicePixelRatio));
-  }, [stepLadder, ceiling]);
-  // Development or ?debug=1: window.__sectLadder steps the ladder by hand with the same calls (down
-  // as for a tier the page picked, up toward the same ceiling), to check a step in a browser.
-  useEffect(() => {
-    if (!params.debug && process.env.NODE_ENV === "production") return;
-    const hook = {
-      quality: () => ladderNow.current,
-      ceiling: () => ceiling,
-      down: () => stepLadder(degradeQuality(ladderNow.current, window.devicePixelRatio, { keepLook: false, cadenceMs: null }), true),
-      up: () => stepLadder(upgradeQuality(ladderNow.current, ceiling, window.devicePixelRatio)),
-    };
-    const w = window as unknown as { __sectLadder?: typeof hook };
-    w.__sectLadder = hook;
-    return () => {
-      if (w.__sectLadder === hook) delete w.__sectLadder;
-    };
-  }, [params, ceiling, stepLadder]);
-
   // --- graphics -----------------------------------------------------------------------------------
 
   const liveRef = useRef({ store, phase });
@@ -904,17 +574,10 @@ export default function SectExperience() {
     fail(CONTEXT_LOST);
   }, [fail]);
 
-  /** Takes the world down for a new load: the canvas goes, and the loading screen comes back. */
+  /** Takes the scene down for a new load: the canvas goes, and the loading screen comes back. */
   const clearWorld = useCallback((label: string) => {
-    setCtx(null);
-    setStreamer(null);
     setStore(null);
     setData(null);
-    setGlobalSet(null);
-    setFlyer(null);
-    setChunks([]);
-    setOpeningIds(null);
-    setOpeningTimedOut(false);
     setFirstStopDone(false);
     setError(null);
     setPhase("data");
@@ -929,10 +592,9 @@ export default function SectExperience() {
   }, []);
 
   /**
-   * Loads the sect again for tier `t`, in place: the canvas goes (R3F loses its context, freeing the
-   * GPU memory), the load effect's cleanup cancels the downloads and frees the world, and the loading
-   * screen comes back. Files that had arrived come from the HTTP cache. A running page resumes where
-   * the visitor was.
+   * Loads the sect again for tier `t`, in place: the scene goes with its canvas and frees the GPU
+   * memory, the load effect's cleanup cancels the downloads, and the loading screen comes back. Files
+   * that had arrived come from the HTTP cache. A running page resumes where the visitor was.
    */
   const restart = useCallback(
     (t: Tier) => {
@@ -942,43 +604,34 @@ export default function SectExperience() {
       // Reload after an error with the same tier is not a switch.
       const label = t === shownTier.current ? LOADING : `Switching to ${TIER_LABELS[t]}`;
       shownTier.current = t;
-      setLoad((l) => ({ tier: t, key: l.key + 1, label, resumed: resume.current !== null, suspended: false }));
-      resetQuality(t);
+      setLoad((l) => ({ key: l.key + 1, label, resumed: resume.current !== null, suspended: false }));
       clearWorld(label);
     },
-    [resetQuality, clearWorld],
+    [clearWorld],
   );
 
   /** The visitor picks a tier (the loading screen, the graphics button): stored, then applied below. */
-  const pick = useCallback(
-    (t: Tier) => {
-      choiceSaved.current = writeTierChoice(localStore(), t);
-      setStored(t);
-      // The shown tier picked again: the ladder starts over from it.
-      if (t === shownTier.current) resetQuality(t);
-    },
-    [resetQuality],
-  );
+  const pick = useCallback((t: Tier) => {
+    choiceSaved.current = writeTierChoice(localStore(), t);
+    setStored(t);
+    // The shown tier picked again: the scene starts over from its own settings.
+    if (t === shownTier.current) sceneRef.current?.setTier(t, true);
+  }, []);
 
-  // A new tier: desktop Medium and High swap in place (resolution, MSAA, bloom, wet rock, far rock,
-  // stream budget); any other change loads again, a moment later (the arrow keys pick every radio
-  // they pass). After an error a pick only waits for Reload.
+  // A new tier: the scene changes in place when it can; any other change loads again, a moment later
+  // (the arrow keys pick every radio they pass). Before there is a scene it is simply built for the new
+  // tier. After an error a pick only waits for Reload.
+  const picked = source === "choice";
   useEffect(() => {
     if (phase === "error" || phase === "nowebgl" || tier === shownTier.current) return;
-    const change = tierChange(shownTier.current, tier, window.devicePixelRatio, probe.coarse);
-    if (change === "live") {
+    const s = sceneRef.current;
+    if (!s || s.setTier(tier, picked)) {
       shownTier.current = tier;
-      resetQuality(tier);
-      const w = world.current;
-      if (w) {
-        retuneWorld(w.ctx, tier);
-        w.streamer.setBudget(pageBudget(tier, probe, fillStruck.current));
-      }
       return;
     }
     const timer = window.setTimeout(() => restart(tier), RESTART_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [tier, phase, probe, restart, resetQuality]);
+  }, [tier, picked, phase, restart]);
 
   // "Read as page" while the scene loads: its downloads stop (the page view's own pictures would share
   // the line with them) and the world goes; back on the flight the load starts again, the files that
@@ -1004,13 +657,17 @@ export default function SectExperience() {
   // error screen waits for Reload.
   const contextRestarts = useRef(0);
   useEffect(() => {
-    if (phase !== "error" || error !== CONTEXT_LOST || contextRestarts.current >= CONTEXT_RESTARTS) return;
+    if (phase !== "error" || error !== CONTEXT_LOST) return;
+    if (contextRestarts.current >= CONTEXT_RESTARTS) {
+      switchToOldScene();
+      return;
+    }
     const t = window.setTimeout(() => {
       contextRestarts.current++;
       restart(tier);
     }, CONTEXT_RESTART_DELAY_MS);
     return () => clearTimeout(t);
-  }, [phase, error, restart, tier]);
+  }, [phase, error, restart, tier, switchToOldScene]);
 
   useEffect(() => {
     if (phase !== "ready" || !store) return;
@@ -1087,9 +744,9 @@ export default function SectExperience() {
   );
 
   /**
-   * Flies to scroll position `toU`. Chunks the destination needs that are not on the GPU yet are
-   * gathered first (the indicator shows; the backdrop proxies stand in meanwhile), so the camera
-   * never arrives at nothing; after 12 s it goes anyway and the proxies stand in until they come. A
+   * Flies to scroll position `toU`. What the destination needs that is not on the GPU yet is
+   * gathered first (the indicator shows), so the camera never arrives at nothing; after 12 s it goes
+   * anyway and the scene's stand-ins show until the rest comes. A
    * newer jump or the visitor's own scrolling cancels a waiting one. Resolves false when cancelled so.
    * (The keys' steps between stops; the rail's, the list's, links' and Home and End's jumps go under
    * the ink instead when their place is not loaded: goTo. The voice agent always goes by the ink:
@@ -1109,24 +766,23 @@ export default function SectExperience() {
         return true;
       }
       const frame = uToFrame(store.map, toU);
-      const missing = streamer?.missingAt(frame) ?? [];
-      if (streamer && missing.length > 0) {
+      if (scene && !scene.has(frame)) {
         store.gatherFrame = frame;
         gather.current = { frame, u: toU };
         const area = nearestHold(store.map, toU);
         setGathering(area && isAreaId(area) ? area : null);
-        streamer.update(store.frame, frame, false);
+        scene.aim(frame);
         // Wanted while this is still the latest jump: a cancelled one lets go of its loads.
-        await Promise.all(missing.map((id) => streamer.whenReady(id, 12000, () => token === jumpToken.current)));
+        await scene.whenReady(frame, 12000, () => token === jumpToken.current);
         // A newer jump, the visitor's own scrolling, or the page went away meanwhile.
-        if (token !== jumpToken.current || !alive.current || streamer.isDisposed) return false;
+        if (token !== jumpToken.current || !alive.current || sceneRef.current !== scene) return false;
         store.gatherFrame = null;
         setGathering(null);
       }
       startFlight(toU, onArrive, false, carry);
       return true;
     },
-    [store, streamer, startFlight],
+    [store, scene, startFlight],
   );
 
   /**
@@ -1146,14 +802,13 @@ export default function SectExperience() {
         return;
       }
       const u = toU ?? hold.uMid;
-      const missing = streamer?.missingAt(uToFrame(store.map, u)) ?? [];
-      if (params.ui && phase === "ready" && isAreaId(area) && missing.length > 0) {
+      if (params.ui && phase === "ready" && isAreaId(area) && scene && !scene.has(uToFrame(store.map, u))) {
         setTravel({ key: performance.now(), area, at: inkOrigin(), then: onArrive, ...(toU !== undefined ? { u: toU } : {}) });
         return;
       }
       void jumpTo(u, onArrive);
     },
-    [store, streamer, params, phase, jumpTo],
+    [store, scene, params, phase, jumpTo],
   );
 
   /**
@@ -1612,7 +1267,7 @@ export default function SectExperience() {
   }, [track, store, phase]);
 
   // While a reader or the page view is open the orb keeps only its button (its "tap to talk" pill
-  // would cover the reader's footer), and the scene stops redrawing behind it (scene.tsx Driver).
+  // would cover the reader's footer), and the scene stops redrawing behind it (draw-rule.ts).
   const modalOpen = reader !== null || fallback !== null;
   // The Jin Yong references' card (lore-card.tsx): nothing of it while a reader, the page view, the
   // map or fast travel's ink is up.
@@ -1740,20 +1395,37 @@ export default function SectExperience() {
   const hashFollowsRef = useRef(hashFollows);
   hashFollowsRef.current = hashFollows;
 
-  // Overlay animation: panel opacity follows the camera's scroll position.
+  // Overlay animation: panel opacity follows the camera's scroll position. And body[data-sect-frame] is the
+  // film frame shown, for scripts that wait for one (scripts/flight-measure.mjs --until).
   useEffect(() => {
     if (!store) return;
     let raf = 0;
     let lastArea: string | null = null;
     let lastHolding = false;
     let lastPast = false;
+    let lastBack: boolean | null = null;
+    let lastIntro: boolean | null = null;
     let lastU = NaN;
     let settledAt = 0;
     const shownAt = performance.now();
     let introFading = true;
+    const up = phase === "loaded" || phase === "ready";
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const u = store.u;
+      // Not while the page view covers the flight: what it covers stays as it was.
+      if (!store.paused) {
+        const back = up && isLookingBack(store.look);
+        if (back !== lastBack) {
+          lastBack = back;
+          setLookedBack(back);
+        }
+        const intro = introPresence(u, 12) > 0.01;
+        if (intro !== lastIntro) {
+          lastIntro = intro;
+          setIntroUp(intro);
+        }
+      }
       if (introFading || u !== lastU) {
         // The intro title fades in once the loading screen has mostly gone (its own title fades out
         // over the same picture), rather than showing under it. Its visibility follows the scroll
@@ -1767,6 +1439,8 @@ export default function SectExperience() {
           intro.style.visibility = a > 0.01 ? "visible" : "hidden";
         }
       }
+      const frame = String(Math.round(store.frame));
+      if (document.body.dataset.sectFrame !== frame) document.body.dataset.sectFrame = frame;
       if (u === lastU) {
         // At rest for a moment: the hash names the hold the camera is at.
         const now = performance.now();
@@ -1845,13 +1519,13 @@ export default function SectExperience() {
       }
       if (!hold || hold.id === done || store.paused || store.modal || !cameraStill(store)) return;
       done = hold.id;
-      const to = portraitTurn(hold.id, window.innerHeight > window.innerWidth);
+      const to = portraitTurn(hold.id, window.innerHeight > window.innerWidth, start.kind);
       if (!isTurned(to) || isTurned(look)) return;
       turn = { from: { yaw: look.yaw, pitch: look.pitch }, to, t0: performance.now() };
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [store, phase]);
+  }, [store, phase, start.kind]);
 
   // --- talk, hotspots, places --------------------------------------------------------------------
 
@@ -1879,6 +1553,37 @@ export default function SectExperience() {
     startTalk();
   }, [closeReader]);
 
+  // A finger does not move off a thing as a mouse does, so the label it brought up goes by itself.
+  const labelGone = useRef(false);
+  useEffect(() => {
+    let timer = 0;
+    const back = () => {
+      window.clearTimeout(timer);
+      labelGone.current = false;
+    };
+    // Before the canvas hears the click (capture). A key's click has no pointer kind and leaves the label be.
+    const click = (e: MouseEvent) => {
+      const kind = (e as PointerEvent).pointerType;
+      if (!kind) return;
+      back();
+      if (kind === "mouse") return;
+      timer = window.setTimeout(() => {
+        labelGone.current = true;
+        if (hoverRef.current) hoverRef.current.style.opacity = "0";
+      }, TOUCH_LABEL_MS);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && labelGone.current) back();
+    };
+    window.addEventListener("click", click, true);
+    window.addEventListener("pointermove", move, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("pointermove", move, true);
+    };
+  }, []);
+
   const onHover = useCallback((id: string | null, at: readonly [number, number] | null) => {
     const el = hoverRef.current;
     if (el) {
@@ -1896,16 +1601,19 @@ export default function SectExperience() {
           const r = p.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) panels.push(r);
         }
+        // A phone: the header and the row of stops fill the top (not drawn where the side rail shows).
+        const row = document.querySelector(".sect-rail-row")?.getBoundingClientRect();
+        const top = row && row.height > 0 ? [{ left: 0, top: 0, right: window.innerWidth, bottom: row.bottom }] : [];
         const [x, y] = placeHoverLabel(
           at,
           { w: el.offsetWidth, h: el.offsetHeight },
           { w: window.innerWidth, h: window.innerHeight },
-          panels,
+          [...top, ...panels],
         );
         transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
       }
       // Hidden while the hovered point is behind the camera (the view turned away from it).
-      el.style.opacity = id && at ? "1" : "0";
+      el.style.opacity = id && at && !labelGone.current ? "1" : "0";
       if (transform !== null) el.style.transform = transform;
     }
     setHovered((h) => (h === id ? h : id));
@@ -1919,14 +1627,16 @@ export default function SectExperience() {
   /** A click on a hotspot in the scene. */
   const onSelect = useCallback(
     (id: string) => {
+      // The moon only opens the voice panel: a tap in the sky never dials (and never asks for the microphone).
       if (id === MOON_HOTSPOT) {
-        talk();
+        if (readerRef.current) closeReader();
+        openTalk();
         return;
       }
       const t = hotspotTarget(id);
       if (t) navigate(t, true);
     },
-    [navigate, talk],
+    [navigate, closeReader],
   );
 
   const focusPlace = useCallback(
@@ -2035,12 +1745,12 @@ export default function SectExperience() {
   // Once the scene has settled, an idle moment fetches the map too, when nothing of the scene is
   // still streaming (a few tries; the Map button's hover and focus fetch it anyway).
   useEffect(() => {
-    if (phase !== "ready" || !params.ui || !streamer) return;
+    if (phase !== "ready" || !params.ui || !scene) return;
     let timer = 0;
     let idle = 0;
     let tries = 0;
     const attempt = () => {
-      if (streamer.status().loading.length > 0 && ++tries < 6) {
+      if (scene.loading() && ++tries < 6) {
         timer = window.setTimeout(attempt, 5000);
         return;
       }
@@ -2052,7 +1762,7 @@ export default function SectExperience() {
       window.clearTimeout(timer);
       if (idle && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idle);
     };
-  }, [phase, params, streamer, prefetchMap]);
+  }, [phase, params, scene, prefetchMap]);
 
   /**
    * A seal on the map was picked: the ink spreads from it (ink-travel.tsx), then arriveAt runs. Not
@@ -2066,9 +1776,9 @@ export default function SectExperience() {
   /**
    * Under the ink, until the place at scroll position `toU` has settled (lib/sect/settle.ts): every
    * area its view draws streamed in, on the GPU and drawn (the neighbours' stand-ins swapped for
-   * them), nothing filling in any more (grass, the mirror's capture, the hold focus, the detail
-   * texture), then the renderer's counts and the view still for a few frames, then live light lit
-   * there (but never more than LIVE_LOOK.handover.inkWaitMs past the rest). The scene draws it
+   * them), nothing filling in any more, then the renderer's counts and the view still for a few
+   * frames, then what the scene calls late (but never more than its own lateMs past the rest). The scene
+   * says what is missing (SceneHandle.settle) and draws it
    * behind the ink meanwhile (every display frame once its areas are in; at the idle rate while they
    * stream, which leaves the loading its time). Reports the progress for the ink's Loading line.
    * Resolves when settled, when `signal` aborts (the ink gave up, or went), or when something moved
@@ -2077,7 +1787,7 @@ export default function SectExperience() {
   const settleAt = useCallback(
     (toU: number, signal: AbortSignal, gate?: { lateMs: number }) =>
       new Promise<void>((resolve) => {
-        if (!store || !streamer || !ctx || signal.aborted) {
+        if (!store || !scene || signal.aborted) {
           resolve();
           return;
         }
@@ -2086,7 +1796,7 @@ export default function SectExperience() {
         const watch = new SettleWatch(gate ? SETTLE_GATE : SETTLE);
         let raf = 0;
         let shown = -1;
-        let unculled = false;
+        let warmed = false;
         const stop = () => {
           cancelAnimationFrame(raf);
           signal.removeEventListener("abort", stop);
@@ -2094,60 +1804,37 @@ export default function SectExperience() {
         };
         signal.addEventListener("abort", stop);
         const tick = () => {
-          if (!alive.current || streamer.isDisposed || store.flight || Math.abs(store.targetU - toU) > 1) {
+          if (!alive.current || sceneRef.current !== scene || store.flight || Math.abs(store.targetU - toU) > 1) {
             stop();
             return;
           }
-          // The first stop (`gate`): every area its view draws, not only it and its neighbours.
-          const place = streamer.settleAt(frame, gate ? Infinity : undefined);
-          const r = store.report;
-          const busy: string[] = [];
-          if (r.grass) busy.push("grass");
-          if (r.reflection) busy.push("reflection");
-          if (r.focus) busy.push("focus");
-          // The detail texture: the ink waits until it has faded in, the loading screen not for its fade.
-          const detail = detailState(ctx);
-          if (detailHolds(detail, !!gate)) busy.push("detail");
-          // The loading screen's wait (`gate`) also waits for the GPU's queue and links to empty.
-          if (gate && r.gpu) busy.push("gpu");
-          // What is still downloading: the loading screen's wait lets go of it (SETTLE_GATE
-          // arrivingMs); fast travel's waits for it (SETTLE).
-          const arriving = [...place.arriving];
-          if (detail === "arriving") arriving.push("detail");
-          if (r.liveArriving) arriving.push("live");
+          // The first stop (`gate`): everything its view draws, not only the place and its neighbours.
+          const place = scene.settle(frame, !!gate);
           const st = watch.push({
+            ...place,
             now: performance.now(),
-            frames: r.frames,
-            chunks: place.chunks,
-            leaving: place.leaving.length,
-            busy,
-            gpu: `${r.geometries}:${r.textures}:${r.programs}`,
             view: `${store.frame.toFixed(2)}|${store.look.yaw.toFixed(4)}|${store.look.pitch.toFixed(4)}`,
-            // Live light coming in at the place holds the ink a little past settled (live.tsx).
-            late: r.live ? ["live"] : [],
-            lateMs: gate ? gate.lateMs : LIVE_LOOK.handover.inkWaitMs,
-            arriving,
+            lateMs: gate ? gate.lateMs : place.lateMs,
           });
-          if (params.debug) (window as unknown as { __sectSettle?: unknown }).__sectSettle = { ...st, chunks: place.chunks, leaving: place.leaving, busy, arriving };
+          if (params.debug) (window as unknown as { __sectSettle?: unknown }).__sectSettle = { ...st, chunks: place.chunks, leaving: place.leaving, busy: place.busy, arriving: place.arriving };
           const pct = Math.round(st.progress * 50) / 50;
           if (pct !== shown) {
             shown = pct;
             setTravelProgress(pct);
           }
           if (place.chunks.every((c) => c.expected || c.done >= 1)) wake(store, 250);
-          // Everything is in: one frame with nothing culled puts every mesh around the place on the
-          // GPU (scene.tsx UncullOnce), so a look round after the ink uploads nothing. Its uploads
-          // start the still count again.
-          if (!unculled && st.waiting.length === 1 && st.waiting[0] === "still") {
-            unculled = true;
-            store.uncull = true;
+          // Everything is in: the scene draws it once with nothing left out, so a look round after the
+          // ink uploads nothing.
+          if (!warmed && st.waiting.length === 1 && st.waiting[0] === "still") {
+            warmed = true;
+            scene.warm?.();
           }
           if (st.settled) stop();
           else raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
       }),
-    [store, streamer, ctx, params],
+    [store, scene, params],
   );
 
   // Until the flight starts the loading screen covers the scene: the GPU queue runs flat out behind
@@ -2196,9 +1883,9 @@ export default function SectExperience() {
       if (!store || !hold) return;
       const u = toU ?? hold.uMid;
       jumpToken.current++;
-      // The streamer counts it as a far jump (so it then faces the way a visitor reads on from the
-      // place: lib/sect/chunks.ts travelAfterJump) and starts on the place's own area at once.
-      streamer?.update(store.frame, uToFrame(store.map, u), false);
+      // The scene starts on the place at once, and knows this for a jump (the old one then faces the way
+      // a visitor reads on from there: lib/sect/chunks.ts travelAfterJump).
+      scene?.aim(uToFrame(store.map, u));
       startFlight(u, undefined, true);
       store.inked = true;
       try {
@@ -2207,7 +1894,7 @@ export default function SectExperience() {
         store.inked = false;
       }
     },
-    [store, streamer, startFlight, settleAt],
+    [store, scene, startFlight, settleAt],
   );
   const travelArrive = useCallback((signal: AbortSignal) => (travel ? arriveAt(travel.area, signal, travel.u) : Promise.resolve()), [travel, arriveAt]);
   const endTravel = useCallback(() => {
@@ -2325,18 +2012,8 @@ export default function SectExperience() {
     return out;
   }, [data]);
 
-  const anchors = useMemo<Vec3[]>(() => {
-    if (!data) return [];
-    const out: Vec3[] = [];
-    for (const a of AREAS) {
-      const p = data.meta.areas.find((x) => x.id === a.id)?.anchor ?? data.meta.hotspots.find((x) => x.id === a.id)?.center;
-      if (p) out.push(p);
-    }
-    return out;
-  }, [data]);
-
-  // The moon starts a call only from the summit's own stretch of the flight (it is in view from the
-  // gate on, and a surprise microphone prompt there would be unkind).
+  // The moon answers only from the summit's own stretch of the flight (it is in view from the gate
+  // on, and a voice panel opening there would be a surprise).
   const moonFromFrame = useMemo(() => {
     if (!data) return null;
     const area = data.meta.areas.find((a) => a.id === "summit");
@@ -2381,7 +2058,18 @@ export default function SectExperience() {
 
   // The hover label: the name, its Chinese name and a line about it (lib/sect/content.ts), plus the
   // Jin Yong reference the hotspot holds under the pointer, or its fixed note (lib/sect/lore.ts).
-  const hoverLabel = useMemo(() => (hovered ? hotspotLabel(hovered, ctx?.hotspotMap.get(hovered)?.label) : null), [hovered, ctx]);
+  const hoverLabel = useMemo(() => {
+    const offer = offerSays(hovered);
+    if (offer) return { title: offer };
+    return hovered ? hotspotLabel(hovered, data?.meta.hotspots.find((h) => h.id === hovered)?.label) : null;
+  }, [hovered, data]);
+  // What a tap on it does, where it answers by itself before it opens (lib/sect/tap-line.ts).
+  // And where it flies the visitor, for a thing of another stop than the one they are at.
+  const hoverTap = useMemo(() => {
+    const t = hovered ? hotspotTarget(hovered) : null;
+    const away = t && hovered !== MOON_HOTSPOT && activeArea && t.area !== activeArea ? areaInfo(t.area).label : null;
+    return tapLine(hovered, data?.kind ?? "old", reducedMotion, away);
+  }, [hovered, data, reducedMotion, activeArea]);
   // The fixed notes go by meta.json's reference boxes: none before a file has references, and a
   // note that needs one (the role tablets' stars, the stele rows' manuals) only once its box is there.
   const hoverLabelNote = useMemo(() => hoverNote(hovered, lore.hosted, data?.meta.lore ?? false), [hovered, lore.hosted, data]);
@@ -2394,7 +2082,7 @@ export default function SectExperience() {
   // every panel takes the bottom-left corner (a top-right one would sit on the row).
   const shortScreen = track.width >= 768 && track.height < 500;
   // The graphics picker (loading screen) and button (overlay); none with ?tier= (testing).
-  const picker = source !== "link" && probe.webgl2 ? { tier, recommended: probe.tier, onPick: pick } : null;
+  const picker = source !== "link" && probe.ok ? { tier, recommended: probe.tier, onPick: pick } : null;
 
   // Free look's hint on screen now. Not on a phone on its side: the place row fills its spot, and
   // the wide view needs it least.
@@ -2417,35 +2105,27 @@ export default function SectExperience() {
     <>
       {phase !== "nowebgl" && (
         <div className="fixed inset-0 z-0 bg-[var(--sect-ink)]">
-          {data && store && ctx && phase !== "error" && (
-            <SectCanvas
+          {data && store && SceneView && phase !== "error" && (
+            <SceneView
               store={store}
-              meta={data.meta}
-              ctx={ctx}
-              global={globalSet}
-              chunks={chunks}
-              streamer={streamer}
-              flyer={flyer?.object ?? null}
-              flyerLit={(flyer?.lit ?? 0) > 0}
-              flyerPath={data.flyerPath}
-              clouds={data.clouds}
-              anchors={anchors}
-              moonFromFrame={moonFromFrame}
-              quality={quality}
-              ceiling={ceiling}
+              data={data}
+              probe={probe}
+              tier={tier}
+              picked={picked}
               adaptive={params.frame === null && params.tier === null}
-              frameBudgetMs={keepLook ? CHOICE_FRAME_BUDGET_MS : AUTO_FRAME_BUDGET_MS}
-              baked={data.manifest.baked}
+              entered={phase === "ready"}
+              moonFromFrame={moonFromFrame}
               debug={params.debug}
               debugEl={hudRef}
-              openingReady={openingReady}
+              carry={carry}
+              onScene={onScene}
+              onProgress={onProgress}
+              onRendered={onRendered}
               onHover={onHover}
               onSelect={onSelect}
               onLore={lore.onLore}
               onLookDrag={onLookDrag}
-              onRendered={onRendered}
-              onDegrade={onDegrade}
-              onClimb={onClimb}
+              onFailed={onSceneFailed}
               onContextLost={onContextLost}
             />
           )}
@@ -2507,10 +2187,13 @@ export default function SectExperience() {
           {/* Fast travel's ink says it is gathering itself. */}
           {gatherInfo && !travel && <Gathering label={gatherInfo.label} />}
           {notice && <Notice text={notice} onDismiss={() => setNotice(null)} />}
-          {lookHintOn && !shortScreen && <LookHint visible={lookHintShown} touch={probe.coarse} />}
+          {lookHintOn && !shortScreen && (
+            // A phone's spot names something to tap at this stop, where things answer (the new scene).
+            <LookHint visible={lookHintShown} touch={probe.coarse} tap={phone && probe.coarse && data?.kind === "new" ? stopTap(activeArea) : null} />
+          )}
           {/* Not over the intro, the Gathering status or a notice: they share its place on phones. */}
           <RecentreButton visible={lookedBack && !introUp && !gatherInfo && !notice && !modalOpen && !mapOpen && !travel} onRecentre={recentre} />
-          <HoverLabel ref={hoverRef} label={hoverLabel} note={hoverLabelNote} />
+          <HoverLabel ref={hoverRef} label={hoverTap && hovered === MOON_HOTSPOT && hoverLabel ? { ...hoverLabel, blurb: undefined } : hoverLabel} note={hoverLabelNote} tap={hoverTap} />
           <LoreCard ref={lore.ref} id={lore.view.content} visible={lore.view.shown !== null} reducedMotion={reducedMotion} />
           <AreaReader
             key={readerKey}
@@ -2555,7 +2238,7 @@ export default function SectExperience() {
 
       {/* ?ui=0 shows the scene alone (screenshots): no orb either. */}
       {params.ui && <SectVoice />}
-      {/* Background music and its sound toggle (none without WebGL: no flight to follow), with the
+      {/* Background music and its sound toggle (none without a scene: no flight to follow), with the
           graphics button beside the toggle. Phones have that button in the map's top row instead: it
           is not drawn here at all, so its focus logic never aims at a hidden button. */}
       {params.ui && phase !== "nowebgl" && (

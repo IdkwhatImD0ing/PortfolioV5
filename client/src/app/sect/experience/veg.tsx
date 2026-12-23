@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { Group, HalfFloatType, type Mesh, type ShaderMaterial, Vector2, Vector4, WebGLRenderTarget } from "three";
 import { CARD_LOOK } from "@/lib/sect/card-shading";
 import { fetchUrl } from "@/lib/sect/parse";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { Vec3 } from "@/lib/sect/types";
 import { woodedValley } from "@/lib/sect/valley";
 import { parseVeg, parseVegIndex, parseVegParam, shellInstanceSteps, vegBoughUniform, vegChunkId, vegShellsOn, type ShellInstances, type VegIndex } from "@/lib/sect/veg";

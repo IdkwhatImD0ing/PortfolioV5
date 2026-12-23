@@ -618,7 +618,8 @@ export function parseContentHash(hash: string): ContentTarget | null {
     const item = projectItem(h.slice("project/".length));
     return item ? { area: "forge", item } : null;
   }
-  const key = h.toLowerCase();
+  // "#contact" is what people type: the contact details are at the footer's stop.
+  const key = h.toLowerCase().replace(/^contact$/, "footer");
   const area = areaForSection(key) ?? (isAreaId(key) ? key : null);
   return area ? { area, item: null } : null;
 }

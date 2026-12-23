@@ -26,6 +26,20 @@ listed under "Kept beside the code".
 - [`content/profile-content.md`](content/profile-content.md): Which career, education and hackathon facts are confirmed, and how must they be worded?
 - [`content/project-modal.md`](content/project-modal.md): Where do project cards and the forge reader get their data, and when may a project show an award?
 
+## The new flight (`client/src/stage/`)
+
+- [`scene/new-renderer-log.md`](scene/new-renderer-log.md): Where does the rebuild stand, how do I work on it, what was measured, tried and dropped?
+- [`scene/xianxia-pass.md`](scene/xianxia-pass.md): What did the owner ask for after his first flight through the rebuild (islands, qi, cloth, one wind, things that answer a touch), and how is it built?
+- [`scene/green-country.md`](scene/green-country.md): How are the forested mountains round the flight made and drawn?
+- [`scene/floating-islands.md`](scene/floating-islands.md): How are the floating islands made, and how do I place one so that it hangs in clear air?
+- [`scene/quality-levels.md`](scene/quality-levels.md): What do High, Medium and Low draw in the new scene, what do they cost, and what is only an estimate?
+- [`scene/nine-stops-plan.md`](scene/nine-stops-plan.md): What is each of the other nine stops, what lights it, what moves, and who builds which part?
+- [`scene/stage-asset-credits.md`](scene/stage-asset-credits.md): Who made the scans, fonts and models in the new scene, and what must be credited on the site?
+- [`decisions/2026-12-21-own-webgpu-renderer.md`](decisions/2026-12-21-own-webgpu-renderer.md): Why our own WebGPU renderer, and what lost?
+- [`scene/new-scene-interface.md`](scene/new-scene-interface.md): What does the page need from whatever draws the scene?
+- [`scene/new-renderer-prompt.md`](scene/new-renderer-prompt.md): What did the owner ask for?
+- [`scene/cloud-blender.md`](scene/cloud-blender.md): How do I work in a Blender on a rented box, never on this PC?
+
 ## The scene (`blender/xianxia-sect/`)
 
 - [The mountain flight](scene/flight.md) covers the gate light transport, reflections, moving shadows, cloud banks, browser checks and performance comparisons across eleven stops.

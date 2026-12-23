@@ -30,7 +30,6 @@ import {
   Raycaster,
   Scene,
   type ShaderMaterial,
-  Sphere,
   SphereGeometry,
   Vector2,
   Vector3,
@@ -38,53 +37,23 @@ import {
 } from "three";
 import { BVH_MS_PER_KTRI, bvhCostMs, bvhWanted, deferUpload, mayBuildBvh, mayPostBvh, updateBvhRate, uploadWaitedMs } from "@/lib/sect/background-work";
 import { setUploadPriority } from "@/lib/sect/gpu-queue";
-import { fovForAspect, samplePath, sampleCamera } from "@/lib/sect/camera-path";
+import { samplePath } from "@/lib/sect/camera-path";
 import { applyShow, parseFarParam, type FarFrame } from "@/lib/sect/far";
-import { framingAt, framingFrame, framingSide, framingTable } from "@/lib/sect/framing";
-import {
-  clampLook,
-  composeLook,
-  followPath,
-  isDragging,
-  isTurned,
-  isTurning,
-  lookCursor,
-  lookLimits,
-  pathPitch,
-  pressCancel,
-  pressDown,
-  pressMove,
-  pressUp,
-  radiansPerPixel,
-  releaseTurnKeys,
-  setTurnKey,
-  takeClick,
-  turnByKeys,
-  turnLevel,
-} from "@/lib/sect/free-look";
+import { framingFrame, framingTable } from "@/lib/sect/framing";
+import { isTurned, isTurning } from "@/lib/sect/free-look";
 import { packPuffs, PUFF_STRIDE, RESORT_DISTANCE2, sortFarToNear } from "@/lib/sect/clouds";
 import { lookFogConstants, puffDensityScale, SECT_LOOK, twilightAmount } from "@/lib/sect/look";
 import { FRAME_LOOK } from "@/lib/sect/looks";
 import { flattenPuff, hazeScaleAt, RANGE_LOOK } from "@/lib/sect/range-look";
 import { steamRise } from "@/lib/sect/steam";
-import { isLoreId, loreUnderPointer, type LoreHit, type LoreId } from "@/lib/sect/lore";
-import { turnKeyIntent } from "@/lib/sect/nav";
-import { boxHits, canStandIn, containedItemAt, onScreenDepth, pickWithBoxes, type BoxHit, type PickBox } from "@/lib/sect/pick";
-import {
-  AUTO_FRAME_BUDGET_MS,
-  capIsMoot,
-  climbCost,
-  climbRebuildsPipeline,
-  damp,
-  effectiveDpr,
-  FrameLadder,
-  type LadderStatus,
-  type Quality,
-} from "@/lib/sect/runtime";
+import type { LoreHit } from "@/lib/sect/lore";
+import { boxHits, canStandIn, containedItemAt, pickWithBoxes, type BoxHit, type PickBox } from "@/lib/sect/pick";
+import { AUTO_FRAME_BUDGET_MS, FrameLadder, type LadderStatus } from "@/lib/sect/frame-ladder";
+import { capIsMoot, climbCost, climbRebuildsPipeline, effectiveDpr, type Quality } from "@/lib/sect/quality";
+import { damp } from "@/lib/sect/runtime";
 import { luxBuilt, luxLive, LUX_OFF, parseLuxParam } from "@/lib/sect/lux";
 import { ATMOS, atmosFeatures, holdAt, holdFocusStep, nearestHold, planPipeline, type PipelineShape } from "@/lib/sect/post";
-import { easeInOut, nearestStop, uToFrame } from "@/lib/sect/scroll-map";
-import { glideAt, SCROLL_DAMP } from "@/lib/sect/snap";
+import { uToFrame } from "@/lib/sect/scroll-map";
 import type { CloudPuff, FlyerPath, SectMeta, Vec3 } from "@/lib/sect/types";
 import { fxTier } from "@/lib/sect/water";
 import { fallPickQuads, rayQuad } from "@/lib/sect/waterfall";
@@ -129,12 +98,14 @@ import { gpuQueue } from "./gpu-queue";
 import { primeFinishes } from "./finish-image";
 import { keepPrograms, materialsOf, primePrograms, programsReady } from "./program-prime";
 import { compileViews } from "./compile-views";
-import { cameraStill, framesToGo, glowKey, HOVER_BURST_MS, isMoving, recenterView, sceneView, wake, wakeForRecenter, wakeHover, type SectStore } from "./store";
+import { createDrawClock, drawStep, INPUT_EVENTS } from "./draw-rule";
+import { cameraPose, publishFlight, stepFlight } from "./flight-rig";
+import { createHotspotPointer, type HotspotPointer } from "./hotspot-pointer";
+import { attachLookInput } from "./look-input";
+import { glowTarget, type PickScene, type PickView } from "./picking";
+import { cameraStill, framesToGo, sceneView, wake, type SectStore } from "./store";
 import type { ChunkStreamer } from "./streaming";
 import { WaterfallFx } from "./waterfall-fx";
-
-/** Hotspot id of the moon over the summit (drawn by the engine, not a GLB node). */
-export const MOON_HOTSPOT = "moon";
 
 export interface SectCanvasProps {
   store: SectStore;
@@ -156,7 +127,7 @@ export interface SectCanvasProps {
   quality: Quality;
   /**
    * The tier's own quality: where the ladder climbs back to once frames have room again (none
-   * without it). Live light is left out once the ladder has given up on it (lib/sect/runtime.ts
+   * without it). Live light is left out once the ladder has given up on it (lib/sect/quality.ts
    * ladderCeiling); Post reads only the post, MSAA and bloom from it.
    */
   ceiling?: Quality;
@@ -199,117 +170,25 @@ const noop = () => {};
 
 // ---------------------------------------------------------------------------------------------
 
-/**
- * Portrait screens (phones): the image is shifted up by this share of the screen height, so each
- * stop's landmark sits in the upper half, above the panel that covers the bottom (an off-centre
- * view of the same camera: picking and labels follow it).
- */
-const PORTRAIT_SHIFT = 0.2;
-
-/** The development readout's one object (rewritten every frame, not reallocated). */
-let devScroll: { u: number; targetU: number; frame: number; speed: number; flight: "glide" | "flight" | null; glides: number; t: number } | null = null;
-
-/**
- * Development only: the camera's scroll state for checks in the browser, as window.__sectScroll
- * (u, targetU, frame, speed in units per second, the flight under way, snap glides started so far,
- * and performance.now() when it was written).
- */
-function devScrollReadout(store: SectStore): void {
-  devScroll ??= { u: 0, targetU: 0, frame: 0, speed: 0, flight: null, glides: 0, t: 0 };
-  devScroll.u = store.u;
-  devScroll.targetU = store.targetU;
-  devScroll.frame = store.frame;
-  devScroll.speed = store.speed;
-  devScroll.flight = store.flight ? (store.flight.v0 !== undefined ? "glide" : "flight") : null;
-  devScroll.glides = store.glides;
-  devScroll.t = performance.now();
-  (window as unknown as { __sectScroll?: typeof devScroll }).__sectScroll = devScroll;
-}
-
-function CameraRig({ store }: { store: SectStore }) {
+/** Puts the shared flight's camera (flight-rig.ts) on three's, and keeps the view for picking and labels. */
+function CameraRig({ store, view }: { store: SectStore; view: PickView }) {
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
   const offsetKey = useRef("");
   useFrame((_, delta) => {
-    const { map } = store;
-    let frame: number;
-    const fl = store.flight;
-    if (fl) {
-      // A programmatic jump: ease from where the camera was to the destination, then arrive. A snap
-      // glide, or a key's step begun while the camera moved (v0 set), carries on the speed the camera
-      // had when it began (lib/sect/snap.ts).
-      const t = fl.duration > 0 ? (performance.now() - fl.t0) / (fl.duration * 1000) : 1;
-      if (t >= 1 || store.reducedMotion) {
-        store.u = fl.toU;
-        store.speed = 0;
-        store.flight = null;
-        if (fl.onArrive) setTimeout(fl.onArrive, 0);
-      } else if (fl.v0 !== undefined) {
-        const g = glideAt({ fromU: fl.fromU, toU: fl.toU, v0: fl.v0, duration: fl.duration }, t * fl.duration);
-        store.u = g.u;
-        store.speed = g.v;
-      } else {
-        store.u = fl.fromU + (fl.toU - fl.fromU) * easeInOut(t, 1);
-        // The derivative of the ease (3t^2 - 2t^3).
-        store.speed = ((fl.toU - fl.fromU) * 6 * t * (1 - t)) / fl.duration;
-      }
-      frame = uToFrame(map, store.u);
-    } else if (store.reducedMotion) {
-      const stop = nearestStop(map, store.targetU);
-      store.u = stop.u;
-      store.speed = 0;
-      frame = stop.frame;
-    } else {
-      store.u = damp(store.u, store.targetU, SCROLL_DAMP, delta);
-      // The damping's own speed (u' = rate x (target - u)): smooth, unlike a difference of frames.
-      store.speed = SCROLL_DAMP * (store.targetU - store.u);
-      frame = uToFrame(map, store.u);
-    }
-    if (store.frameOverride !== null) frame = store.frameOverride;
-    store.frame = frame;
-    if (process.env.NODE_ENV !== "production") devScrollReadout(store);
-    // A few stops frame their subject (lib/sect/framing.ts): near the hold the camera takes the
-    // film's pose of a few frames earlier (it stands back along the path), easing in and out; on a
-    // portrait screen some stand further back (framingTable).
-    const table = framingTable(size.width, size.height);
-    const s = sampleCamera(store.camera.frames, framingFrame(store.camera.holds, frame, table));
-    camera.position.set(s.p[0], s.p[1], s.p[2]);
-    // And a step to the side at a stop the path passes off its centre line (the gate): along the
-    // path camera's own right axis, before any turn.
-    const side = framingSide(store.camera.holds, frame, table);
-    if (side !== 0) {
-      const [qx, qy, qz, qw] = s.q;
-      camera.position.x += (1 - 2 * (qy * qy + qz * qz)) * side;
-      camera.position.y += 2 * (qx * qy + qz * qw) * side;
-      camera.position.z += 2 * (qx * qz - qy * qw) * side;
-    }
-    // Free look turns the rendered camera on top of the path's orientation; a new path position
-    // (scroll, jump, voice) swings it back. The path sample stays the flight's own camera.
-    const look = store.look;
-    // A held left or right arrow turns the view (not while the 3D view is covered).
-    if (!store.paused && turnByKeys(look, delta)) wake(store, 250);
-    const at = { targetU: store.targetU, flight: store.flight ? store.flight.t0 : null, override: store.frameOverride };
-    if (followPath(look, at, performance.now() / 1000, store.reducedMotion)) wakeForRecenter(store);
-    // And turn the view a little to centre their subject, easing in over the frames before the
-    // hold and out after it; the free look turns on top of that.
-    const framed = composeLook(s.q, framingAt(store.camera.holds, frame, table));
-    // The tilt that keeps the view short of straight up or down depends on the view's own pitch.
-    look.limits = lookLimits(framed);
-    const c = clampLook(look, look.limits);
-    look.yaw = c.yaw;
-    look.pitch = c.pitch;
-    // Turned to the side or behind, a view that the path tilts up comes down to level (free-look.ts
-    // turnLevel): the visitor's own tilt goes on top of that.
-    const level = turnLevel(pathPitch(framed), look.yaw);
-    const q = composeLook(framed, level === 0 ? look : { yaw: look.yaw, pitch: look.pitch + level });
-    camera.quaternion.set(q[0], q[1], q[2], q[3]);
+    stepFlight(store, delta, performance.now());
+    publishFlight(store);
+    const pose = cameraPose(store, size);
+    view.pose = pose;
+    view.size = { width: size.width, height: size.height };
+    camera.position.set(pose.p[0], pose.p[1], pose.p[2]);
+    camera.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
     const cam = camera as PerspectiveCamera;
-    const fov = fovForAspect(s.fovY, store.camera.refAspect, size.width / Math.max(size.height, 1));
-    if (Math.abs(cam.fov - fov) > 1e-4) {
-      cam.fov = fov;
+    if (Math.abs(cam.fov - pose.fovY) > 1e-4) {
+      cam.fov = pose.fovY;
       cam.updateProjectionMatrix();
     }
-    const shift = size.height > size.width * 1.15 ? Math.round(size.height * PORTRAIT_SHIFT) : 0;
+    const shift = Math.round(pose.shiftY * size.height);
     const key = `${size.width}x${size.height}:${shift}`;
     if (key !== offsetKey.current) {
       offsetKey.current = key;
@@ -321,146 +200,14 @@ function CameraRig({ store }: { store: SectStore }) {
   return null;
 }
 
-/**
- * Free look input (lib/sect/free-look.ts). A press that moves less than a few pixels stays a click
- * (hotspot picking is untouched); past that it turns the view and the click the browser sends after
- * it is swallowed (Hotspots asks takeClick). A mouse drag turns and tilts; a finger only turns,
- * sideways: the canvas allows vertical pans (touch-action), so a vertical swipe still scrolls the
- * page and arrives here as pointercancel. A finger turns faster than a mouse (FREE_LOOK.touchGain).
- * The left and right arrow keys turn the view while held (up and down still fly between stops).
- * Escape swings the view back to the path the short way round. Neither works while something open
- * over the flight (an input, the map, a reader, the page view, fast travel) has the keys.
- */
+/** Free look's input on this canvas (look-input.ts). */
 function FreeLookInput({ store, onLookDrag }: { store: SectStore; onLookDrag?: () => void }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
-  useEffect(() => {
-    const el = gl.domElement;
-    const look = store.look;
-    const prevTouch = el.style.touchAction;
-    el.style.touchAction = "pan-y pinch-zoom";
-    // A drag stops the page's text from being selected; `locked` holds what to put back, so a drag
-    // that ends twice (or one that starts while another never ended) cannot leave it switched off.
-    let prevSelect = "";
-    let locked = false;
-    const endDrag = () => {
-      el.style.cursor = lookCursor(store.hovered !== null, false);
-      if (!locked) return;
-      document.body.style.userSelect = prevSelect;
-      locked = false;
-    };
-    // Drop the press without a pick: a drag ends, a press that never moved far enough just goes.
-    const drop = () => {
-      const was = isDragging(look);
-      look.press = null;
-      look.swallowClick = false;
-      if (was) endDrag();
-    };
-    const down = (e: PointerEvent) => {
-      if (store.paused || (e.pointerType === "mouse" && e.button !== 0)) return;
-      // A second finger (a pinch) or a new press replaces the press: end its drag first.
-      const was = isDragging(look);
-      pressDown(look, e.pointerId, e.clientX, e.clientY, e.pointerType === "touch");
-      if (was && !isDragging(look)) endDrag();
-    };
-    const move = (e: PointerEvent) => {
-      // The button came up somewhere the view did not hear it (over a panel before the drag
-      // started, or in another window): the press is over, and hovering must not turn the view.
-      if (e.pointerType !== "touch" && (e.buttons & 1) === 0 && look.press?.id === e.pointerId) {
-        drop();
-        return;
-      }
-      const k = radiansPerPixel((camera as PerspectiveCamera).fov, el.clientHeight);
-      const r = pressMove(look, e.pointerId, e.clientX, e.clientY, k);
-      if (!r) return;
-      if (r === "start") {
-        try {
-          el.setPointerCapture(e.pointerId);
-        } catch {
-          // The pointer is already gone; the drag ends with its pointerup or pointercancel.
-        }
-        el.style.cursor = lookCursor(false, true);
-        // A mouse drag must not select the text of the panels it passes over.
-        if (!locked) {
-          prevSelect = document.body.style.userSelect;
-          locked = true;
-        }
-        document.body.style.userSelect = "none";
-        window.getSelection()?.removeAllRanges();
-        onLookDrag?.();
-      }
-      wake(store, 250);
-    };
-    const up = (e: PointerEvent) => {
-      if (pressUp(look, e.pointerId)) endDrag();
-    };
-    const cancel = (e: PointerEvent) => {
-      const was = isDragging(look) && look.press?.id === e.pointerId;
-      pressCancel(look, e.pointerId);
-      if (was) endDrag();
-    };
-    // Capture lost without a pointerup (a context menu, the element going away), or the window lost
-    // focus mid-press: the press ends where it is.
-    const lost = (e: PointerEvent) => {
-      if (look.press?.id === e.pointerId) drop();
-    };
-    const blur = () => {
-      if (look.press) drop();
-      // A key held when the window lost focus never sends its keyup here.
-      releaseTurnKeys(look);
-    };
-    /**
-     * Something else has the keys: an input, a dialog, the map or the graphics popover, a reader,
-     * the page view (fallback.tsx marks its Escape handled), or fast travel's ink.
-     */
-    const keysTaken = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || store.paused) return true;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], #sect-quality')) return true;
-      return document.querySelector(".sect-map, .sect-travel, #sect-quality:not([hidden]), .sc-scrim, .sc-page") !== null;
-    };
-    const key = (e: KeyboardEvent) => {
-      const turn = turnKeyIntent(e);
-      if (turn !== null) {
-        if (keysTaken(e)) return;
-        e.preventDefault();
-        setTurnKey(look, turn, true);
-        wake(store, 250);
-        return;
-      }
-      // One Escape, one thing: whatever is open over the flight closes first and the view stays
-      // turned.
-      if (e.key !== "Escape" || isDragging(look) || keysTaken(e)) return;
-      recenterView(store);
-    };
-    // A key that comes up always lets go, wherever the focus went meanwhile.
-    const keyUp = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft" || e.key === "Left") setTurnKey(look, 1, false);
-      else if (e.key === "ArrowRight" || e.key === "Right") setTurnKey(look, -1, false);
-    };
-    el.addEventListener("pointerdown", down);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", cancel);
-    el.addEventListener("lostpointercapture", lost);
-    window.addEventListener("blur", blur);
-    window.addEventListener("keydown", key);
-    window.addEventListener("keyup", keyUp);
-    return () => {
-      el.removeEventListener("pointerdown", down);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", cancel);
-      el.removeEventListener("lostpointercapture", lost);
-      window.removeEventListener("blur", blur);
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("keyup", keyUp);
-      releaseTurnKeys(look);
-      el.style.touchAction = prevTouch;
-      drop();
-      if (locked) endDrag();
-    };
-  }, [gl, camera, store, onLookDrag]);
+  useEffect(
+    () => attachLookInput(gl.domElement, store, () => (camera as PerspectiveCamera).fov, onLookDrag),
+    [gl, camera, store, onLookDrag],
+  );
   return null;
 }
 
@@ -917,7 +664,7 @@ function World({
   /** The world is drawn through the postprocessing composer (not straight to the screen). */
   post: boolean;
   /**
-   * The quality ladder's stand-in step (lib/sect/runtime.ts Quality.standIns): only the area the
+   * The quality ladder's stand-in step (lib/sect/quality.ts Quality.standIns): only the area the
    * camera is in is drawn; the others stay loaded, and the backdrop's proxies show in their place.
    */
   standIns?: boolean;
@@ -1133,12 +880,6 @@ interface Pickable {
 }
 
 /**
- * A pointer this close (CSS px) to an item's centre picks it when the ray misses everything: a
- * 1 m artifact or a tea table 70 m away is a few pixels wide.
- */
-const NEAR_ITEM_PX = 26;
-
-/**
  * A hotspot mesh this small is raycast without a BVH while its BVH waits to be built (measured:
  * about 0.6 ms at 10k triangles, 1.5 ms at 20k); a larger one is picked by its box until then.
  * 20k covers every forge artifact and the forge's own centre piece (18k).
@@ -1150,15 +891,8 @@ const PLAIN_PICK_TRIS = 20_000;
  * through a BVH (a pick costs microseconds on a 150k-triangle gate). The BVHs are built in idle
  * time while the camera rests, never during a flight; until one exists the pick falls back (see
  * PLAIN_PICK_TRIS). A hit is dropped when solid scenery is nearer on the same ray (occluder BVHs
- * are built the same way, for meshes the ray passes). When the ray misses, an item whose centre is within NEAR_ITEM_PX of the pointer
- * (and not hidden behind scenery) is picked, so small far objects can be hit. Near the summit the
- * moon itself can be picked. Picks run at most every 50 ms while the pointer moves, and a few
- * times a second while flying.
- *
- * After each pick, the Jin Yong references (meta.lore, lib/sect/lore.ts) are tested by their boxes
- * alone (no meshes of their own): with a hotspot under the pointer, only a reference that hotspot
- * holds (its label names it); with none, the nearest unhidden reference box, which onLore reports
- * for its card. A reference is never clicked: a tap on one (touch) only shows its card.
+ * are built the same way, for meshes the ray passes). Everything else about the pointer (small far items,
+ * the moon, the references, labels, clicks) is shared with the new scene: hotspot-pointer.ts, picking.ts.
  */
 function Hotspots({
   store,
@@ -1169,32 +903,20 @@ function Hotspots({
   onHover,
   onSelect,
   onLore,
+  view,
 }: {
   store: SectStore;
   ctx: WorldContext;
   sets: LoadedSet[];
   meta: SectMeta;
+  view: PickView;
   moonFromFrame: number | null;
   onHover: SectCanvasProps["onHover"];
   onSelect: SectCanvasProps["onSelect"];
   onLore?: SectCanvasProps["onLore"];
 }) {
   const gl = useThree((s) => s.gl);
-  const camera = useThree((s) => s.camera);
-  const size = useThree((s) => s.size);
-  /** NDC (x, y), the window position (cx, cy, CSS px) and the kind ("mouse", "pen", "touch") of the pointer. */
-  const pointer = useRef({ x: 0, y: 0, cx: 0, cy: 0, kind: "mouse", inside: false, dirty: false, lastMove: 0 });
-  const pickRef = useRef<() => string | null>(() => null);
-  /** The reference the last pick found under the pointer (host: the hotspot that holds it). */
-  const loreRef = useRef<{ id: LoreId; host: string | null } | null>(null);
-  /** The reference whose hover card was last sent up, so the cursor can move the card between frames. */
-  const loreShown = useRef<{ id: LoreId; host: string | null } | null>(null);
-  const loreBoxes = useMemo(() => (meta.lore ?? []).filter((b) => isLoreId(b.id)), [meta]);
-  /** World point of the last hotspot hit (the label sits above it, not above the middle of a pair). */
-  const hitPoint = useMemo(() => new Vector3(), []);
   const ray = useMemo(() => new Raycaster(), []);
-  const ndc = useMemo(() => new Vector2(), []);
-  const moon = useMemo(() => (meta.moon ? new Sphere(new Vector3(...meta.moon.position), meta.moon.radius) : null), [meta]);
 
   const pickables = useMemo(() => {
     const out: Pickable[] = [];
@@ -1341,319 +1063,148 @@ function Hotspots({
     };
   }, [hotQueue, occ, store]);
 
-  // Streamed neighbours can rebuild the picker between taps.
-  const lastSplash = useRef<{ x: number; y: number; time: number } | null>(null);
-  useEffect(() => {
-    const el = gl.domElement;
-    const setFrom = (e: { clientX: number; clientY: number }) => {
-      const r = el.getBoundingClientRect();
-      const p = pointer.current;
-      p.x = ((e.clientX - r.left) / r.width) * 2 - 1;
-      p.y = -((e.clientY - r.top) / r.height) * 2 + 1;
-      p.cx = e.clientX;
-      p.cy = e.clientY;
-      p.inside = true;
-    };
-    /** The kind of pointer that pressed last: a touch or a pen taps references, a mouse hovers them. */
-    let pressedBy = "mouse";
-    const down = (e: PointerEvent) => {
-      pressedBy = e.pointerType || "mouse";
-      pointer.current.kind = pressedBy;
-    };
-    /** A hover card's move to the cursor waits for the next display frame (one React update at most per frame). */
-    let cardFrame = 0;
-    const followCard = () => {
-      cardFrame = 0;
-      const shown = loreShown.current;
-      const p = pointer.current;
-      if (shown && p.inside) onLore?.({ ...shown, at: [p.cx, p.cy] }, "hover");
-    };
-    const move = (e: PointerEvent) => {
-      setFrom(e);
-      pointer.current.kind = e.pointerType || "mouse";
-      pointer.current.dirty = true;
-      // The pointer only changes the pick and the card, which render at the idle rate; the card
-      // follows the cursor from here, not from the frame loop, so it keeps up at any frame rate.
-      wakeHover(store, 200);
-      if (loreShown.current && cardFrame === 0) cardFrame = requestAnimationFrame(followCard);
-    };
-    const leave = () => {
-      pointer.current.inside = false;
-      pointer.current.dirty = true;
-      wakeHover(store, 200);
-    };
-    const occluded = (dist: number): boolean => {
-      const o = ray.ray.origin;
-      for (const { set, list } of occ.perSet) {
-        if (!set.drawn) continue;
-        for (const m of list) {
-          const g = m.geometry;
-          if (!g.boundingSphere) g.computeBoundingSphere();
-          const s = g.boundingSphere!;
-          occ.sphere.copy(s.center).applyMatrix4(m.matrixWorld);
-          const rad = s.radius * m.matrixWorld.getMaxScaleOnAxis();
-          // Sphere on the ray segment before the hit?
-          const t = occ.tmp.copy(occ.sphere).sub(o).dot(ray.ray.direction);
-          if (t + rad < 0 || t - rad > dist) continue;
-          if (ray.ray.distanceSqToPoint(occ.sphere) > rad * rad) continue;
-          const bvh = (g as { boundsTree?: unknown }).boundsTree;
-          if (!bvh) {
-            occ.queue.add(m);
-            continue;
+  const scene = useMemo<PickScene>(() => {
+    const o = new Vector3();
+    const d = new Vector3();
+    const point = new Vector3();
+    const aim = (origin: Vec3, dir: Vec3) => ray.set(o.set(origin[0], origin[1], origin[2]), d.set(dir[0], dir[1], dir[2]));
+    return {
+      *boxes() {
+        for (const pk of pickables) if (pk.set.drawn) yield pk.box;
+      },
+      hidden(origin, dir, dist) {
+        aim(origin, dir);
+        for (const { set, list } of occ.perSet) {
+          if (!set.drawn) continue;
+          for (const m of list) {
+            const g = m.geometry;
+            if (!g.boundingSphere) g.computeBoundingSphere();
+            const s = g.boundingSphere!;
+            occ.sphere.copy(s.center).applyMatrix4(m.matrixWorld);
+            const rad = s.radius * m.matrixWorld.getMaxScaleOnAxis();
+            // Sphere on the ray segment before the hit?
+            const t = occ.tmp.copy(occ.sphere).sub(ray.ray.origin).dot(ray.ray.direction);
+            if (t + rad < 0 || t - rad > dist) continue;
+            if (ray.ray.distanceSqToPoint(occ.sphere) > rad * rad) continue;
+            const bvh = (g as { boundsTree?: unknown }).boundsTree;
+            if (!bvh) {
+              occ.queue.add(m);
+              continue;
+            }
+            ensureBvh(m);
+            ray.firstHitOnly = true;
+            const hits = ray.intersectObject(m, false);
+            ray.firstHitOnly = false;
+            if (hits.length > 0 && hits[0].distance < dist - 0.3) return true;
           }
-          ensureBvh(m);
-          ray.firstHitOnly = true;
-          const hits = ray.intersectObject(m, false);
+        }
+        return false;
+      },
+      hotspot(origin, dir, clicked) {
+        aim(origin, dir);
+        const active = new Map<string, Mesh[]>();
+        const boxes: PickBox[] = [];
+        for (const pk of pickables) {
+          if (!pk.set.drawn) continue;
+          const list = active.get(pk.id);
+          if (list) list.push(...pk.meshes);
+          else {
+            active.set(pk.id, [...pk.meshes]);
+            boxes.push(pk.box);
+          }
+        }
+        let best: { id: string; distance: number } | null = null;
+        // Until a mesh's BVH is built (idle time, at rest), a small mesh is raycast triangle by
+        // triangle and a large one can only be tested by its hotspot's box: of those boxes the one
+        // the ray leaves first (the innermost, like an artifact's inside the forge hall's, or the
+        // front one) is kept aside and wins only over exact hits beyond its far side
+        // (lib/sect/pick.ts pickWithBoxes). The boxes follow the pieces that move (idle.ts turns the forge's artifacts'
+        // and the cranes' boxes with them), so every hotspot stays clickable meanwhile. A box the
+        // camera is inside never stands in (it would cover the whole screen).
+        let boxOnly: BoxHit | null = null;
+        for (const hit of boxHits(origin, dir, boxes, 450)) {
+          if (best && hit.distance > best.distance) break;
+          const meshes = active.get(hit.id) ?? [];
+          // A pond tap distinguishes open water from raised lotus pads and
+          // shoreline. Before idle BVH work the small basin floor alone would
+          // win, a metre below the water. Only pay for this on a real click.
+          const precise = clicked && hit.id === "mirror-pond"
+            ? meshes
+            : meshes.filter((m) => hasBvh(m) || triangleCount(m.geometry) <= PLAIN_PICK_TRIS);
+          const banner = hit.id.startsWith("hackathon:");
+          ray.firstHitOnly = !banner;
+          const hits = banner ? bannerHits(hit.id, precise, ray, IDLE_TIME.value, IDLE_ON.value)
+            : ray.intersectObjects(precise, false);
           ray.firstHitOnly = false;
-          if (hits.length > 0 && hits[0].distance < dist - 0.3) return true;
-        }
-      }
-      return false;
-    };
-    const near = new Vector3();
-    const savedDir = new Vector3();
-    /** The item nearest the pointer on screen within NEAR_ITEM_PX, when nothing is in the way. */
-    const nearItem = (p: { x: number; y: number }): { id: string; distance: number } | null => {
-      let found: Pickable | null = null;
-      let bestD2 = NEAR_ITEM_PX * NEAR_ITEM_PX;
-      for (const pk of pickables) {
-        if (!pk.set.drawn || !pk.id.includes(":")) continue;
-        near.set(pk.box.center[0], pk.box.center[1], pk.box.center[2]).project(camera);
-        if (near.z > 1 || near.z < -1) continue;
-        const dx = ((near.x - p.x) * size.width) / 2;
-        const dy = ((near.y - p.y) * size.height) / 2;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          found = pk;
-        }
-      }
-      if (!found) return null;
-      const c = found.box.center;
-      near.set(c[0], c[1], c[2]);
-      const o = ray.ray.origin;
-      const dist = near.distanceTo(o);
-      // Aim at the item's centre for the occlusion test, then put the ray back.
-      savedDir.copy(ray.ray.direction);
-      ray.ray.direction.copy(near).sub(o).normalize();
-      const half = Math.max(found.box.size[0], found.box.size[1], found.box.size[2]) / 2;
-      const hidden = occluded(Math.max(dist - half, 0));
-      ray.ray.direction.copy(savedDir);
-      if (hidden) return null;
-      hitPoint.copy(near);
-      return { id: found.id, distance: dist };
-    };
-    /** How far along the ray the last pick's hotspot was hit (the references it holds lie there). */
-    let hotDistance = Infinity;
-    const pickHotspot = (clicked = false): string | null => {
-      const p = pointer.current;
-      hotDistance = Infinity;
-      // Nothing is under the pointer while a drag turns the view (no label sweeping across).
-      if (!p.inside || store.paused || isDragging(store.look)) return null;
-      ndc.set(p.x, p.y);
-      ray.setFromCamera(ndc, camera);
-      const o = ray.ray.origin;
-      const d = ray.ray.direction;
-      const active = new Map<string, Mesh[]>();
-      const boxes: PickBox[] = [];
-      for (const pk of pickables) {
-        if (!pk.set.drawn) continue;
-        const list = active.get(pk.id);
-        if (list) list.push(...pk.meshes);
-        else {
-          active.set(pk.id, [...pk.meshes]);
-          boxes.push(pk.box);
-        }
-      }
-      let best: { id: string; distance: number } | null = null;
-      // Until a mesh's BVH is built (idle time, at rest), a small mesh is raycast triangle by
-      // triangle and a large one can only be tested by its hotspot's box: of those boxes the one
-      // the ray leaves first (the innermost, like an artifact's inside the forge hall's, or the
-      // front one) is kept aside and wins only over exact hits beyond its far side
-      // (lib/sect/pick.ts pickWithBoxes). The boxes follow the pieces that move (idle.ts turns the forge's artifacts'
-      // and the cranes' boxes with them), so every hotspot stays clickable meanwhile. A box the
-      // camera is inside never stands in (it would cover the whole screen).
-      let boxOnly: BoxHit | null = null;
-      for (const hit of boxHits([o.x, o.y, o.z], [d.x, d.y, d.z], boxes, 450)) {
-        if (best && hit.distance > best.distance) break;
-        const meshes = active.get(hit.id) ?? [];
-        // A pond tap distinguishes open water from raised lotus pads and
-        // shoreline. Before idle BVH work the small basin floor alone would
-        // win, a metre below the water. Only pay for this on a real click.
-        const precise = clicked && hit.id === "mirror-pond"
-          ? meshes
-          : meshes.filter((m) => hasBvh(m) || triangleCount(m.geometry) <= PLAIN_PICK_TRIS);
-        const banner = hit.id.startsWith("hackathon:");
-        ray.firstHitOnly = !banner;
-        const hits = banner ? bannerHits(hit.id,precise,ray,IDLE_TIME.value,IDLE_ON.value)
-          : ray.intersectObjects(precise, false);
-        ray.firstHitOnly = false;
-        if (hits.length > 0) {
-          if (!best || hits[0].distance < best.distance) {
-            best = { id: hit.id, distance: hits[0].distance };
-            hitPoint.copy(hits[0].point);
+          if (hits.length > 0) {
+            if (!best || hits[0].distance < best.distance) {
+              best = { id: hit.id, distance: hits[0].distance };
+              point.copy(hits[0].point);
+            }
+          } else if (precise.length < meshes.length && canStandIn(hit) && (!boxOnly || hit.exit < boxOnly.exit)) {
+            boxOnly = hit;
           }
-        } else if (precise.length < meshes.length && canStandIn(hit) && (!boxOnly || hit.exit < boxOnly.exit)) {
-          boxOnly = hit;
         }
-      }
-      // Falling water picks the item it is part of (lib/sect/waterfall.ts fallPickQuads): the merged
-      // water mesh has no object names to tag.
-      for (const fp of fallPicks) {
-        if (!active.has(fp.id)) continue;
-        const t = rayQuad([o.x, o.y, o.z], [d.x, d.y, d.z], fp.corners);
-        if (t !== null && t <= 450 && (!best || t < best.distance)) {
-          best = { id: fp.id, distance: t };
-          ray.ray.at(t, hitPoint);
+        // Falling water picks the item it is part of (lib/sect/waterfall.ts fallPickQuads): the merged
+        // water mesh has no object names to tag.
+        for (const fp of fallPicks) {
+          if (!active.has(fp.id)) continue;
+          const t = rayQuad(origin, dir, fp.corners);
+          if (t !== null && t <= 450 && (!best || t < best.distance)) {
+            best = { id: fp.id, distance: t };
+            ray.ray.at(t, point);
+          }
         }
-      }
-      const picked = pickWithBoxes(best, boxOnly);
-      if (picked && picked === boxOnly) {
-        best = { id: boxOnly.id, distance: boxOnly.distance };
-        ray.ray.at(boxOnly.distance, hitPoint);
-      }
-      // A hit on a landmark's wall near an item that sits inside it (a lit library floor) is that item.
-      if (best && !best.id.includes(":")) {
-        const lm = boxes.find((b) => b.id === best!.id);
-        const inner = lm ? containedItemAt([hitPoint.x, hitPoint.y, hitPoint.z], lm, boxes) : null;
-        if (inner) best = { id: inner, distance: best.distance };
-      }
-      if (best && occluded(best.distance)) best = null;
-      if (!best) best = nearItem(p);
-      if (!best && moon && moonFromFrame !== null && store.frame >= moonFromFrame && ray.ray.intersectsSphere(moon)) {
-        hitPoint.copy(moon.center);
-        return MOON_HOTSPOT;
-      }
-      hotDistance = best ? best.distance : Infinity;
-      return best ? best.id : null;
+        const picked = pickWithBoxes(best, boxOnly);
+        if (picked && picked === boxOnly) {
+          best = { id: boxOnly.id, distance: boxOnly.distance };
+          ray.ray.at(boxOnly.distance, point);
+        }
+        if (!best) return null;
+        const at: Vec3 = [point.x, point.y, point.z];
+        // A hit on a landmark's wall near an item that sits inside it (a lit library floor) is that item.
+        if (!best.id.includes(":")) {
+          const lm = boxes.find((b) => b.id === best!.id);
+          const inner = lm ? containedItemAt(at, lm, boxes) : null;
+          if (inner) best = { id: inner, distance: best.distance };
+        }
+        return { ...best, point: at };
+      },
     };
-    /**
-     * The Jin Yong reference under the pointer after the hotspot pick `id` (the ray as that pick left
-     * it): with a hotspot, a reference box it holds that the ray enters by its hit; with none, the
-     * nearest reference box in reach that no scenery hides.
-     */
-    const pickLore = (id: string | null): { id: LoreId; host: string | null } | null => {
-      const p = pointer.current;
-      if (loreBoxes.length === 0 || !p.inside || store.paused || isDragging(store.look)) return null;
-      const o = ray.ray.origin;
-      const d = ray.ray.direction;
-      return loreUnderPointer([o.x, o.y, o.z], [d.x, d.y, d.z], loreBoxes, id ? { id, distance: hotDistance } : null, occluded);
-    };
-    const pick = (clicked = false): string | null => {
-      const id = pickHotspot(clicked);
-      loreRef.current = pickLore(id);
-      return id;
-    };
-    const click = (e: MouseEvent) => {
-      // The click that ends a drag (free look) is not a pick.
-      const prior = lastSplash.current;
-      lastSplash.current = null;
-      if (takeClick(store.look)) return;
-      setFrom(e);
-      const id = pick(true);
-      // An exact surface hit was opening the reader over its own wave.
-      // A second tap in place opens Still Pond, as do the bank, pads,
-      // keyboard, map and the single-tap reduced-motion path.
-      const again = e.detail >= 2 || (prior && e.timeStamp - prior.time < 650 &&
-        Math.hypot(prior.x - e.clientX, prior.y - e.clientY) < 28);
-      if (id === "mirror-pond" && !again && !store.reducedMotion && tapPond(sets, hitPoint)) {
-        lastSplash.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
-        wake(store, 3400);
-        return;
-      }
-      if (id) onSelect(id);
-      else if (pressedBy !== "mouse" && onLore) {
-        // A tap names the reference under it (its card shows for a few seconds); a tap on nothing
-        // hides the card. Neither opens or flies anywhere.
-        const l = loreRef.current;
-        onLore(l && !l.host ? { ...l, at: [e.clientX, e.clientY] } : null, "tap");
-      }
-    };
-    el.addEventListener("pointerdown", down);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerleave", leave);
-    el.addEventListener("click", click);
-    pickRef.current = pick;
-    return () => {
-      el.removeEventListener("pointerdown", down);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerleave", leave);
-      el.removeEventListener("click", click);
-      if (cardFrame) cancelAnimationFrame(cardFrame);
-    };
-  }, [gl, camera, size, pickables, fallPicks, ray, ndc, onSelect, onLore, loreBoxes, occ, store, hitPoint, moon, moonFromFrame, sets]);
+  }, [pickables, fallPicks, occ, ray]);
 
-  const lastPick = useRef(0);
-  const corner = useMemo(() => new Vector3(), []);
-  /**
-   * Label anchor: above the object under the pointer. Horizontally at the hit point (a pair of
-   * lions shares one hotspot box); vertically at the top of the hotspot's box, or a little above
-   * the hit point when that box top is far away. Null when the hit point is behind the camera (the
-   * view turned away from a hovered object: projected, it would show mirrored on screen).
-   */
-  const labelAnchor = useCallback(
-    (id: string): [number, number] | null => {
-      let minY = Infinity;
-      if (id === MOON_HOTSPOT && moon) {
-        corner.copy(moon.center).addScaledVector(camera.up, moon.radius).project(camera);
-        if (corner.z <= 1) minY = (-corner.y * 0.5 + 0.5) * size.height;
-      } else {
-        const h = ctx.hotspotMap.get(id);
-        if (!h) return null;
-        for (let k = 0; k < 8; k++) {
-          corner.set(
-            h.center[0] + (k & 1 ? 0.5 : -0.5) * h.size[0],
-            h.center[1] + (k & 2 ? 0.5 : -0.5) * h.size[1],
-            h.center[2] + (k & 4 ? 0.5 : -0.5) * h.size[2],
-          );
-          corner.project(camera);
-          if (corner.z > 1) continue;
-          minY = Math.min(minY, (-corner.y * 0.5 + 0.5) * size.height);
-        }
-      }
-      corner.copy(hitPoint).project(camera);
-      if (!onScreenDepth(corner.z)) return null;
-      const hx = (corner.x * 0.5 + 0.5) * size.width;
-      const hy = (-corner.y * 0.5 + 0.5) * size.height;
-      const top = Number.isFinite(minY) ? Math.max(minY - 10, hy - 140) : hy - 40;
-      const x = Math.min(Math.max(hx, 90), size.width - 90);
-      const y = Math.min(Math.max(top, 40), size.height - 20);
-      return [x, y];
-    },
-    [ctx, camera, corner, size, hitPoint, moon],
-  );
+  // The pointer keeps its state (a first tap on the pond, the label's place) while streamed areas come
+  // and go, so what they change is read through here.
+  const live = useRef({ scene, sets, moonFromFrame, onHover, onSelect, onLore });
+  live.current = { scene, sets, moonFromFrame, onHover, onSelect, onLore };
+  const pointer = useRef<HotspotPointer | null>(null);
+  useEffect(() => {
+    const p = createHotspotPointer({
+      el: gl.domElement,
+      store,
+      lore: meta.lore ?? [],
+      moon: () => meta.moon,
+      scene: () => live.current.scene,
+      view: () => view,
+      box: (id) => ctx.hotspotMap.get(id),
+      moonFromFrame: () => live.current.moonFromFrame,
+      tap: (id, at) => id === "mirror-pond" && tapPond(live.current.sets, new Vector3(...at)),
+      onHover: (id, at) => live.current.onHover(id, at),
+      onSelect: (id) => live.current.onSelect(id),
+      onLore: (hit, how) => live.current.onLore?.(hit, how),
+    });
+    pointer.current = p;
+    return () => {
+      pointer.current = null;
+      p.dispose();
+    };
+  }, [gl, store, meta, view, ctx]);
 
   useFrame((state, delta) => {
-    const p = pointer.current;
     const now = state.clock.elapsedTime;
-    const throttled = now - lastPick.current < 0.05;
-    if ((p.dirty && !throttled) || (p.inside && now - lastPick.current > 0.25)) {
-      p.dirty = false;
-      lastPick.current = now;
-      const id = pickRef.current();
-      if (id !== store.hovered) {
-        store.hovered = id;
-        gl.domElement.style.cursor = lookCursor(id !== null, isDragging(store.look));
-      }
-      onHover(id, id ? labelAnchor(id) : null);
-      // The reference under the pointer, if any (no glow, no cursor change: the card is the only sign).
-      // A finger never hovers: its card comes from the tap alone (the pointer a lifted finger leaves
-      // behind would bring a dismissed card back); a reference a hotspot holds rides on its label.
-      const l = loreRef.current;
-      const own = l && (l.host !== null || p.kind !== "touch") ? l : null;
-      loreShown.current = own;
-      onLore?.(own ? { ...own, at: [p.cx, p.cy] } : null, "hover");
-    } else if (store.hovered && !p.dirty) {
-      // Keep the label on the object while the camera moves (hidden while it is behind the camera).
-      onHover(store.hovered, labelAnchor(store.hovered));
-    }
+    pointer.current?.frame(now);
     for (const h of ctx.hotspotMap.values()) {
-      const active = store.hovered === h.id || store.focused === h.id || store.selected === h.id;
-      // Gold Fresnel covers almost the whole reflection at this camera
-      // angle. Keep the label and a small cue while a pointer is over
-      // open water. Keyboard focus retains its full contrast.
-      const amount = h.id === "mirror-pond" && store.focused !== h.id && store.selected !== h.id ? 0.033 : 1;
-      const target = active ? amount * (store.reducedMotion ? 0.85 : 0.75 + 0.25 * Math.sin(now * 3.2)) : 0;
+      const target = glowTarget(store, h.id, now);
       if (target === 0 && h.uniform.value === 0) continue;
       h.uniform.value = damp(h.uniform.value, target, 10, delta);
     }
@@ -2091,14 +1642,6 @@ export interface FrameStats {
   ladder?: () => LadderStatus;
 }
 
-/** Idle renders per second at rest, and after IDLE_DIM_MS with no input at all (someone reading, or away). */
-const IDLE_FPS = 30;
-const IDLE_DIM_FPS = 20;
-const IDLE_DIM_MS = 20000;
-/** Before the opening view is up the veil covers the canvas: idle frames only keep it alive. */
-const IDLE_VEILED_FPS = 10;
-const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
-
 /**
  * GPU time of a frame through EXT_disjoint_timer_query_webgl2 (Chrome; not Safari), read a few
  * frames later. A handful of queries in flight at most; a disjoint (the GPU was preempted, or its
@@ -2170,7 +1713,7 @@ function createGpuTimer(ctx: WebGLRenderingContext | WebGL2RenderingContext): Gp
  * The frame loop is switched through the store's set(), not setFrameloop(): that one also resets
  * the clock, which would make every animated shader jump.
  *
- * The quality ladder (lib/sect/runtime.ts FrameLadder): this loop shows it the screen's own frame
+ * The quality ladder (lib/sect/frame-ladder.ts FrameLadder): this loop shows it the screen's own frame
  * interval (display frames after one where nothing rendered), the intervals and GPU times of moving
  * frames (not the ones that upload a texture or compile a program, nor any for LADDER.settleMs after
  * a set becomes ready or first draws, or the canvas resizes), and asks it for a step down
@@ -2195,9 +1738,9 @@ function Driver({
   adaptive: boolean;
   budgetMs: number;
   maxFps: number;
-  /** climbCost of the next step up, or null at the ladder's ceiling (lib/sect/runtime.ts ladderCeiling). */
+  /** climbCost of the next step up, or null at the ladder's ceiling (lib/sect/quality.ts ladderCeiling). */
   climbScale: number | null;
-  /** The next step up rebuilds the postprocessing pipeline (lib/sect/runtime.ts climbRebuildsPipeline). */
+  /** The next step up rebuilds the postprocessing pipeline (lib/sect/quality.ts climbRebuildsPipeline). */
   climbAtRest?: boolean;
   onDegrade: (cadenceMs: number | null) => void;
   onClimb: () => void;
@@ -2259,12 +1802,9 @@ function Driver({
     let raf = 0;
     let lastTick = 0;
     let lastRenders = -1;
-    let lastIdle = 0;
-    let lastCapped = 0;
-    let lastInput = performance.now();
-    let lastGlow = glowKey(store);
+    const clock = createDrawClock(store, performance.now());
     const onInput = () => {
-      lastInput = performance.now();
+      clock.lastInput = performance.now();
     };
     for (const e of INPUT_EVENTS) window.addEventListener(e, onInput, { passive: true, capture: true });
     /** Render now, in this display frame. */
@@ -2288,21 +1828,10 @@ function Driver({
     const tick = (now: number) => {
       const { maxFps } = live.current;
       if (!live.current.veiled) opened.current = true;
-      const veiled = !opened.current;
-      // A hotspot gaining or losing the glow renders at the full rate for a moment, so its fade is smooth.
-      const key = glowKey(store);
-      if (key !== lastGlow) {
-        lastGlow = key;
-        wake(store, HOVER_BURST_MS);
-      }
-      // The pulse (a ~0.5 Hz glow) and the pointer's pick and card need frames, not every display
-      // frame: they render at the idle rate below.
-      const pulse = !store.reducedMotion && !store.modal && (store.hovered !== null || store.focused !== null || store.selected !== null);
-      const pointerAwake = now < store.hoverWakeUntil;
-      const continuous = !store.paused && (isMoving(store) || now < store.wakeUntil);
       const capped = maxFps > 0 && !capIsMoot(maxFps, ladder.cadenceMs());
+      const step = drawStep(clock, store, now, { maxFps: capped ? maxFps : 0, veiled: !opened.current });
       const mode = get().frameloop;
-      if (continuous && !capped) {
+      if (step === "full") {
         if (mode !== "always") {
           set({ frameloop: "always" });
           // This display frame too (R3F's own loop starts with the next one).
@@ -2312,24 +1841,7 @@ function Driver({
         return;
       }
       if (mode === "always") set({ frameloop: "demand" });
-      if (store.paused) return;
-      if (continuous) {
-        if (now - lastCapped >= 1000 / maxFps - 2) {
-          lastCapped = now;
-          render(now, true);
-        }
-        return;
-      }
-      // Under a reader nothing needs to move.
-      if (store.modal && !pointerAwake) return;
-      // Pulse and pointer frames never go below the normal idle rate (reduced motion, a veil or the
-      // dimmed rate would make the pick and the card lag); they are never counted as moving frames.
-      const baseFps = store.reducedMotion ? 2 : veiled ? IDLE_VEILED_FPS : now - lastInput > IDLE_DIM_MS ? IDLE_DIM_FPS : IDLE_FPS;
-      const idleFps = pulse || pointerAwake ? Math.max(baseFps, IDLE_FPS) : baseFps;
-      if (now - lastIdle >= 1000 / Math.min(idleFps, capped ? maxFps : idleFps) - 2) {
-        lastIdle = now;
-        render(now, false);
-      }
+      if (step) render(now, step === "capped");
     };
     raf = requestAnimationFrame(loop);
     return () => {
@@ -2744,6 +2256,8 @@ function SectCanvas(props: SectCanvasProps) {
     return s;
   }, []);
   const stats = useMemo<FrameStats>(() => ({ renders: 0, rafs: 0 }), []);
+  /** The view as last drawn: the camera rig writes it, the pointer reads it. */
+  const view = useMemo<PickView>(() => ({ pose: { p: [0, 0, 0], q: [0, 0, 0, 1], fovY: 35, shiftY: 0 }, size: { width: 1, height: 1 } }), []);
   const grassDebug = useMemo(() => createGrassDebug(), []);
   const fog = useMemo(() => lookFogConstants(meta), [meta]);
   // Without the post pass there is no scene depth, so puffs cannot fade where they meet rock; the
@@ -2819,7 +2333,7 @@ function SectCanvas(props: SectCanvasProps) {
         sets={sets}
         veiled={!(globalReady && openingReady)}
       />
-      <CameraRig store={store} />
+      <CameraRig store={store} view={view} />
       <FreeLookInput store={store} onLookDrag={onLookDrag} />
       <Atmosphere meta={meta} ctx={ctx} store={store} />
       {global && <Karst detail={ctx.detail} sun={ctx.sunDir} backdrop={global} />}
@@ -2855,6 +2369,7 @@ function SectCanvas(props: SectCanvasProps) {
         ctx={ctx}
         sets={sets}
         meta={meta}
+        view={view}
         moonFromFrame={moonFromFrame}
         onHover={onHover}
         onSelect={onSelect}

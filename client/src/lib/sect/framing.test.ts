@@ -503,7 +503,7 @@ describe("the stops' framing on the baked path", () => {
 
   it("on a phone, stands further back: the whole slip and the whole pavilion side by side between the labels and the panel", () => {
     // A 390 x 844 phone sees 36 degrees across (camera-path.ts fovForAspect), the picture shifted up
-    // a fifth of the screen (scene.tsx PORTRAIT_SHIFT), between the stop's label and look hint (down to
+    // a fifth of the screen (flight-rig.ts PORTRAIT_SHIFT), between the stop's label and look hint (down to
     // 156 px) and the panel (from 632 px), and turned at rest (opening.ts PORTRAIT_TURN_DEG).
     const [w, h] = [390, 844];
     const px = (x: Vec3, table: Table): [number, number] => {

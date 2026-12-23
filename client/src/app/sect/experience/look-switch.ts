@@ -10,7 +10,7 @@
  *
  * A forced look or the clock's: its overrides go into the tables the page reads (SECT_LOOK,
  * LIVE_LOOK, LUX, ATMOS, RANGE_LOOK, FRAME_LOOK) when this module loads. Shaders take those
- * numbers when they are built, so this module must load before any of them: sect-experience.tsx
+ * numbers when they are built, so this module must load before any of them: old-scene.tsx
  * imports it first of all. It is picked once, at load.
  *
  * The journey writes nothing into the tables: look-now.ts blends its own copies at each camera

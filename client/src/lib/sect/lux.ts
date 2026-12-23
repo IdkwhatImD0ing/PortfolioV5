@@ -15,7 +15,7 @@
  * - Finish (finish): the lens and the print. A filmic shoulder, a little halation round the
  *   brightest light, and a fine grain that only changes when a frame is drawn anyway.
  */
-import type { Quality } from "./runtime";
+import type { Quality } from "./quality";
 import type { Vec3 } from "./types";
 
 /** Which lux passes a pipeline is built with (the tier's own top) and which run now (the ladder). */

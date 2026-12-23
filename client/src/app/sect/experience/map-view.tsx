@@ -424,6 +424,9 @@ export default function MapView({
   // On a phone the plate docks and carries the Travel button; elsewhere it names the seal beside it
   // (the wide layout's card has the rest).
   const docked = phone;
+  // A finger's first tap names a place and its second travels, but nobody knows that: on a tablet the plate beside the
+  // seal carries the button too.
+  const withGo = docked || (layout === "medium" && shown?.how === "tap");
   const sealName = (id: AreaId) => {
     const s = info.get(id)!;
     const cur = id === active;
@@ -621,17 +624,17 @@ export default function MapView({
         )}
 
         {/* The plate of the seal under the pointer or the focus (named for sight; the seal names
-            itself to screen readers). On a phone it docks under the map and holds the Travel button. */}
+            itself to screen readers). On a phone it docks under the map. Where a finger chose the seal it holds the Travel button. */}
         {shownStop && (
           <div
             ref={plateRef}
-            className={`sect-map-plate sect-panel sect-plate rounded-[3px] ${docked ? "sect-map-dock pointer-events-auto" : "pointer-events-none"}`}
+            className={`sect-map-plate sect-panel sect-plate rounded-[3px] ${docked ? "sect-map-dock" : withGo ? "sect-map-plate-go" : ""} ${withGo ? "pointer-events-auto" : "pointer-events-none"}`}
             style={{
               ...(plateAt && unrolled ? { left: plateAt.left, top: plateAt.top } : { left: 0, top: 0, visibility: "hidden" }),
               // Docked, it is measured at the width it will have.
               width: docked && fit ? fit.w : undefined,
             }}
-            aria-hidden={docked ? undefined : true}
+            aria-hidden={withGo ? undefined : true}
           >
             {docked && <Emblem id={shownStop.id as AreaId} className="sect-map-dock-emblem" />}
             <div className="min-w-0 flex-1">
@@ -645,7 +648,7 @@ export default function MapView({
                 {shownHere && <span className="ml-2 text-[var(--sect-gold)]">· {atHold ? "You are here" : "You are near"}</span>}
               </p>
             </div>
-            {docked && (
+            {withGo && (
               <button
                 type="button"
                 onClick={() => travel(shownStop.id as AreaId, sealRefs.current[shownIndex])}

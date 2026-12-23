@@ -12,7 +12,7 @@
  * - Bloom: glows (windows, lanterns, holy fire, runes, formation beams) spread into the air
  *   around them as light does, instead of stopping at their edge as flat colour.
  */
-import type { Quality } from "./runtime";
+import type { Quality } from "./quality";
 import type { Vec3 } from "./types";
 
 /** What the post pass adds at a quality (the tier's own top, and where the ladder has it now). */
