@@ -206,7 +206,7 @@ export const ARCH_FLOW = [
   {
     k: "01",
     title: "Built in code",
-    body: "Python in Blender 5.2 builds the halls, bridges and relics, with its own scripts for each stop. More scripts carve the mountains and grow every tree. About 51,000 lines, renderer included.",
+    body: "Python in Blender 5.2 builds the halls, bridges and relics, with its own scripts for each stop. More scripts carve the mountains and grow every tree. About 68,000 lines, renderer included.",
   },
   {
     k: "02",

@@ -509,7 +509,7 @@ agent, plus the stack and a code sample.
 
 **Architecture overview you can explain:**
 - **Frontend**: Next.js 15 + React 19, hosted on Vercel
-- **The sect**: a 3D scene built with code: Python in Blender for the buildings, more scripts for the mountains and trees (about 51,000 lines with the renderer). Each stop's bounced light is baked under the sky of its own hour by a path tracer on a rented GPU. A WebGPU renderer made for this site draws it in the browser, with live sun, shadows, clouds, water, fire, banners and birds. Browsers without WebGPU get an older three.js version
+- **The sect**: a 3D scene built with code: Python in Blender for the buildings, more scripts for the mountains and trees (about 68,000 lines with the renderer). Each stop's bounced light is baked under the sky of its own hour by a path tracer on a rented GPU. A WebGPU renderer made for this site draws it in the browser, with live sun, shadows, clouds, water, fire, banners and birds. Browsers without WebGPU get an older three.js version
 - **Music**: every stop has its own track made with Suno, all on the same five notes so they crossfade as the visitor flies. It ducks when the guide speaks
 - **Voice**: Retell AI runs the voice call over WebSocket, with Deepgram hearing the visitor and an ElevenLabs voice answering
 - **Page moves**: when the agent calls a tool like display_project, the server sends the move to the browser over Pusher, and the page fast-travels there by ink
