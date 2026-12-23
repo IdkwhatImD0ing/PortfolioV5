@@ -34,7 +34,14 @@ export interface Mover {
   clock?: "wheel";
   /** Done in this order: the first is nearest to the thing itself. */
   moves: Move[];
+  /** Hangs from `at` on something `long` metres long, and the wind takes it (scene/sway.ts). */
+  hang?: { at: Vec3; long: number };
 }
+/** The gate's paper lanterns, by the hooks they hang on: four over the great arch, two at its sides, four in the small arches; two in the court's far gate. */
+const LANTERNS: [x: number, y: number, z: number, long: number][] = [
+  [-6.55, 60.48, 14.75, 2.7], [-2.35, 60.42, 14.75, 2.7], [2.35, 60.42, 14.75, 2.7], [6.55, 60.48, 14.75, 2.7], [-10.75, 55.32, 14.2, 2.7], [10.81, 55.29, 14.28, 2.7],
+  [-9.19, 51.24, 11.97, 3.7], [9.27, 51.22, 12.02, 3.7], [-13.26, 48.13, 11.92, 3.7], [13.32, 48.08, 12.06, 3.7], [-1.85, 43.85, -38.5, 2.2], [1.95, 43.81, -38.5, 2.2],
+];
 
 /** Frames of the path at which birds on the wing that are built as movers are in sight: the abode's two. */
 export const WINGS: [from: number, to: number] = [1190, 1560];
@@ -131,6 +138,7 @@ export const MOVERS: Mover[] = [
   // Only the page hangs things on what follows, by name (scene/joins.ts), so new rows a pack is built with go above this line.
   // The log that strikes the mission hall's bell: it hangs still until somebody rings (scene/kicks.ts).
   { name: "mission-log", moves: [] },
+  ...LANTERNS.map(([x, y, z, long], i): Mover => ({ name: `gate-lantern-${i}`, moves: [], hang: { at: [x, y, z], long } })),
 ];
 
 export const moverId = (name: string) => {

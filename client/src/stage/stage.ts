@@ -22,6 +22,7 @@ import { Temporal } from "./passes/temporal";
 import { Loader } from "./pack/loader";
 import { GBUFFER, MATERIAL_BYTES, SHADOW } from "./wgsl/surface";
 import { FORMATION_DOME, kickOf, lampKick, onDome, onRow } from "./scene/kicks";
+import { swayOf } from "./scene/sway";
 import { fillMovers, MAX_MOVERS, MOVERS, rideAlong } from "./scene/movers";
 import type { AnswerName } from "./scene/answers";
 import { SentLanterns } from "./scene/sent";
@@ -589,7 +590,7 @@ export class Stage {
     this.windBefore = wind;
     const passed = seconds - (this.secondsBefore ?? seconds);
     if (MOVERS.length) {
-      fillMovers(this.moverRows, seconds, this.secondsBefore ?? seconds, MOVERS, [wheel, this.wheelBefore ?? wheel], hands && handsBefore ? (m, when) => kickOf(m, when ? handsBefore : hands) : undefined);
+      fillMovers(this.moverRows, seconds, this.secondsBefore ?? seconds, MOVERS, [wheel, this.wheelBefore ?? wheel], (m, when) => swayOf(m, when ? (this.secondsBefore ?? seconds) : seconds, wind) ?? (hands && handsBefore ? kickOf(m, when ? handsBefore : hands) : null));
       gpu.queue.writeBuffer(geometry.movers, 0, this.moverRows);
     }
     this.secondsBefore = seconds;

@@ -77,6 +77,8 @@ const NEAR = { "isle-blue isle-peach": 4.5 };
 const DRAWN = /^isle-(pagoda|hall|house|pavilion)$/;
 /** The packs of scripts/stage/green.mjs that hold trees. */
 const WOODS = /^plants-(green|cling)$/;
+/** Packs with something in them that joins a mover or shivers by its name when it comes up (src/stage/scene/joins.ts): these keep their names. */
+const NAMED = /^(mission-site|arena-sword|gate-(monuments|paifang|court))$/;
 /** A level that has lost more than this part of what one sees from one side has holes in it. */
 const HOLES = 0.1;
 /** Materials that letters are made of. */
@@ -420,7 +422,7 @@ for (const entry of scene.packs) {
   n.instances = out.instances.length;
   const file = `low/${entry.id}.spk`;
   const sections = Object.fromEntries(Object.keys(pack.sections).map((k) => [k, join(out[k])]));
-  savePack(path.join(to, file), { version: 1, baked: pack.head.baked, counts: n, meshes: [] }, sections);
+  savePack(path.join(to, file), { version: 1, baked: pack.head.baked, counts: n, meshes: NAMED.test(entry.id) ? pack.head.meshes.map(({ name }) => ({ name })) : [] }, sections);
   const whole = path.join(to, file);
   fs.writeFileSync(whole, gzipSync(fs.readFileSync(whole), { level: 9 }));
   entry.low = { file, bytes: fs.statSync(whole).size, counts: n, rev: revOf(to, file) };
