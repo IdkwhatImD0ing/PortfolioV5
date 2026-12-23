@@ -61,6 +61,7 @@ import { POSTER_ATTR, posterStart, startYaw, type NetworkHint } from "@/lib/sect
 import { framingAt, framingFrame } from "@/lib/sect/framing";
 import { composeLook, isDragging, isLookingBack, isTurned, type LookOffset } from "@/lib/sect/free-look";
 import { PageHistory } from "@/lib/sect/history";
+import { readingTurn } from "@/lib/sect/reading-view";
 import { plainUrl, readHistoryState, readerUrl, resolveDeepLink } from "@/lib/sect/links";
 import { countLookHintShown, LOOK_HINT_MS, lookHintRetired, retireLookHint } from "@/lib/sect/look-hint";
 import { hoverNote, loreByArea } from "@/lib/sect/lore";
@@ -1287,6 +1288,22 @@ export default function SectExperience({ start }: { start: SceneStart }) {
     };
   }, [covered, store]);
 
+  // A reader's ink leaves the right of the picture clear: the view turns the landmark into it, and the scene lives on there.
+  // `closed`: on a phone the ink has closed over it (one reads on), so nothing need be drawn.
+  const readingArea = reader && !mapOpen && fallback === null ? reader.area : null;
+  const [inkClosed, setInkClosed] = useState(false);
+  useEffect(() => {
+    if (!store) return;
+    const look = () => {
+      store.aside.to = readingTurn(readingArea, window.innerWidth, window.innerHeight);
+      store.reading = readingArea !== null && !inkClosed;
+      wake(store);
+    };
+    look();
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, [store, readingArea, inkClosed]);
+
   // The page view pauses the 3D view; leaving it (or a reader) re-syncs the scroll.
   useEffect(() => {
     if (!store) return;
@@ -2198,6 +2215,7 @@ export default function SectExperience({ start }: { start: SceneStart }) {
           <AreaReader
             key={readerKey}
             target={reader}
+            onClosed={setInkClosed}
             onItemChange={onReaderItem}
             onClose={closeReader}
             onNavigate={onReaderNavigate}

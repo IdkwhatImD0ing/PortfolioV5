@@ -1567,3 +1567,26 @@ on a mouse; a phone gets one line naming something at the stop ("Tap the sword")
 
 **Why.** The last check before the flight went to everybody: one tap on the moon started a real call and asked for the
 microphone while the sky round it said "Send up a lantern", and "click anything that glows" was not true.
+
+### 2026-12-23 · Reading without a box
+
+**Decided.** A reader is no longer a panel. Ink soaks in from the left (on a phone from below) and the text stands on it; the
+rest of the picture stays clear. The view turns slowly until the place's landmark stands in that clear part, and the scene goes
+on living there. No cards, tiles or tags: order comes from type, space and hairlines, and gold is only for what can be pressed,
+dates and prizes. The one-page view keeps its cards.
+
+**Why.** The owner asked whether the panels still fit the new scene. A hanging scroll was tried first, dark and in paper. He
+found it cheap: "like those scrolls you might get at like a dollar store". A drawn object beside a scene with real light looks
+like a prop, however good its paper. Of the version without a box he said "this one looks much better" and asked for more care
+with the small things.
+
+**Where.** `client/src/app/sect/content/reading.css` (look), `client/src/lib/sect/reading-view.ts` (the turn at each stop),
+`client/scripts/sect/ink_wash.py` (the ink).
+
+### 2026-12-23 · The gate's paper lanterns sway
+
+**Decided.** The twelve hanging lanterns of the gate lean with the same gusts that lift the flags, and swing back in their own
+time (`client/src/stage/scene/sway.ts`). Stone lanterns stand still.
+
+**Why.** The owner asked whether they were meant to move. They were not moving, and in a scene where everything else goes with
+the wind that looked wrong.

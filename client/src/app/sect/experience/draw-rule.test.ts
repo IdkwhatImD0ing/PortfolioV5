@@ -82,6 +82,12 @@ describe("drawStep", () => {
     expect(run(2, { easy: true }).idle).toBeCloseTo(2 * IDLE_FPS, -1);
   });
 
+  it("goes on beside a reader that leaves part of the picture clear", () => {
+    store.modal = true;
+    expect(drawStep(clock, store, 100_000, { maxFps: 0, veiled: false })).toBeNull();
+    store.reading = true;
+    expect(drawStep(clock, store, 100_100, { maxFps: 0, veiled: false })).toBe("idle");
+  });
   it("draws nothing under a reader, unless a highlight wakes it", () => {
     store.modal = true;
     expect(run(2)).toEqual({ full: 0, capped: 0, idle: 0 });

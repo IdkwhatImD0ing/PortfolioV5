@@ -251,7 +251,7 @@ export interface SceneModule {
 
 ### Behaviour the scene must keep
 
-- Under a reader or the map: no drawing, unless `wakeUntil` says so (scene 2324). Streaming goes on, which is why `frame()` has a `draw` flag.
+- Under the map: no drawing, unless `wakeUntil` says so (scene 2324). Beside a reader it goes on (`reading`, since 2026-12-23), except on a phone once the ink has closed over the picture. Streaming goes on, which is why `frame()` has a `draw` flag.
 - Idle drawing: 30 fps, 20 fps after 20 s with no input, 2 fps with reduced motion, 10 fps behind the loading screen (scene 2095 to 2099, 2327).
 - A flight ends with `onArrive` called after the frame, not inside it (scene 246).
 - With reduced motion the camera steps to the nearest stop. No easing.

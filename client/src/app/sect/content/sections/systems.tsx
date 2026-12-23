@@ -27,6 +27,14 @@ function SkillsLine({ lit, id, onHighlight }: { lit: number[]; id?: string; onHi
   );
 }
 
+/** Where a skill shows: the names of a few projects and companies ("SentinelAI, CourtVision, RingCentral"). */
+function provenAt(group: number): string {
+  const names = skillEvidence(group, 12)
+    .filter((r) => r.target.area === "forge" || r.target.area === "mission")
+    .map((r) => (r.target.area === "mission" ? (r.title.split("·").pop() ?? r.title).trim() : r.title));
+  return [...new Set(names)].slice(0, 4).join(", ");
+}
+
 export function StelesBody(props: BodyProps) {
   const { onHighlight } = props;
   const d = useItemDetail("steles", stelesItem, props);
@@ -65,6 +73,11 @@ export function StelesBody(props: BodyProps) {
                   {g.label}
                 </OpenTitle>
               </span>
+              {d.enabled && (
+                <span className="sc-stele-where">
+                  {provenAt(g.index)}
+                </span>
+              )}
             </li>
           );
         })}

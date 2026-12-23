@@ -478,7 +478,8 @@ class StageScene implements SectScene {
     const fovY = f.shiftY > 0 ? (2 * Math.atan(Math.tan((f.fovY * Math.PI) / 360) * (1 + 2 * f.shiftY)) * 180) / Math.PI : f.fovY;
     this.stage.calm = f.still;
     this.stage.glows = this.opts.meta.hotspots.flatMap((h) => {
-      const amount = f.glow.get(h.id) ?? 0;
+      // A pond is a sheet of water, and gold all over it looks like paint.
+      const amount = h.id.endsWith("-pond") ? 0 : (f.glow.get(h.id) ?? 0);
       return amount > 0.01 ? [{ center: h.center, size: h.size, amount }] : [];
     });
     this.stage.render({ position: f.p, quaternion: f.q, fovY }, momentAt(f.frame, this.lead), f.frame, this.seconds);

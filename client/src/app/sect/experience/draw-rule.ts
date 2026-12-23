@@ -1,7 +1,7 @@
 /**
  * When a scene draws, one copy for both. Every display frame while something moves; a low idle rate for the
  * water and clouds otherwise, slower still after a while with no input, 2 a second with reduced motion;
- * nothing at all while a reader or the map covers the view (a highlight from the reader still wakes it) or
+ * nothing at all while the map covers the view, or a reader does wholly (a highlight from the reader still wakes it) or
  * while the page view does. Pure but for the store's own wake: the caller passes the time.
  */
 import { glowKey, HOVER_BURST_MS, isMoving, wake, type SectStore } from "./store";
@@ -102,8 +102,8 @@ export function drawStep(c: DrawClock, store: SectStore, now: number, o: { maxFp
   // The pulse (a ~0.5 Hz glow) and the pointer's pick and card need frames, not every display
   // frame: they render at the idle rate.
   const pointerAwake = now < store.hoverWakeUntil;
-  // Under a reader nothing needs to move.
-  if (store.modal && !pointerAwake) return null;
+  // Under the map or a reader that covers it nothing needs to move.
+  if (store.modal && !store.reading && !pointerAwake) return null;
   const pulse = !store.reducedMotion && !store.modal && (store.hovered !== null || store.focused !== null || store.selected !== null);
   // Pulse and pointer frames never go below the normal idle rate (reduced motion, a veil or the
   // dimmed rate would make the pick and the card lag); they are never counted as moving frames.

@@ -2,6 +2,7 @@
  * Mutable state shared by the DOM layer and the render loop. Read every frame, so it is a plain
  * object rather than React state (React re-renders only when something visible changes).
  */
+import type { Aside } from "@/lib/sect/reading-view";
 import { createFreeLook, isTurning, startRecenter, type FreeLookState } from "@/lib/sect/free-look";
 import { gpuView, type GpuView } from "@/lib/sect/gpu-queue";
 import { nearestStop, uToFrame, type ScrollMap } from "@/lib/sect/scroll-map";
@@ -89,6 +90,10 @@ export interface SectStore {
   paused: boolean;
   /** A reader covers most of the view: a pulsing highlight renders at the idle rate. */
   modal: boolean;
+  /** A reader is open and part of the picture stays clear beside its ink: the scene goes on living there. */
+  reading: boolean;
+  /** The turn that brings the landmark into that part (lib/sect/reading-view.ts). */
+  aside: Aside;
   /**
    * Fast travel's ink covers the whole view (ink-travel.tsx): what would grow or fade in at the place
    * it lands on (grass, the hold focus, the mirror's reflection, a phone's turn) is there at once.
@@ -148,6 +153,8 @@ export function createStore(map: ScrollMap, camera: CameraData, u: number, frame
     reducedMotion,
     paused: false,
     modal: false,
+    reading: false,
+    aside: { yaw: 0, to: 0, speed: 0 },
     inked: false,
     veiled: true,
     report: { frames: 0, geometries: 0, textures: 0, programs: 0, grass: false, reflection: false, focus: false, live: false, liveArriving: false, gpu: false },

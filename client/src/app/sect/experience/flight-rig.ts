@@ -6,6 +6,7 @@
 import { fovForAspect, sampleCamera } from "@/lib/sect/camera-path";
 import { framingAt, framingFrame, framingSide, framingTable } from "@/lib/sect/framing";
 import { clampLook, composeLook, followPath, lookLimits, pathPitch, turnByKeys, turnLevel } from "@/lib/sect/free-look";
+import { stepAside } from "@/lib/sect/reading-view";
 import { damp } from "@/lib/sect/runtime";
 import { easeInOut, nearestStop, uToFrame } from "@/lib/sect/scroll-map";
 import { glideAt, SCROLL_DAMP } from "@/lib/sect/snap";
@@ -80,6 +81,7 @@ export function stepFlight(store: SectStore, dt: number, now: number): number {
   // Free look turns the rendered camera on top of the path's orientation; a new path position
   // (scroll, jump, voice) swings it back. A held left or right arrow turns the view (not while the 3D
   // view is covered).
+  if (stepAside(store.aside, dt, store.reducedMotion)) wake(store, 120);
   const look = store.look;
   if (!store.paused && turnByKeys(look, dt)) wake(store, 250);
   const at = { targetU: store.targetU, flight: store.flight ? store.flight.t0 : null, override: store.frameOverride };
@@ -91,7 +93,7 @@ export function stepFlight(store: SectStore, dt: number, now: number): number {
  * The finished view at the store's frame. It writes one thing back: how far the view may tilt depends on
  * the path's own pitch there, so the free look's limits are set and its turn kept inside them.
  */
-export function cameraPose(store: Pick<SectStore, "camera" | "frame" | "look">, size: ViewSize): ViewPose {
+export function cameraPose(store: Pick<SectStore, "camera" | "frame" | "look"> & Partial<Pick<SectStore, "aside">>, size: ViewSize): ViewPose {
   const { camera, frame, look } = store;
   // A few stops frame their subject (lib/sect/framing.ts): near the hold the camera takes the
   // film's pose of a few frames earlier (it stands back along the path), easing in and out; on a
@@ -109,8 +111,9 @@ export function cameraPose(store: Pick<SectStore, "camera" | "frame" | "look">, 
     p[2] += 2 * (qx * qz - qy * qw) * side;
   }
   // And turn the view a little to centre their subject, easing in over the frames before the
-  // hold and out after it; the free look turns on top of that.
-  const framed = composeLook(s.q, framingAt(camera.holds, frame, table));
+  // hold and out after it; and while someone reads, to bring it beside the ink (lib/sect/reading-view.ts).
+  const f = framingAt(camera.holds, frame, table);
+  const framed = composeLook(s.q, { yaw: f.yaw + (store.aside?.yaw ?? 0), pitch: f.pitch });
   // The tilt that keeps the view short of straight up or down depends on the view's own pitch.
   look.limits = lookLimits(framed);
   const c = clampLook(look, look.limits);

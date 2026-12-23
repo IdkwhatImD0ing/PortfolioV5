@@ -31,6 +31,7 @@
  * links, hotspotArea(id) for the hold an id belongs to.
  */
 import "./content.css";
+import "./reading.css";
 
 export type { ContentTarget } from "@/lib/sect/content";
 export { hotspotTarget, hotspotLabel } from "@/lib/sect/content";
