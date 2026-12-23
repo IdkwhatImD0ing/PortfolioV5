@@ -11,6 +11,7 @@
 //   --wheel N         pixels per wheel step (default 380)
 //   --until F         stop the scroll at this camera frame instead of the end (needs the page's data-sect-frame)
 //   --unlocked        no vsync: shows what a frame costs instead of the screen's own pace
+//   --hz N            the pace of a screen this computer does not have on right now, e.g. 360
 //   --film FILE       also record what the screen showed (mp4, needs ffmpeg); do not trust timings from a filmed run
 //   --cold            as if this computer's graphics driver had never seen the page's shaders: a first visit
 //   --igpu            ask for the low-power graphics chip
@@ -46,7 +47,8 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE 
 const launchArgs = ["--mute-audio", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"];
 if (process.platform === "linux") launchArgs.push("--no-sandbox", "--use-angle=vulkan", "--enable-features=Vulkan", "--disable-dev-shm-usage");
 if (flag("igpu")) launchArgs.push("--force_low_power_gpu", "--use-webgpu-power-preference=force-low-power");
-if (flag("unlocked")) launchArgs.push("--disable-frame-rate-limit", "--disable-gpu-vsync");
+const hz = Number(arg("hz", "0"));
+if (flag("unlocked") || hz) launchArgs.push("--disable-frame-rate-limit", "--disable-gpu-vsync");
 const browser = await chromium.launch({ channel: "chrome", headless: !flag("headed"), args: launchArgs });
 
 const quantiles = (list) => {
@@ -70,6 +72,26 @@ try {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dsf, serviceWorkers: "block" });
   const origin = new URL(base).origin;
   await context.route((u) => u.origin !== origin || /^\/(api|_vercel)\//.test(u.pathname), (r) => r.abort());
+  if (hz) {
+    // No screen sets the pace, so frames are handed out here, as many a second as asked for.
+    await context.addInitScript((step) => {
+      const raf = window.requestAnimationFrame.bind(window);
+      let waiting = new Map();
+      let id = 0;
+      let next = 0;
+      const beat = (t) => {
+        raf(beat);
+        if (t < next) return;
+        next = Math.max(next + step, t);
+        const now = waiting;
+        waiting = new Map();
+        for (const fn of now.values()) fn(t);
+      };
+      raf(beat);
+      window.requestAnimationFrame = (fn) => (waiting.set(++id, fn), id);
+      window.cancelAnimationFrame = (n) => void waiting.delete(n);
+    }, 1000 / hz);
+  }
   await context.addInitScript(() => {
     try {
       localStorage.setItem("sect.music.muted", "1");
@@ -230,6 +252,7 @@ try {
     gpu: info?.gpu?.devices?.map((d) => d.deviceString).filter(Boolean),
     drawn: [width * dsf, height * dsf],
     unlocked: flag("unlocked"),
+    hz,
     filmed: !!film,
     mbit,
     enterMs,

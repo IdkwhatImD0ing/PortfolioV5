@@ -309,10 +309,18 @@ Still weak: the near woods on an upright phone show smooth ground between the tr
 yellow at dusk; the terrace wall (140 to 195) is large and even; no rainbow at the library any more, since the sun stands ahead of the
 visitor. Low has 0.3 MB of vertex room left.
 
+## 23 December, after the pull request opened
+
+- The gate's twelve paper lanterns sway (`src/stage/scene/sway.ts`). Phones never moved anything that hangs from a named mesh:
+  `low-packs.mjs` had dropped the names. It keeps them now, and five low packs were rebuilt.
+- The readers have no box. Ink soaks in from the side, the view turns the landmark clear of it (`src/lib/sect/reading-view.ts`),
+  and the scene goes on beside the text. Why: `docs/decisions/README.md`, 2026-12-23.
+- A pond does not glow gold when its line in a reader is pointed at. It looked like paint.
+
 ## Next
 
-After the owner's word: one commit for the scene's files, push, pull request, a look at the preview on a real phone, Safari and
-Firefox (none of them tested yet), then the deploy of page and backend. Then perhaps the end of the old scene.
+Pull request 14 is open. Left: a look at the preview on a real phone, Safari and Firefox (none of them tested yet), then the
+merge together with the deploy of the backend. Then perhaps the end of the old scene.
 
 Known and left: the volcano, the great trees and the water still give the scene away to a careful eye; on a 10 Mbit/s line the
 mission hall and the steles can arrive a few seconds after the visitor; on a phone held sideways the panel hides four of the
