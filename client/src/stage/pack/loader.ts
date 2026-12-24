@@ -6,10 +6,15 @@ import type { Gpu } from "../gpu/device";
 import type { Geometry } from "../geo/geometry";
 import type { MaterialDef, SceneIndex, TextureEntry } from "../scene/types";
 import { MATERIAL_BYTES } from "../wgsl/surface";
+import { Gate } from "./gate";
 import type { DecodedPack, PackBase } from "./pack";
+import { unpackPicture } from "./picture";
 import { TextureEncoder as Encoder, TextureSet, textureSide } from "./textures";
 
-type Answer = { id: number; bytes?: number; pack?: DecodedPack; names?: string[]; bitmap?: ImageBitmap; data?: ArrayBuffer; probes?: Record<"sky" | "sun", Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>; error?: string };
+type Answer = { id: number; bytes?: number; pack?: DecodedPack; names?: string[]; bitmap?: ImageBitmap | null; data?: ArrayBuffer; probes?: Record<"sky" | "sun", Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>; error?: string };
+
+/** Pictures the page unpacks at one time when it has to do that itself. A large one takes 16 MB until the card has it. */
+const HERE = 4;
 
 /** Brings files in off the page's thread and feeds them to the card in small steps. */
 export class Loader {
@@ -24,7 +29,13 @@ export class Loader {
   bytes = 0;
   /** Packs that are up. */
   loaded = 0;
+  /** All that went wrong, whoever asked. A load tells its own asker by what it gives back: many are under way at once. */
   errors: string[] = [];
+  /**
+   * Pictures lost between a worker and the page: the answer comes with no error and null in the picture's place, which WebKit
+   * allows. Safari on a virtual Mac loses every one. After the first loss the page unpacks them itself. docs/scene/phone-memory.md
+   */
+  lost = 0;
   private encoder: Encoder;
   private workers: Worker[] = [];
   private waiting = new Map<number, (a: Answer) => void>();
@@ -33,12 +44,13 @@ export class Loader {
   /** Work for the card, oldest first. */
   private queue: (() => void)[] = [];
   private bases = new Map<string, PackBase>();
-  /** Files being unpacked or waiting for the card, and those that may not begin yet (quality.ts Thrift.loads). */
-  private open = 0;
-  private outside: (() => void)[] = [];
+  /** Files being unpacked or waiting for the card (quality.ts Thrift.loads). */
+  private readonly gate: Gate;
+  private readonly here = new Gate(HERE);
 
   constructor(private gpu: Gpu, private index: SceneIndex, private base: string, private geometry: Geometry, private materials: GPUBuffer, /** Side of the relief as a part of the colours' side (quality.ts). */ bumps = 1) {
     this.encoder = new Encoder(gpu);
+    this.gate = new Gate(gpu.thrift?.loads ?? Infinity);
     const count = (set: string) => Math.max(1, index.textures.filter((t) => t.set === set).length);
     const make = (set: "tile" | "scan" | "leaf") => ({
       color: new TextureSet(gpu, `${set} colour`, "color", textureSide(gpu.has, index.sizes[set]), count(set)),
@@ -74,22 +86,6 @@ export class Loader {
     return first.error ? once() : first;
   }
 
-  /**
-   * Runs `load` when it may begin. An unpacked file is many times its size and stays in memory until the card has it, and
-   * the unpacking is much faster than the card: without this they would all lie there at once.
-   */
-  private async inTurn<T>(load: () => Promise<T>): Promise<T> {
-    if (this.open >= (this.gpu.thrift?.loads ?? Infinity)) await new Promise<void>((go) => this.outside.push(go));
-    else this.open++;
-    try {
-      return await load();
-    } finally {
-      const next = this.outside.shift();
-      if (next) next();
-      else this.open--;
-    }
-  }
-
   private url = (file: string) => new URL(file, new URL(this.base, location.href)).href;
 
   /** Runs a few steps of waiting work. `budget` is milliseconds of this thread. */
@@ -106,11 +102,17 @@ export class Loader {
     return this.queue.length + this.waiting.size;
   }
 
-  async loadPack(id: string): Promise<void> {
+  private failed(why: string): string {
+    this.errors.push(why);
+    return why;
+  }
+
+  /** Gives back what went wrong with this one, or null. */
+  async loadPack(id: string): Promise<string | null> {
     const entry = this.index.packs.find((p) => p.id === id);
-    if (!entry || this.bases.has(id)) return;
+    if (!entry || this.bases.has(id)) return null;
     const { light } = entry;
-    if (light) return this.inTurn(() => this.loadLight(entry.file, light));
+    if (light) return this.gate.run(() => this.loadLight(entry.file, light));
     const g = this.geometry;
     const c = entry.counts;
     const base: PackBase = {
@@ -122,16 +124,13 @@ export class Loader {
       instances: g.instances.take(c.instances),
     };
     this.bases.set(id, base);
-    return this.inTurn(() => this.bringPack(id, entry.file, base));
+    return this.gate.run(() => this.bringPack(id, entry.file, base));
   }
 
-  private async bringPack(id: string, file: string, base: PackBase): Promise<void> {
+  private async bringPack(id: string, file: string, base: PackBase): Promise<string | null> {
     const g = this.geometry;
     const a = await this.ask({ kind: "pack", url: this.url(file), base });
-    if (a.error || !a.pack) {
-      this.errors.push(a.error ?? `no data for ${id}`);
-      return;
-    }
+    if (a.error || !a.pack) return this.failed(a.error ?? `no data for ${id}`);
     this.bytes += a.bytes ?? 0;
     const pack = a.pack;
     // What belongs to a later stop is not there before its time.
@@ -162,34 +161,50 @@ export class Loader {
         resolve();
       });
     });
+    return null;
   }
 
-  async loadTexture(t: TextureEntry): Promise<void> {
+  /** Gives back what went wrong with this one, or null. */
+  async loadTexture(t: TextureEntry): Promise<string | null> {
     const set = this.sets[t.set];
-    await Promise.all(
-      (["color", "normal"] as const).filter((kind) => t[kind]).map((kind) => this.inTurn(async () => {
-        const file = t[kind];
-        const a = await this.ask({ kind: "image", url: this.url(file), size: set[kind].size });
-        if (a.error || !a.bitmap) {
-          this.errors.push(a.error ?? `no picture for ${t.name}`);
-          return;
+    const all = await Promise.all(
+      (["color", "normal"] as const).filter((kind) => t[kind]).map((kind) => this.gate.run(async () => {
+        const url = this.url(t[kind]);
+        const size = set[kind].size;
+        const put = async (a: Answer) => {
+          const { bitmap } = a;
+          if (!bitmap) return this.failed(a.error ?? `no picture for ${t.name}`);
+          this.bytes += a.bytes ?? 0;
+          await new Promise<void>((resolve) => this.queue.push(...this.encoder.steps(bitmap, set[kind], t.layer), resolve));
+          return null;
+        };
+        if (this.lost === 0) {
+          const a = await this.ask({ kind: "image", url, size });
+          if (a.bitmap) return put(a);
+          if (!a.error) this.lost++;
         }
-        this.bytes += a.bytes ?? 0;
-        const bitmap = a.bitmap;
-        await new Promise<void>((resolve) => this.queue.push(...this.encoder.steps(bitmap, set[kind], t.layer), resolve));
+        return this.here.run(async () => put(await this.pictureHere(url, size)));
       })),
     );
+    return all.find((why) => why) ?? null;
+  }
+
+  /** Unpacks a picture on the page's own thread. */
+  private async pictureHere(url: string, size: number): Promise<Answer> {
+    try {
+      const blob = await (await fetch(url)).blob();
+      return { id: 0, bytes: blob.size, bitmap: await unpackPicture(blob, size) };
+    } catch (e) {
+      return { id: 0, error: String(e) };
+    }
   }
 
   /** Probe light: one volume for the sky's part and one for the sun's bounce, all grids in each. It comes stop by stop. */
-  private async loadLight(file: string, which: number[]): Promise<void> {
+  private async loadLight(file: string, which: number[]): Promise<string | null> {
     const all = this.index.volume?.grids ?? [];
     const tight = !!this.gpu.thrift;
     const a = await this.ask({ kind: "probes", url: this.url(file), grids: which.map((i) => all[i]), all, tight });
-    if (a.error || !a.probes) {
-      this.errors.push(a.error ?? `no light in ${file}`);
-      return;
-    }
+    if (a.error || !a.probes) return this.failed(a.error ?? `no light in ${file}`);
     this.bytes += a.bytes ?? 0;
     const { width, height, depth, z } = atlasOf(all);
     if (!this.volumeSky) {
@@ -215,6 +230,7 @@ export class Loader {
         resolve();
       });
     });
+    return null;
   }
 
   /** Lets go of the working textures. */

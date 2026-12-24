@@ -258,7 +258,6 @@ class StageScene implements SectScene {
         ...openingPacks(this.index, frame).map((p) => this.loadPack(p.id)),
       ]);
       if (this.disposed) return;
-      if (this.stage.loader.errors.length > 0) throw new CardTrouble(this.stage.loader.errors[0]);
       this.opened = true;
       on.wake(3000);
     } catch (e) {
@@ -299,9 +298,10 @@ class StageScene implements SectScene {
   }
 
   private loadTexture(t: SceneIndex["textures"][number]): Promise<void> {
-    return this.withFiles(textureFiles(t), (urls) => {
+    return this.withFiles(textureFiles(t), async (urls) => {
       const at = (f: string) => (f ? urls[textureFiles(t).indexOf(f)] : f);
-      return this.stage.loader.loadTexture({ ...t, color: at(t.color), normal: at(t.normal) });
+      const wrong = await this.stage.loader.loadTexture({ ...t, color: at(t.color), normal: at(t.normal) });
+      if (wrong) throw new CardTrouble(wrong);
     });
   }
 
@@ -322,11 +322,11 @@ class StageScene implements SectScene {
         if (this.entered) await this.loads.get(groundOf(id) ?? "");
         if (this.disposed) return;
         this.packs.set(id, "uploading");
-        const errors = this.stage.loader.errors.length;
         entry.file = url;
-        await this.stage.loader.loadPack(id);
+        const wrong = await this.stage.loader.loadPack(id);
         entry.file = name;
-        if (this.stage.loader.errors.length > errors) throw new Error(this.stage.loader.errors.at(-1));
+        // The file itself was here already, so this is not the network's fault.
+        if (wrong) throw new CardTrouble(wrong);
       });
       this.packs.set(id, "up");
       // It fades in (geo/layout.ts FADE_S).

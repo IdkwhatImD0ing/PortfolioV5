@@ -318,11 +318,13 @@ visitor. Low has 0.3 MB of vertex room left.
 - A pond does not glow gold when its line in a reader is pointed at. It looked like paint.
 - The owner's phone closed the page ("A problem repeatedly occurred"). Low builds its shaders two at a time and trimmed, holds 90 MB
   less, and a flight that was cut off opens as one page next time. The cause is likely, not proven: `phone-memory.md`.
+- 24 December, first runs in Safari, on GitHub's virtual Macs: the flight goes to the summit at 634 MB. Pictures do not work on
+  those machines, so how it looks in a real Safari is still open. One lost picture no longer ends the flight. `phone-memory.md`.
 
 ## Next
 
-Pull request 14 is open. Left: a look at the preview on a real phone, Safari and Firefox (none of them tested yet), then the
-merge together with the deploy of the backend. Then perhaps the end of the old scene.
+Pull requests 14 and 15 are merged and live. Left: the flight on a real iPhone, High in Safari and Firefox (none of them tested
+yet). Then perhaps the end of the old scene.
 
 Known and left: the volcano, the great trees and the water still give the scene away to a careful eye; on a 10 Mbit/s line the
 mission hall and the steles can arrive a few seconds after the visitor; on a phone held sideways the panel hides four of the
