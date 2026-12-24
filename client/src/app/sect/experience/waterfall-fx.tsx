@@ -56,7 +56,7 @@ import { CASCADE_FLOW } from "@/lib/sect/cascade";
 import { PLUNGE_GLSL } from "@/lib/sect/cascade-pool";
 import { fogLibrary, glslFloat, SCREEN_GRADE_GLSL, type FogConstants } from "@/lib/sect/glsl";
 import { SECT_LOOK } from "@/lib/sect/look";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { SectMeta } from "@/lib/sect/types";
 import {
   buildSkirts,

@@ -196,7 +196,7 @@ export function ForgeBody({ item, filter: filterArg, version = 0, onHighlight, o
           </button>
         ))}
         {PROJECT_YEARS.map((y) => (
-          <button key={y} type="button" aria-pressed={year === y} className="sc-filter" onClick={() => pickYear(y)}>
+          <button key={y} type="button" aria-pressed={year === y} className="sc-filter sc-filter-year" onClick={() => pickYear(y)}>
             {y}
           </button>
         ))}

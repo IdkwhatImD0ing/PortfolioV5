@@ -2,7 +2,7 @@ import { CARD_LOOK, cardFarCutGlsl, farCutCellGlsl } from "./card-shading";
 import { nearLeavesGlsl, SHOOT_SIZE, shootTile } from "./veg-leaves";
 import { describe, expect, it } from "vitest";
 import { glslFloat, hexToLinear } from "./glsl";
-import { tierQuality } from "./runtime";
+import { tierQuality } from "./quality";
 import {
   depthSun,
   depthTerms,

@@ -23,7 +23,7 @@
 import { DETAIL_LOOK, DETAIL_NOISE } from "./detail";
 import { glslFloat } from "./glsl";
 import { valueNoise } from "./noise";
-import { tierQuality, type Quality } from "./runtime";
+import { tierQuality, type Quality } from "./quality";
 
 /**
  * Grass instances, 24 bytes each. `rank`: the density (per m², 0-255 = 0-10) at which the instance

@@ -3,6 +3,7 @@
  * download progress of the opening files, and the size of that download for the page view's note.
  */
 import type { LookOffset } from "./free-look";
+import type { SceneKind } from "./scene-choice";
 
 /**
  * The poster stills: the scene at the default start (the top of the path, frame 27, no free look),
@@ -21,8 +22,8 @@ import type { LookOffset } from "./free-look";
  * - landscape.webp covers every screen from minAspect to maxAspect wide: the vertical field of view
  *   is the path's fovY on screens wider than 16:9, and the 16:9 horizontal field is kept on narrower
  *   ones. One overscan of the camera contains the union of these views, including all four corners.
- * - portrait.webp is the 70 degree view of portrait screens (with the portrait shift, scene.tsx
- *   CameraRig), as wide as the 16:9 horizontal field: every phone sees a centred slice of it.
+ * - portrait.webp is the 70 degree view of portrait screens (with the portrait shift, flight-rig.ts
+ *   cameraPose), as wide as the 16:9 horizontal field: every phone sees a centred slice of it.
  * Other shapes get a plain cover fit (a near-square window, an ultrawide screen).
  */
 export const POSTER = {
@@ -38,6 +39,16 @@ export const POSTER = {
   /** Portrait screens see at most this vertical field of view (fovForAspect's maxFovY). */
   maxFovY: 70,
 } as const;
+
+/**
+ * Each scene's own stills, or null while it has none: its veil is then plain ink. (The veil fades from
+ * the still to the live picture, so one scene's still must never stand before the other.) The new scene's
+ * come from scripts/stage/poster.mjs, with the same start and lens: run it again when the gate's look changes.
+ */
+export const POSTER_STILLS: Readonly<Record<SceneKind, { landscape: string; portrait: string } | null>> = {
+  old: { landscape: POSTER.landscape, portrait: POSTER.portrait },
+  new: { landscape: "/sect/stage/poster/landscape.webp", portrait: "/sect/stage/poster/portrait.webp" },
+};
 
 const DEG = Math.PI / 180;
 
@@ -153,7 +164,7 @@ export function openingMegabytes(raw: unknown, low: boolean): number | null {
 
 /**
  * Portrait screens see about 36 degrees of the 58 a 16:9 screen sees at a stop, the picture shifted
- * up (scene.tsx PORTRAIT_SHIFT) between the stop's label and look hint at the top (down to 156 px on
+ * up (flight-rig.ts PORTRAIT_SHIFT) between the stop's label and look hint at the top (down to 156 px on
  * a 390 x 844 phone) and the panel at the bottom (from 579 px up, 603 at most stops). At some stops
  * the things the panel talks about sit off that narrower view, or under the labels. Once the camera
  * has come to rest at such a stop on a portrait screen, the view turns (yaw, degrees, positive left)
@@ -205,9 +216,49 @@ export const PORTRAIT_TURN_DEG: Readonly<Record<string, { yaw?: number; pitch?: 
   abode: { yaw: -3 },
 };
 
-/** The turn (radians, as a free-look offset) for a stop on a portrait screen; none when it needs none. */
-export function portraitTurn(holdId: string | null, portrait: boolean): LookOffset {
-  const t = portrait && holdId ? PORTRAIT_TURN_DEG[holdId] : undefined;
+/**
+ * The same for the new scene, whose buildings are taller and stand elsewhere. Seen at 390 x 844 (December 2026) with the
+ * old turns, the panel lay over the feet of the gate, the sword's yin and yang, the lower row of orders and the pagoda's
+ * ground floor, with a third of the picture empty sky above, and at the summit the right edge cut the moon and the
+ * pavilion. Now each landmark stands whole between the hint (156 px down) and the panel (from 590 px).
+ */
+export const PORTRAIT_TURN_NEW_DEG: typeof PORTRAIT_TURN_DEG = {
+  gate: { pitch: -3 },
+  mirror: { yaw: 6 },
+  forge: { pitch: -2 },
+  arena: { pitch: -2 },
+  mission: { yaw: 5, pitch: -4 },
+  library: { pitch: -4 },
+  steles: { pitch: -3 },
+  scroll: { yaw: -0.5, pitch: -1 },
+  abode: { yaw: -3 },
+  summit: { yaw: -9 },
+};
+
+/**
+ * A phone on its side, new scene: the panel takes the left two fifths of a screen that has no room above or below it
+ * (sect.css), so the view turns left until the subject stands in the rest. Seen at 844 x 390.
+ */
+export const SHORT_TURN_NEW_DEG: typeof PORTRAIT_TURN_DEG = {
+  gate: { yaw: 17 },
+  mirror: { yaw: 17 },
+  forge: { yaw: 12 },
+  arena: { yaw: 10 },
+  mission: { yaw: 26 },
+  library: { yaw: 6 },
+  steles: { yaw: 10 },
+  scroll: { yaw: 15 },
+  formation: { yaw: 17 },
+  abode: { yaw: 5 },
+};
+
+/** The screen sect.css calls short: a phone on its side. */
+const isShort = () => typeof window !== "undefined" && window.matchMedia("(max-height: 31.24rem)").matches;
+
+/** The turn (radians, as a free-look offset) for a stop on a portrait or a short screen; none when it needs none. */
+export function portraitTurn(holdId: string | null, portrait: boolean, scene: SceneKind = "old", short: boolean = !portrait && isShort()): LookOffset {
+  const table = portrait ? (scene === "new" ? PORTRAIT_TURN_NEW_DEG : PORTRAIT_TURN_DEG) : short && scene === "new" ? SHORT_TURN_NEW_DEG : null;
+  const t = holdId ? table?.[holdId] : undefined;
   return { yaw: ((t?.yaw ?? 0) * Math.PI) / 180, pitch: ((t?.pitch ?? 0) * Math.PI) / 180 };
 }
 

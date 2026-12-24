@@ -1,0 +1,179 @@
+{
+  "before": "Museum catalogue photograph of one single antique object, whole object in frame with empty margin on every side, camera slightly above, three-quarter view from the front left.",
+  "after": "Soft even studio light, plain light grey seamless background, nothing else in the picture, no base cloth, no text, sharp focus everywhere, deep crisp relief.",
+  "stone": "Carved from one block of weathered grey granite by a Ming dynasty master stonecutter, deep undercut chisel work, edges softened by six hundred years of rain, one uniform grey stone colour, no paint.",
+  "glaze": "Ming dynasty Shanxi glazed architectural ceramic, thick modelled clay with deep sharp folds, matte weathered single dark teal green glaze, no painted pattern.",
+  "metal": "Cast in dark ancient bronze with chased detail, matte brown green patina, one uniform colour, no gold.",
+  "pieces": {
+    "chiwen": {
+      "look": "glaze",
+      "prompts": {
+        "a": "Chiwen (正吻, 鸱吻), the ridge-end dragon of a Ming dynasty imperial temple roof: a massive squat dragon head at the bottom with wide open jaws biting a thick square ridge beam, bulging eyes, flaring nostrils, curling brows and beard, the scaled fish body rising straight up behind the head and the tail curling forward into one big spiral at the top, a small sword hilt standing in the back, dorsal fin with spikes, a small dragon in relief on its flank.",
+        "b": "明代山西琉璃正吻，单件文物，龙头张开大口咬住正脊，怒目圆睁，獠牙外露，卷鼻，须发飞卷，鱼鳞身躯向上直立，尾部向内卷曲成螺旋，背上插剑把，背鳍尖锐，侧面有小龙浮雕，整体厚重敦实。",
+        "c": "Chiwen (正吻), the huge ridge-end ornament from the roof of the Forbidden City and of Ming temples, as a separate object: a heavy compact upright block, almost as wide as tall, only one fifth as thick. At the bottom a fierce dragon head in profile with gaping jaws that clamp a short square stub of ridge, big round eye under a flaming brow, curled snout, fangs, mane swept back. The thick scaled body rises directly from the head and the wide tail rolls forward over it into one heavy tight spiral that fills the top. A row of fin spikes runs down the back edge. Flank filled with low relief clouds and a small dragon.",
+        "d": "明代官式建筑大吻（正吻、龙吻），单件琉璃构件，整体近似方形厚板，敦实厚重。下部为侧面龙头，巨口大张咬住一小段方形正脊，圆睁大眼，火焰眉，卷鼻，獠牙，鬃毛后掠；上部宽厚的鳞身直接连着龙头，尾部向前翻卷成一个紧密的大螺旋，充满顶部；背侧一排鳍刺，身侧浮雕云纹和小龙。"
+      }
+    },
+    "beast_dragon": {
+      "look": "glaze",
+      "prompts": {
+        "a": "Small Chinese imperial roof ridge figure (脊兽, 行什), a sitting dragon beast with raised head, open mouth, two horns swept back, flaming mane, scaled chest, front legs straight, sitting on a short curved roof tile base.",
+        "b": "明代琉璃脊兽，蹲坐的小龙，昂首张口，双角后掠，鬃毛如火焰，前腿直立，坐在筒瓦上，单件文物。"
+      }
+    },
+    "beast_lion": {
+      "look": "glaze",
+      "prompts": {
+        "a": "Small Chinese imperial roof ridge figure (脊兽), a sitting guardian lion with curled mane, open roaring mouth, front legs straight, bushy tail up, sitting on a short curved roof tile base.",
+        "b": "明代琉璃脊兽，蹲坐的狮子，螺旋卷毛鬃，张口怒吼，前腿直立，尾巴上翘，坐在筒瓦上，单件文物。"
+      }
+    },
+    "beast_horse": {
+      "look": "glaze",
+      "prompts": {
+        "a": "Small Chinese imperial roof ridge figure (脊兽, 天马海马), a sitting celestial horse with flame wisps at the shoulders, flowing mane, raised head, front legs straight, sitting on a short curved roof tile base.",
+        "b": "明代琉璃脊兽，蹲坐的天马，肩部有火焰纹，鬃毛飘扬，昂首，前腿直立，坐在筒瓦上，单件文物。"
+      }
+    },
+    "drumstone": {
+      "look": "stone",
+      "size": [
+        1088,
+        1472
+      ],
+      "prompts": {
+        "a": "Baogushi (抱鼓石), the upright drum stone of a Chinese gate: a tall carved stone with a large round upright drum disc standing on a scrolled cloud stand and a stepped rectangular sumeru plinth, rows of round nail heads around the drum rim, a coiled dragon in high relief on the drum face, a small crouching guardian lion lying on top of the drum.",
+        "b": "明代石雕抱鼓石，单件，须弥座，上托卷云和大圆鼓，鼓面高浮雕盘龙，鼓边一圈鼓钉，鼓顶趴卧一只小石狮，四分之三侧面。",
+        "c": "明代王府门口的石雕抱鼓石，单件，高大竖长，下为雕花须弥座，中为翻卷的荷叶云托，上为巨大竖立的圆形石鼓，鼓面高浮雕卷草和狮子，两圈鼓钉，鼓顶趴着一只回头的小狮子，花岗岩，老旧。",
+        "d": "Tall narrow Chinese gate drum stone (门枕抱鼓石) seen in three-quarter view: a thin upright stone disc like a millstone standing on edge, its flat round side carved in high relief with a coiling dragon and a ring of nail heads, the disc held by a big curling scroll of cloud below, standing on a carved stepped sumeru plinth with lotus petals, a small guardian lion lying on top of the disc looking forward. The whole stone is slim, three times as tall as it is thick.",
+        "e": "牌坊夹杆抱鼓石，扁而高的整块石雕，竖立的薄圆鼓像车轮立起，侧面圆形鼓面高浮雕盘龙和鼓钉，鼓前方有大卷云涡纹，下为莲瓣须弥座，顶上趴一只小石狮，整体窄而高，厚度只有高度的四分之一，四分之三侧视。"
+      }
+    },
+    "panel": {
+      "look": "stone",
+      "size": [
+        1088,
+        1632
+      ],
+      "prompts": {
+        "c": "Rectangular granite slab two units wide and three high, extremely deep high relief carving, almost in the round: one massive coiling five-clawed Chinese dragon as thick as a tree trunk, its body looping in two big overlapping coils that fill the whole slab, the head large in the upper middle facing the viewer with open jaws, claws gripping, densely packed rolling ruyi clouds in layers behind it with deep black gaps between, sea waves and rocks at the bottom, a narrow plain raised border.",
+        "d": "明代皇家御路丹陛石正面平视，长方形青石板，极高浮雕近乎圆雕，一条粗壮五爪正龙盘绕两圈充满整个画面，龙首居中偏上正面朝前，张口怒目，龙爪张开，层层翻卷的祥云密布背景，沟壑深暗，底部海水江崖，窄素边框。",
+        "e": "Rectangular granite slab two units wide and three high, extremely deep high relief carving: a descending Chinese dragon plunging head first through heavy curling clouds, body as thick as a tree trunk twisting in an S over the whole slab, head large in the lower third turned to the side with open jaws chasing a flaming pearl, claws spread, clouds in thick scrolls like carved wood with deep black gaps, narrow plain raised border."
+      },
+      "before": "Flat frontal photograph, camera exactly perpendicular, orthographic, the slab fills the picture edge to edge, raking light from the upper left."
+    },
+    "mirror_dragon": {
+      "look": "metal",
+      "size": [
+        1088,
+        1472
+      ],
+      "prompts": {
+        "a": "Tall bronze statue of a coiled Chinese dragon rearing up, the lower body wound in two heavy loops on the ground, the neck rising in an S and the head turned up and to the side with open jaws, one front leg reaching forward with spread claws, spiky dorsal ridge, thick scales, mane and whiskers.",
+        "b": "明代青铜盘龙立像，单件，龙身盘绕于地两圈，颈部呈S形昂起，龙首高抬侧转张口，一前爪探出，背鳍尖锐，鳞甲厚重，鬃须飞扬。",
+        "c": "Colossal ancient bronze Chinese dragon used as the stand of a giant round mirror: the scaled body winds up in one open spiral like a curved bracket, thick at the ground, the head at the top turned sideways with open jaws, claws gripping, cloud scrolls at the foot, one single dragon.",
+        "d": "Tall ancient bronze sculpture of a wingless Chinese dragon without a stand: its thick heavy snake-like body lies coiled in two stacked rings on the ground, then rises out of the coil in one strong S-shaped neck, the horned head at the top turned to the side roaring, one raised foreleg reaching out to the side with an open claw as if to hold up something heavy, scales, spiky back ridge, cloud scrolls between the coils.",
+        "e": "明代宫廷青铜盘龙，无底座，粗壮龙身在地面盘绕两圈层叠如蛇，从盘绕中昂起S形颈部，龙首高昂怒吼，一只前爪向侧上方伸出托举，鳞片厚重，背鳍尖锐，云纹缠绕，整体厚重有力。"
+      }
+    },
+    "censer": {
+      "look": "metal",
+      "prompts": {
+        "a": "Huge three-legged Chinese temple incense burner (ding tripod censer), round swelling body with a band of taotie masks and cloud relief, three thick cabriole legs that grow out of lion heads, two upright S-curved handles, a domed openwork lid pierced with dragons and clouds and crowned by a sitting lion.",
+        "b": "明代青铜三足大香炉，鼎式，鼓腹，三兽首足，双冲天耳，镂空云龙炉盖，盖顶蹲坐狮子钮，单件文物。",
+        "c": "Monumental Ming dynasty bronze incense burner of a mountain temple: thick rounded cauldron body on three short massive legs shaped as lion heads with paws, two upright looped handles on the rim, a band of high relief dragons in clouds around the belly, a tall domed lid pierced all over with openwork cloud scrolls and a coiled dragon as knob."
+      }
+    },
+    "hilt_jian": {
+      "look": "metal",
+      "prompts": {
+        "a": "Guard and grip of a giant Chinese jian sword standing upright, point down, without blade: the guard is a broad dragon head seen from the front with jaws open downward to hold the blade, whiskers and mane sweeping out to both sides like wings, above it a ribbed grip and a round cloud pommel.",
+        "b": "巨剑的青铜剑柄，单件，竖直，无剑身，剑格为正面龙首，张口向下吞剑，鬃须向两侧如翼展开，上接缠纹剑柄和云纹剑首，左右对称，正面。",
+        "c": "The separate cast guard of a colossal sword, no blade and no grip: a broad symmetrical dragon head facing the viewer, twice as wide as it is high, brows and horns sweeping up and out, long whiskers and thick curling mane spreading to the left and right like two wings, the upper jaw with big fangs open downward over an empty dark slot, a short thick round socket on top.",
+        "d": "巨剑的青铜剑格构件，单独一件，没有剑身也没有剑柄，正面左右对称的龙首，宽是高的两倍，双角与火焰眉向上外扬，长须和卷曲鬃毛向左右展开如双翼，张口向下露出獠牙，口中空，顶部有短圆筒接口，厚重圆雕。",
+        "e": "The cast bronze guard of a colossal ancient Chinese sword: a symmetrical dragon mask in the manner of a taotie, facing the viewer, very broad, three times as wide as high. Only the upper jaw exists: a row of heavy teeth and two huge curved fangs clamp down over the short flat stub of a broad straight blade that comes out below. Bulging eyes, flaming brows, two antlers lying back, and long thick curling flame locks of mane streaming horizontally far out to the left and right and ending in upturned curls. A short round socket on top. No wings.",
+        "f": "青铜巨剑剑格，饕餮式正面龙面，左右对称，极宽，宽为高的三倍，只有上颚，一排巨齿与两根大獠牙向下咬住一小段宽直剑身，凸目，火焰眉，双角后伏，卷曲粗壮的火焰鬃毛向左右两侧水平长长展开，末端上卷，顶部短圆筒接口，无翅膀。"
+      },
+      "before": "Museum catalogue photograph of one single antique bronze part, seen straight from the front and very slightly from above, whole object in frame with empty margin on every side."
+    },
+    "hilt_dao": {
+      "look": "metal",
+      "prompts": {
+        "a": "Guard and grip of a giant Chinese heavy sabre (dao) standing upright, point down, without blade: the guard is a snarling yazi, half tiger half dragon beast head with open fanged jaws biting downward, flattened ears and thick brows, flame mane sweeping to both sides, above it a wrapped grip and a ring pommel.",
+        "b": "巨型大刀的青铜刀柄，单件，竖直，无刀身，护手为睚眦兽首，半虎半龙，怒目獠牙，张口向下吞刃，火焰鬃毛向两侧展开，上接缠绳刀柄和环首，正面。",
+        "c": "The separate cast guard of a colossal heavy sabre, no blade and no grip: a snarling beast head facing the viewer, half tiger and half dragon (yazi), twice as wide as it is high, wrinkled flat nose, huge brows, laid-back ears, flame shaped mane bursting to the left and right, fanged jaws open downward over an empty dark slot, a short thick round socket on top.",
+        "d": "巨型大刀的青铜护手构件，单独一件，没有刀身也没有刀柄，正面睚眦兽首，半虎半龙，宽是高的两倍，皱鼻怒目，粗眉，双耳后贴，火焰状鬃毛向左右炸开，獠牙大口向下张开，口中空，顶部有短圆筒接口，厚重圆雕。",
+        "e": "The cast bronze guard of a colossal ancient Chinese war sabre: a snarling yazi mask, half tiger half dragon, facing the viewer, symmetrical, very broad, twice as wide as high. Only the upper jaw exists: wrinkled muzzle, a row of heavy teeth and two huge fangs clamp down over the short flat stub of a very broad blade that comes out below. Small laid-back ears, knotted brows, tiger stripes as deep grooves, thick flame shaped mane bursting far out to the left and right. A short round socket on top.",
+        "f": "青铜巨刀护手，正面睚眦兽面，半虎半龙，左右对称，宽为高的两倍，只有上颚，皱鼻，一排巨齿与两根大獠牙向下咬住一小段极宽的刀身，双耳后贴，虎纹深刻，粗壮火焰鬃毛向左右两侧炸开，顶部短圆筒接口。"
+      },
+      "before": "Museum catalogue photograph of one single antique bronze part, seen straight from the front and very slightly from above, whole object in frame with empty margin on every side."
+    },
+    "lantern": {
+      "look": "stone",
+      "size": [
+        1088,
+        1472
+      ],
+      "prompts": {
+        "a": "Tall Chinese temple stone lantern: a square foot carved as rolling clouds, a waisted octagonal shaft wrapped by a dragon in relief, a lotus petal platform, an open hexagonal light chamber with four pierced windows, a heavy curved hexagonal roof with upturned corners and a jewel finial.",
+        "b": "明代寺庙石灯，单件，云纹石座，盘龙石柱，仰莲托，六角镂空灯室，六角攒尖石顶翘角，宝珠顶，厚重古朴。",
+        "c": "Ancient Chinese stone lantern, stocky and heavy: a wide foot carved as thick rolling clouds, a short round shaft with a dragon wound around it, a deep lotus bowl, a square light chamber with four round openings, a massive stone roof with upturned corners like a temple roof and a lotus bud on top, worn and chipped."
+      }
+    },
+    "qilin": {
+      "look": "stone",
+      "prompts": {
+        "a": "Stone qilin guardian sitting upright on a low rectangular plinth, dragon head with one short horn, open mouth, scaled body, flame wisps at the shoulders, cloven hooves, curled mane, bushy tail along its back.",
+        "b": "明代石雕麒麟，蹲坐于低矮石座上，龙首独角，张口，身披鳞甲，肩生火焰，偶蹄，卷鬃，古朴厚重，单件文物。"
+      }
+    },
+    "drum_base": {
+      "look": "stone",
+      "prompts": {
+        "a": "The carved stone foot of a Chinese gate drum stone, without the drum: a thick rolling wave of cloud scrolls, high at both ends and dipping in the middle like a cradle, standing on a stepped sumeru plinth with two rows of fat lotus petals and a band of deep scrolling vine, four short cabriole feet with beast faces at the corners, twice as long as it is deep.",
+        "b": "明代抱鼓石的石雕底座，没有鼓，上部为翻卷的厚重云涡纹，两端高起中间凹下如摇篮，下部为须弥座，两层饱满莲瓣，束腰深雕卷草，四角兽面小足，长为宽的两倍，单件石雕。"
+      }
+    },
+    "medallion": {
+      "look": "stone",
+      "before": "Flat frontal photograph, camera exactly perpendicular, orthographic, one round stone medallion fills the picture, raking light from the upper left.",
+      "prompts": {
+        "a": "Round granite medallion, a thick stone disc carved in extremely deep high relief almost in the round: one fat coiling Chinese dragon curled in a ring that fills the whole disc, the large head in the centre facing the viewer with open jaws and bulging eyes, claws gripping, thick curling clouds between the coils with deep black gaps, a plain raised rim.",
+        "b": "明代石雕圆形团龙，厚石圆盘，极高浮雕近乎圆雕，一条粗壮的龙盘成一圈充满整个圆面，龙首居中正面，张口怒目，爪抓祥云，龙身之间云纹翻卷，沟壑深暗，外圈素边，正面平视。"
+      }
+    },
+    "drum_lion": {
+      "look": "stone",
+      "prompts": {
+        "a": "Small stone guardian lion lying down, crouched low with the belly on the ground and the head raised and turned a little to the side, big curled mane, open mouth, paws stretched forward, tail curled over the back, no base, plump and compact.",
+        "b": "明代石雕小狮子，趴卧，腹部贴地，昂首侧望，螺旋卷毛，张口，前爪前伸，尾巴卷在背上，无底座，圆润敦实，单件。"
+      }
+    },
+    "censer_lid": {
+      "look": "metal",
+      "prompts": {
+        "a": "The domed lid of a huge Chinese temple censer, alone, resting on its flat round rim: the dome is cast as an open net of thick curling clouds with one fat dragon winding through them, large clear holes right through, and on top a sitting guardian lion with a curled mane and open mouth.",
+        "b": "大香炉的青铜炉盖，单独一件，平放，半球形，整体镂空，粗壮的卷云与一条盘龙缠绕，孔洞通透，盖顶蹲坐一只卷毛狮子，圆形厚边。"
+      }
+    },
+    "censer_leg": {
+      "look": "metal",
+      "prompts": {
+        "c": "A bronze lion monopod, a massive ancient furniture foot: a roaring Chinese guardian lion head with curled mane, bulging eyes and fangs, whose neck turns directly into one single thick muscular leg in an S curve that ends in one big clawed paw on the ground. Nothing else, no pot, no bowl.",
+        "d": "独立的青铜狮首独腿，家具兽足，上面是怒吼的狮子头，卷鬃，凸目，獠牙，颈部直接连成一条粗壮的S形兽腿，底端一只大兽爪落地。只有一条腿，没有炉身，没有容器。"
+      }
+    },
+    "frieze": {
+      "look": "metal",
+      "size": [
+        1536,
+        960
+      ],
+      "before": "Flat frontal photograph, camera exactly perpendicular, orthographic, a wide rectangular bronze relief plate twice as wide as it is high fills the picture, raking light from the upper left.",
+      "prompts": {
+        "a": "Cast bronze frieze in very high relief: two powerful Chinese dragons facing each other across a flaming pearl in the middle, thick scaled bodies looping, claws spread, dense rolling clouds behind with deep black gaps, plain narrow border above and below.",
+        "b": "明代青铜高浮雕横幅，二龙戏珠，两条粗壮的龙左右相对，中间火焰宝珠，龙身盘曲，鳞爪分明，背景祥云翻卷，沟壑深暗，上下素边，正面平视。"
+      }
+    }
+  }
+}

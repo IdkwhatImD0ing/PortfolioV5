@@ -109,7 +109,7 @@ console.log("Cells",n,"of",N);
 // in a 26-neighbourhood gives chessboard distance, which never exceeds
 // the Euclidean distance in units of the shortest side. Deduct enough
 // for trilinear filtering, detail motion and the brick diagonal.
-const U=W/2,V=H/2,T=D/2,block=U*V;
+const U=W/2,V=H/2,block=U*V;
 const dist=new Uint8Array(N/8).fill(20);
 for(let k=0;k<D;k++)for(let j=0;j<H;j++)for(let i=0;i<W;i++){
   if(output[4*(i+j*W+k*P)])dist[(i>>1)+U*(j>>1)+block*(k>>1)]=0;

@@ -71,6 +71,14 @@ describe("HoverLabel", () => {
   });
 });
 
+describe("HoverLabel over something that answers a tap", () => {
+  it("says what the tap does and how to read instead", () => {
+    const html = renderToStaticMarkup(<HoverLabel label={{ title: "Bell Tower" }} tap={{ does: "Ring the bell", more: "twice to read" }} />);
+    expect(textOf(html)).toContain("Ring the bell");
+    expect(textOf(html)).toContain("twice to read");
+  });
+});
+
 describe("RecentreButton", () => {
   it("is there only while the view is turned round, with a label that says what it does", () => {
     expect(button(false)).toBe("");

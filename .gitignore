@@ -85,3 +85,7 @@ client/public/sect/proto/
 # Hand-made copies of full/ taken before a repack (an old one was archived on
 # 2026-10-21; nothing reads it).
 client/public/sect/before/
+
+# The stage renderer: Blender inputs and outputs, rebuilt by its scripts.
+blender/xianxia-sect/stage/out/
+blender/xianxia-sect/stage/in/

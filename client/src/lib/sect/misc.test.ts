@@ -11,23 +11,27 @@ import {
 import { tilingNoise, valueNoise } from "./noise";
 import { parseMeta } from "./parse";
 import { boxHits, canStandIn, containedItemAt, pickWithBoxes, rayBox, rayBoxSpan } from "./pick";
+import { CHOICE_FRAME_BUDGET_MS, framesOverBudget } from "./frame-ladder";
 import {
-  chooseTier,
-  classifyGpu,
-  combinedProgress,
-  damp,
   CAPPED_FPS,
   capIsMoot,
-  CHOICE_FRAME_BUDGET_MS,
   climbCost,
   climbRebuildsPipeline,
   degradeQuality,
   FEATURE_CLIMB_COST,
   effectiveDpr,
-  framesOverBudget,
-  isAppleGpu,
   RENDER_SCALE_MIN,
   upgradeQuality,
+  tierChange,
+  tierQuality,
+  type Quality,
+} from "./quality";
+import {
+  chooseTier,
+  classifyGpu,
+  combinedProgress,
+  damp,
+  isAppleGpu,
   isGzip,
   meshoptWorkerCount,
   parseSectParams,
@@ -37,11 +41,8 @@ import {
   TIER_KEY,
   TIER_LABELS,
   TIER_ORDER,
-  tierChange,
-  tierQuality,
   waitsForEnter,
   writeTierChoice,
-  type Quality,
 } from "./runtime";
 import { PORTFOLIO } from "@/lib/portfolio-data";
 

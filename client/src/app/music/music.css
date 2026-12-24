@@ -43,7 +43,7 @@ html:has(.music) {
   z-index: -1;
   background:
     linear-gradient(180deg, rgba(14, 12, 20, 0.9) 0%, rgba(14, 12, 20, 0.82) 38%, rgba(14, 12, 20, 0.95) 100%),
-    url("/sect/poster/landscape.webp") center 30% / max(135vw, 241vh) auto no-repeat,
+    url("/sect/stage/poster/landscape.webp") center 30% / max(135vw, 241vh) auto no-repeat,
     var(--sect-ink);
   pointer-events: none;
 }

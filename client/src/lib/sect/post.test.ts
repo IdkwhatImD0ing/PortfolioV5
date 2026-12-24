@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ATMOS, atmosFeatures, cloudCover, cloudDeckPoint, holdAt, holdBlur, holdFocusStep, nearestHold, planPipeline } from "./post";
-import { degradeQuality, tierQuality } from "./runtime";
+import { degradeQuality, tierQuality } from "./quality";
 
 describe("atmosFeatures", () => {
   it("gives High both passes, Medium the cloud shade only, Low nothing", () => {

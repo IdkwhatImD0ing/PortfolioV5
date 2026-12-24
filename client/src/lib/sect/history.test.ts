@@ -92,6 +92,18 @@ function openReader(ph: PageHistory, b: FakeBrowser, area: "mirror" | "forge", i
   ph.write(ours ? "replace" : "push", { reader: t, page: false, depth: (cur?.depth ?? 0) + (ours ? 0 : 1), nested: false }, readerUrl(t, b.pathname, b.search), area);
 }
 
+describe("PageHistory and Next.js's state", () => {
+  it("gives an entry the browser made itself (a typed hash) Next's keys, so going back to it does not reload", () => {
+    const { b, ph } = setup("/");
+    b.replaceState({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: "tree" }, "", "/");
+    ph.follow("mirror");
+    b.pushState(null, "", "/#skills");
+    openReader(ph, b, "mirror");
+    expect(b.entries.at(-2)?.state).toMatchObject({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: "tree" });
+    expect(b.entries.at(-1)?.state).toMatchObject({ __NA: true });
+  });
+});
+
 describe("PageHistory", () => {
   it("open, Next, close: the walk back keeps the camera's place and flies nowhere", () => {
     const { b, ph } = setup();

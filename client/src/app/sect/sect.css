@@ -275,6 +275,29 @@
 }
 
 /*
+ * A phone held upright: the gate stands high in the first picture, so the sect's name is smaller, sits a little higher
+ * and lies on a small, thin wash that stays off the gate's roof.
+ */
+@media (max-width: 47.99rem) and (min-height: 31.25rem) {
+  .sect-root .sect-intro {
+    top: 11.5vh;
+  }
+  .sect-intro .sect-sealed {
+    font-size: 2.3rem;
+  }
+  .sect-intro .sect-intro-seal > .sect-plate {
+    margin-top: 0.5rem;
+    padding-block: 0.25rem;
+    font-size: 0.65rem;
+    letter-spacing: 0.28em;
+  }
+  .sect-intro .sect-ink::before {
+    inset: -1rem -2rem -0.75rem;
+    background: rgba(14, 12, 20, 0.55);
+  }
+}
+
+/*
  * An upright divider (the top bar's, between the name and Read as page). It takes the 1 px of the
  * rule it replaced, so the bar is no wider on the narrowest phones.
  */
@@ -405,6 +428,34 @@
   .sect-veil-body {
     flex: 0 1 22rem;
     min-width: 18.5rem;
+  }
+}
+/* A small laptop's window (1366 x 650) or a small phone: one column still, but closer, so Enter is in view without a scroll. */
+@media (min-height: 31.25rem) and (max-height: 46rem) {
+  .sect-veil {
+    padding-block: 1rem;
+  }
+  .sect-veil-emblem {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .sect-veil-body {
+    margin-top: 1.25rem;
+  }
+}
+@media (min-height: 31.25rem) and (max-height: 38.5rem) {
+  .sect-veil-emblem {
+    display: none;
+  }
+  .sect-veil-head {
+    margin-top: auto;
+  }
+  .sect-veil-head > .sect-ink {
+    font-size: 3.4rem;
+  }
+  .sect-veil-body {
+    margin-top: 0.75rem;
   }
 }
 @media (max-height: 31.24rem) and (min-width: 48rem) {
@@ -1820,6 +1871,15 @@ body:has(.sc-page) .sect-orb > div:not([role="dialog"]) > div:first-child {
   animation: sect-fade-in 0.18s ease-out both;
 }
 
+/* On a tablet: beside the seal a finger chose, with its Travel button. */
+.sect-map-plate-go {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  max-width: min(22rem, calc(100% - 1rem));
+  padding-right: 0.6rem;
+}
+
 .sect-map-dock-emblem {
   flex: none;
   width: 2.4rem;
@@ -2726,6 +2786,80 @@ body:has(.sect-veil) .sect-lyrics-slip {
 @media (max-height: 31.24rem) and (min-width: 48rem) {
   .sect-root .sect-panel.sc-panel.sc-panel-left {
     left: calc(max(0.5rem, env(safe-area-inset-left)) + 3rem);
+  }
+}
+
+/*
+ * Short screens (a phone on its side): a low, narrow panel in the corner, the place row up in the top bar's gap and the
+ * intro's title under it. The view turns the place's subject into the free part beside the panel (opening.ts
+ * SHORT_TURN_NEW_DEG).
+ */
+@media (max-height: 31.24rem) {
+  .sect-root .sect-panel.sc-panel.sc-panel-left,
+  .sect-root .sect-panel.sc-panel.sc-panel-right {
+    right: auto;
+    top: auto;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+  .sect-root .sect-panel.sc-panel {
+    gap: 0.75rem;
+    max-width: 18.5rem;
+    padding: 0.75rem 0.9rem 0.85rem;
+  }
+  .sect-root .sc-panel .sc-panel-mark {
+    gap: 0.45rem;
+  }
+  .sect-root .sc-panel .sc-panel-mark .sect-brushname {
+    font-size: 1.4rem;
+  }
+  .sect-root .sc-panel .sc-panel-title {
+    margin-top: 0.35rem;
+    font-size: 1.5rem;
+  }
+  .sect-root .sc-panel .sc-rule {
+    margin-top: 0.5rem;
+  }
+  .sect-root .sc-panel .sc-panel-line {
+    margin-top: 0.45rem;
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .sect-root .sc-panel .sc-panel-actions {
+    margin-top: 0.65rem;
+  }
+  .sect-root .sect-rail-row {
+    top: 0.75rem;
+  }
+  .sect-root .sect-intro {
+    top: 4rem;
+  }
+  /* Left of the "Ask a senior disciple" chip beside the talisman. */
+  .sect-root .sect-intro-hint {
+    bottom: 0.75rem;
+    padding-right: 9rem;
+  }
+}
+/* The row has to fit between the name and the Map button. */
+@media (max-height: 31.24rem) and (max-width: 49.99rem) {
+  .sect-root .sect-rail-row button {
+    width: 1.625rem;
+  }
+}
+
+/*
+ * Tablets held upright: the picture sits higher there, as on a phone (flight-rig.ts PORTRAIT_SHIFT), so the lower part
+ * is free and every panel goes there. At the top right it lay over the Heart-Mirror and the sword's hilt.
+ */
+@media (min-width: 48rem) and (min-height: 31.25rem) and (max-aspect-ratio: 20 / 23) {
+  .sect-root .sect-panel.sc-panel.sc-panel-right {
+    top: auto;
+    right: auto;
+    bottom: 10vh;
+    left: max(2rem, 4vw);
+  }
+  /* Clear of the "Ask a senior disciple" chip beside the talisman. */
+  .sect-root .sect-intro-hint {
+    bottom: 7.5rem;
   }
 }
 

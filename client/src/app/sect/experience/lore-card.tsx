@@ -105,7 +105,7 @@ export interface LoreCardView {
 }
 
 /**
- * The card's state for the page: `onLore` for the scene (SectCanvasProps.onLore), the card's `ref`
+ * The card's state for the page: `onLore` for the scene (scene-view.ts SceneViewProps.onLore), the card's `ref`
  * and what it shows, and `hosted`, the reference a hovered hotspot holds (its label's note).
  * `blocked` (a reader or the page view is open) hides everything.
  */

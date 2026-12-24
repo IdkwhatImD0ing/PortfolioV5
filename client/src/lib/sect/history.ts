@@ -43,6 +43,8 @@ export class PageHistory {
   private leavingSince: number | null = null;
   /** The URL an arrival renamed its entry to, and until when its hashchange counts as the arrival's. */
   private ownHash: { href: string; until: number } | null = null;
+  /** Next.js's keys, as last seen on an entry. */
+  private nextKeys: Record<string, unknown> | null = null;
 
   constructor(h: HistoryLike, loc: LocationLike, now: () => number = () => performance.now()) {
     this.h = h;
@@ -60,9 +62,22 @@ export class PageHistory {
     return `${pathname}${search}${hash}`;
   }
 
+  /**
+   * What an entry's state has to start from. An entry Next.js has written needs nothing (its history patch copies its
+   * keys into the next one), but an entry the browser made itself (a hash typed into the address) has none to copy,
+   * and going back to an entry without them reloads the whole page: those get the keys last seen.
+   */
+  private base(): Record<string, unknown> | null {
+    const cur = this.h.state as Record<string, unknown> | null;
+    if (!cur?.__NA) return this.nextKeys;
+    this.nextKeys = { __NA: cur.__NA, __PRIVATE_NEXTJS_INTERNALS_TREE: cur.__PRIVATE_NEXTJS_INTERNALS_TREE };
+    return null;
+  }
+
   private replaceUrl(state: unknown, url: string): void {
     try {
-      this.h.replaceState(state, "", url);
+      const base = this.base();
+      this.h.replaceState(state ?? base, "", url);
     } catch {
       // Browsers throttle very frequent history calls; the URL is a convenience, not the state.
     }
@@ -76,11 +91,12 @@ export class PageHistory {
   write(mode: "push" | "replace", s: SectHistoryState, url: string, area?: string | null): void {
     try {
       const { pathname, search } = this.loc;
-      // Only the page's own key: Next.js's history patch copies its router state in beside it.
+      // Only the page's own key, beside Next.js's router state (base).
+      const base = this.base();
       if (mode === "push") {
-        if (area && !this.current()) this.h.replaceState(this.h.state, "", plainUrl(area, pathname, search));
-        this.h.pushState(withHistoryState(null, s), "", url);
-      } else this.h.replaceState(withHistoryState(null, s), "", url);
+        if (area && !this.current()) this.h.replaceState(this.h.state ?? base, "", plainUrl(area, pathname, search));
+        this.h.pushState(withHistoryState(base, s), "", url);
+      } else this.h.replaceState(withHistoryState(base, s), "", url);
     } catch {
       // As above.
     }

@@ -36,7 +36,7 @@ import {
   type GroundSoup,
 } from "./grass";
 import { floorLift } from "./range-look";
-import { tierQuality } from "./runtime";
+import { tierQuality } from "./quality";
 
 const high = GRASS.tiers.high;
 const mid = GRASS.tiers.mid;

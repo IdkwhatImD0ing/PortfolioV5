@@ -31,7 +31,8 @@
  * maps and drives it.
  */
 import { glslFloat, glslVec3, hexToLinear } from "./glsl";
-import type { Quality, Tier } from "./runtime";
+import type { Quality } from "./quality";
+import type { Tier } from "./runtime";
 import type { AreaMeta, Vec3 } from "./types";
 
 // ---------------------------------------------------------------------------------------------
@@ -511,7 +512,7 @@ export interface LiveLook {
    * the overall balance: gain, the lamps' and the sky's gains, exposure and saturation.
    */
   stops: Record<string, LiveStopLook>;
-  /** Live light by tier (runtime.ts tierQuality copies it into Quality.liveLight). */
+  /** Live light by tier (quality.ts tierQuality copies it into Quality.liveLight). */
   on: Record<Tier, boolean>;
   /** Going from one stop to the next (liveStopKept, livePreload, liveHeading, liveComing). */
   handover: LiveHandover;

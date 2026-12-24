@@ -26,7 +26,7 @@
 import { farCutCellGlsl } from "./card-shading";
 import { glslFloat, glslVec3, hexToLinear } from "./glsl";
 import { gradeGlsl, SECT_LOOK, treeShadeGlsl, unitTint } from "./look";
-import type { Quality } from "./runtime";
+import type { Quality } from "./quality";
 import type { Vec3 } from "./types";
 import { VALLEY_SHADE } from "./valley";
 

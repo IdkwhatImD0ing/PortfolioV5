@@ -22,3 +22,7 @@ public/resume-anonymized.out
 public/resume-anonymized.fls
 public/resume-anonymized.fdb_latexmk
 public/resume-anonymized.synctex.gz
+
+# The new scene: a build in a folder of its own (NEXT_DIST_DIR), and where plants may root (rock.mjs writes it for grow.mjs).
+.next-new
+public/sect/stage/roots.json

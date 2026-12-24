@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChunkSpan, PlanWindow } from "./chunks";
 import { LIVE_LOOK } from "./live";
-import { chunkArriving, chunkDone, destinationChunks, detailHolds, SETTLE, SETTLE_GATE, SettleWatch, type SettleSnapshot } from "./settle";
+import { destinationChunks } from "./destination";
+import { chunkArriving, chunkDone, detailHolds, SETTLE, SETTLE_GATE, SettleWatch, type SettleSnapshot } from "./settle";
 
 // A stop at frame 100 whose view reaches three areas (need ranges are wide: an area is seen from far).
 const CHUNKS: ChunkSpan[] = [
@@ -368,27 +369,28 @@ describe("SettleWatch", () => {
   });
 });
 
-describe("the page's settled wait reads live light (sect-experience.tsx, live.tsx)", () => {
+describe("the settled wait reads live light (sect-experience.tsx, old-scene.tsx, live.tsx)", () => {
   const dir = path.resolve(__dirname, "../../app/sect/experience");
   const page = readFileSync(path.join(dir, "sect-experience.tsx"), "utf8");
+  const scene = readFileSync(path.join(dir, "old-scene.tsx"), "utf8");
   const live = readFileSync(path.join(dir, "live.tsx"), "utf8");
 
   it("passes the canvas's live report as a late piece, capped by LIVE_LOOK.handover.inkWaitMs (the loading screen's wait by its own cap)", () => {
     const settle = page.slice(page.indexOf("const settleAt = "), page.indexOf("const arriveAt = "));
-    expect(settle).toContain('late: r.live ? ["live"] : []');
-    expect(settle).toContain("lateMs: gate ? gate.lateMs : LIVE_LOOK.handover.inkWaitMs");
+    expect(scene).toContain('late: r.live ? ["live"] : []');
+    expect(scene).toContain("lateMs: LIVE_LOOK.handover.inkWaitMs");
+    expect(settle).toContain("lateMs: gate ? gate.lateMs : place.lateMs");
     expect(settle).toContain("settleAt(store.targetU, ac.signal, { lateMs: ENTER_SETTLE_MS })");
     // The first stop's wait (`gate`) counts the shorter still.
     expect(settle).toContain("new SettleWatch(gate ? SETTLE_GATE : SETTLE)");
   });
 
   it("names what is still downloading: the areas, the detail texture and live light's maps", () => {
-    const settle = page.slice(page.indexOf("const settleAt = "), page.indexOf("const arriveAt = "));
+    const settle = scene.slice(scene.indexOf("settle(frame, opening) {"), scene.indexOf("warm() {"));
     expect(settle).toContain("const arriving = [...place.arriving]");
-    expect(settle).toContain("if (detailHolds(detail, !!gate)) busy.push(\"detail\")");
+    expect(settle).toContain("if (detailHolds(detail, opening)) busy.push(\"detail\")");
     expect(settle).toContain('if (detail === "arriving") arriving.push("detail")');
     expect(settle).toContain('if (r.liveArriving) arriving.push("live")');
-    expect(settle).toMatch(/lateMs: gate \? gate\.lateMs : LIVE_LOOK\.handover\.inkWaitMs,\s+arriving,/);
     expect(live).toContain("store.report.liveArriving = liveArriving(");
     expect(live.split("store.report.liveArriving = false").length - 1).toBeGreaterThanOrEqual(2);
   });

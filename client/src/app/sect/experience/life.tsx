@@ -40,7 +40,7 @@ import {
   type Packed,
 } from "@/lib/sect/life";
 import { SECT_LOOK } from "@/lib/sect/look";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { SectMeta } from "@/lib/sect/types";
 import { ADD_LIGHT, SECT_LOOK_GPU, sharedHazeColor } from "./materials";
 import type { SectStore } from "./store";

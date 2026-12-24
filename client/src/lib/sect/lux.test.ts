@@ -14,7 +14,7 @@ import {
   shaftScale,
   shaftsStale,
 } from "./lux";
-import { degradeQuality, tierQuality } from "./runtime";
+import { degradeQuality, tierQuality } from "./quality";
 import type { Vec3 } from "./types";
 
 const ALL = { ao: true, shafts: true, finish: true };

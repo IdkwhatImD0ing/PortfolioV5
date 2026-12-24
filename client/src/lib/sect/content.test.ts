@@ -325,6 +325,7 @@ describe("navigation", () => {
     expect(parseContentHash("#project/dispatch-ai")).toEqual({ area: "forge", item: "project:dispatchai" });
     expect(parseContentHash("#projects")).toEqual({ area: "forge", item: null });
     expect(parseContentHash("#footer")).toEqual({ area: "summit", item: null });
+    expect(parseContentHash("#Contact")).toEqual({ area: "summit", item: null });
     expect(parseContentHash("#forge")).toEqual({ area: "forge", item: null });
     expect(parseContentHash("#nope")).toBeNull();
     expect(parseContentHash("")).toBeNull();

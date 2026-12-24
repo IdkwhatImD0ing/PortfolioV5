@@ -4,9 +4,10 @@
  * The reader: a large themed sheet over the scene with the complete content of one area, on faint
  * rice paper inside cloud corners, the place's name in the brush hand with the sect's seal.
  */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PORTFOLIO } from "@/lib/portfolio-data";
-import { areaInfo } from "@/lib/sect/areas";
+import { AREAS, areaInfo } from "@/lib/sect/areas";
+import { pressedTooSoon } from "@/lib/sect/open-guard";
 import { SECTION_NAMES, areaSummary, itemDomId, neighborAreas, type ContentTarget } from "@/lib/sect/content";
 import { SealedName } from "../ornaments";
 import { flightFocusFallback, focusIsKept, trapTab, useModalLifecycle } from "./modal";
@@ -29,6 +30,8 @@ export interface AreaReaderProps {
    * back to it): "project:<id>" or null. For keeping the URL in step; not called on open.
    */
   onItemChange?: (item: string | null) => void;
+  /** On a phone the ink closes over the whole picture once one reads on (true), and opens again at the top. */
+  onClosed?: (closed: boolean) => void;
 }
 
 /** The full content of one section (every item, link, image and download the main page has). */
@@ -45,6 +48,7 @@ function ReaderSheet({
   onTalk,
   onReadAsPage,
   onItemChange,
+  onClosed,
 }: AreaReaderProps & { target: ContentTarget }) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -56,10 +60,32 @@ function ReaderSheet({
 
   useModalLifecycle(sheetRef, true, flightFocusFallback);
 
+  // The second click of a double click lands on the sheet that the first one opened (lib/sect/open-guard.ts).
+  const [openedAt] = useState(() => performance.now());
+  const holdBack = (e: React.MouseEvent) => {
+    if (!pressedTooSoon(e.detail, openedAt, performance.now())) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   // Clear any scene highlight when the reader goes away.
   const highlightRef = useRef(onHighlight);
   highlightRef.current = onHighlight;
   useEffect(() => () => highlightRef.current?.(null), []);
+
+  // Escape when focus has dropped to the page (the thing that held it left the screen): the sheet's own keys never
+  // hear it then.
+  const escape = useRef(() => {});
+  escape.current = () => (nestedBack.current ?? onClose)();
+  useEffect(() => {
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || (document.activeElement && document.activeElement !== document.body)) return;
+      e.preventDefault();
+      escape.current();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, []);
 
   // Focus the item the target names (scrolled into view), or the sheet's title. Not when the
   // visitor is typing to the orb: the agent opens readers mid-reply, and the caret stays put.
@@ -94,6 +120,37 @@ function ReaderSheet({
   const { prev, next } = neighborAreas(target.area);
   const titleId = `sc-reader-title-${target.area}`;
 
+  // How far one has read: a mark on the hairline beside the text, and on a phone the head draws in to leave the text the room.
+  const [scrolled, setScrolled] = useState(false);
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const b = e.currentTarget;
+    const room = b.scrollHeight - b.clientHeight;
+    sheetRef.current?.style.setProperty("--read", room > 0 ? String(Math.min(1, b.scrollTop / room)) : "0");
+    // Drawing the head in makes the text's window taller: only where enough is left to scroll, or it would spring back.
+    setScrolled((was) => (was ? b.scrollTop > 2 : b.scrollTop > 24 && room > 260));
+  };
+  const closedRef = useRef(onClosed);
+  closedRef.current = onClosed;
+  useEffect(() => {
+    closedRef.current?.(scrolled && window.innerWidth < 768);
+    return () => closedRef.current?.(false);
+  }, [scrolled]);
+  useEffect(() => {
+    setScrolled(false);
+    sheetRef.current?.style.setProperty("--read", "0");
+  }, [target.area, target.item]);
+  // The hairline shows only when there is more than the window holds.
+  useEffect(() => {
+    const [sheet, body] = [sheetRef.current, bodyRef.current];
+    if (!sheet || !body || typeof ResizeObserver === "undefined") return;
+    const look = () => sheet.toggleAttribute("data-more", body.scrollHeight > body.clientHeight + 4);
+    const watch = new ResizeObserver(look);
+    watch.observe(body);
+    for (const c of body.children) watch.observe(c);
+    look();
+    return () => watch.disconnect();
+  }, [target.area, target.item]);
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -108,10 +165,14 @@ function ReaderSheet({
   return (
     <div
       className="sc-theme sc-scrim"
+      onMouseDownCapture={holdBack}
+      onClickCapture={holdBack}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* No box: ink soaks in from the side, and the text stands on it. The rest of the picture stays clear. */}
+      <div aria-hidden className="sc-ink" />
       <div
         ref={sheetRef}
         role="dialog"
@@ -119,17 +180,23 @@ function ReaderSheet({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="sect-panel sect-panel-lg sc-sheet"
+        className="sc-sheet"
+        data-area={target.area}
+        data-scrolled={scrolled ? "" : undefined}
       >
         {/* A div, not <header>: inside a dialog a header would count as a second page banner. */}
         <div className="sc-sheet-head">
           <div className="sc-sheet-titles">
             <p className="sc-place">
+              <span aria-hidden className="sc-stopno">
+                {String(AREAS.findIndex((a) => a.id === target.area) + 1).padStart(2, "0")}
+              </span>
               <span>{info.label}</span> <SealedName text={info.zh} />
             </p>
             <h2 id={titleId} ref={titleRef} tabIndex={-1} className="sc-h2">
               {summary.section}
             </h2>
+            <span aria-hidden className="sect-brushstroke sc-rule" />
           </div>
           {onReadAsPage && (
             <button type="button" className="sc-btn sc-btn-quiet sc-hide-xs" onClick={onReadAsPage}>
@@ -145,7 +212,7 @@ function ReaderSheet({
 
         {/* Focusable so a keyboard can scroll it: some sections (About, Education, Skills) have no
             link or button inside to land on. */}
-        <div ref={bodyRef} className="sc-sheet-body" tabIndex={0} role="region" aria-labelledby={titleId}>
+        <div ref={bodyRef} className="sc-sheet-body" tabIndex={0} role="region" aria-labelledby={titleId} onScroll={onScroll}>
           <AreaBody
             area={target.area}
             item={target.item}
@@ -173,6 +240,7 @@ function ReaderSheet({
                 ←
               </span>
               <span className="sc-navtext">
+                <span className="sc-navplace">{areaInfo(prev).label}</span>
                 <span className="sc-navsection">{SECTION_NAMES[prev]}</span>
               </span>
             </button>
@@ -182,6 +250,7 @@ function ReaderSheet({
           {next ? (
             <button type="button" className="sc-navbtn sc-navbtn-next" onClick={() => onNavigate({ area: next, item: null })}>
               <span className="sc-navtext">
+                <span className="sc-navplace">{areaInfo(next).label}</span>
                 <span className="sc-navsection">{SECTION_NAMES[next]}</span>
               </span>
               <span aria-hidden className="sc-navarrow">

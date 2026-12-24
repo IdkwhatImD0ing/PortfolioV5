@@ -86,7 +86,7 @@ import { GRASS_SLICE } from "@/lib/sect/gpu-queue";
 import { GARDEN_GRASS_SHADE, GARDEN_LAWN } from "@/lib/sect/garden-light";
 import { gradeGlsl, SECT_LOOK } from "@/lib/sect/look";
 import { floorLift } from "@/lib/sect/range-look";
-import type { Quality } from "@/lib/sect/runtime";
+import type { Quality } from "@/lib/sect/quality";
 import type { SectMeta } from "@/lib/sect/types";
 import { understoryBed, understoryEnabled } from "@/lib/sect/understory-field";
 import { UNDERSTORY_LEAVES } from "@/lib/sect/understory-leaves";

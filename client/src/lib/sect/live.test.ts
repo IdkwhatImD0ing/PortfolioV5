@@ -55,7 +55,7 @@ import {
   type LiveTick,
 } from "./live";
 import { parseCameraData, parseMeta } from "./parse";
-import { tierQuality } from "./runtime";
+import { tierQuality } from "./quality";
 import type { AreaMeta, Vec3 } from "./types";
 
 /** The stops as the page reads them (meta.json areas, in flight order). */

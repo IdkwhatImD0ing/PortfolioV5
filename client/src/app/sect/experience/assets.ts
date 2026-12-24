@@ -1,6 +1,6 @@
 /**
- * Loading for /sect. The data files (manifest, camera, meta, clouds, flyer path) come first, then
- * "sets" of GLBs: the global set (backdrop with a reduced proxy of every area) once, and one set per
+ * Loading for the old scene. The data files (manifest, camera, meta, clouds, flyer path: scene-start.ts)
+ * come first, then "sets" of GLBs: the global set (backdrop with a reduced proxy of every area) once, and one set per
  * streamed chunk, loaded and disposed as the camera moves (streaming.ts decides when).
  *
  * Everything a set needs from the others (the waterfall shaders, the sky, hotspot entries, merge
@@ -43,9 +43,10 @@ import { pathCellKey } from "@/lib/sect/cells";
 import { isCutoutCard } from "@/lib/sect/card-shading";
 import { detailWanted, rockFarOctaves } from "@/lib/sect/detail";
 import { FORMATION_DOME, formationShafts, formationTier, isFormationLinkBeam, type FormationTierName } from "@/lib/sect/formation";
-import { applyLook, lookFogConstants, SECT_LOOK } from "@/lib/sect/look";
-import { fetchUrl, parseCameraData, parseClouds, parseFlyerPath, parseManifest, parseMeta, resolveAsset } from "@/lib/sect/parse";
+import { lookFogConstants, SECT_LOOK } from "@/lib/sect/look";
+import { fetchUrl, resolveAsset } from "@/lib/sect/parse";
 import { fromPour, inPour, pourMiddle, pourStream, poursFor, toPour, warpPour, type PourSpec } from "@/lib/sect/pour";
+import { FILE_RETRY_MS, withRetries } from "@/lib/sect/retry";
 import { combinedProgress, isGzip, meshoptWorkerCount, type Tier } from "@/lib/sect/runtime";
 import type { DetailState } from "@/lib/sect/settle";
 import type { CameraData, ChunkInfo, CloudPuff, FlyerPath, SectManifest, SectMeta, Vec3, Waterfall } from "@/lib/sect/types";
@@ -120,7 +121,6 @@ import { DUEL, installDuelCourt } from "./arena-inlay";
 import { installRegistry, REGISTRY_URL } from "./mission-hall";
 import { FAR_ENTRIES, fitEntries } from "./far-entries";
 import { installMount, MOUNT_URL } from "./scroll-mount";
-import { lookMeta } from "./look-switch";
 import { REFLECT } from "./reflect/plan";
 import {
   disposeObjects,
@@ -145,85 +145,6 @@ export interface SectData {
   meta: SectMeta;
   flyerPath: FlyerPath | null;
   clouds: CloudPuff[];
-}
-
-/**
- * Waits before the second and third try of a file the page cannot start without (the data files and
- * the global set's GLBs): a dropped connection or a server restarting is usually back within seconds.
- * Streamed chunks retry on their own schedule (streaming.ts).
- */
-export const FILE_RETRY_MS: readonly number[] = [1000, 3000];
-
-/** Waits `ms`, or rejects as soon as `signal` aborts. */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const t = setTimeout(done, ms);
-    function done() {
-      signal?.removeEventListener("abort", stop);
-      resolve();
-    }
-    function stop() {
-      clearTimeout(t);
-      reject(signal?.reason);
-    }
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
-
-/**
- * Runs `fn`, and again after each wait in `delays` while it fails (not once `signal` has aborted):
- * the last failure is thrown.
- */
-export async function withRetries<T>(fn: () => Promise<T>, delays: readonly number[], signal?: AbortSignal, what = "a file"): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (signal?.aborted || i >= delays.length) throw e;
-      console.warn(`[sect] ${what} failed; trying again in ${delays[i] / 1000} s`, e);
-      await pause(delays[i], signal);
-    }
-  }
-}
-
-/**
- * A JSON file. `revisioned`: the URL carries ?v=<fingerprint> (lib/sect/parse.ts fetchUrl), so the
- * browser may keep it and use it as is; without one the file is checked with the server every time.
- */
-async function fetchJson(url: string, signal?: AbortSignal, revisioned = false): Promise<unknown> {
-  return withRetries(
-    async () => {
-      const res = await fetch(url, revisioned ? { signal } : { cache: "no-cache", signal });
-      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-      return res.json();
-    },
-    FILE_RETRY_MS,
-    signal,
-    url,
-  );
-}
-
-export async function loadSectData(base: string, wantFlyer: boolean, signal?: AbortSignal): Promise<SectData> {
-  const manifest = parseManifest(await fetchJson(resolveAsset(base, "manifest.json"), signal));
-  // A file with a fingerprint in the manifest is fetched under a URL that changes with its bytes.
-  const fileJson = (file: string) => fetchJson(fetchUrl(base, file, manifest.rev), signal, manifest.rev?.[file] !== undefined);
-  const [cameraRaw, metaRaw, flyerRaw, cloudsRaw] = await Promise.all([
-    fileJson(manifest.camera),
-    fileJson(manifest.meta),
-    wantFlyer && manifest.flyer && manifest.flyerPath ? fileJson(manifest.flyerPath).catch(() => null) : Promise.resolve(null),
-    // Clouds are decoration: a missing or broken file leaves the sky clear rather than failing.
-    manifest.clouds ? fileJson(manifest.clouds).catch(() => null) : Promise.resolve(null),
-  ]);
-  return {
-    base,
-    manifest,
-    camera: parseCameraData(cameraRaw),
-    // lookMeta: a ?look= (development only) also sets the sun's and the moon's colour and the vignette.
-    meta: lookMeta(applyLook(parseMeta(metaRaw))),
-    flyerPath: flyerRaw ? parseFlyerPath(flyerRaw) : null,
-    clouds: cloudsRaw ? parseClouds(cloudsRaw) : [],
-  };
 }
 
 // ---------------------------------------------------------------------------------------------
