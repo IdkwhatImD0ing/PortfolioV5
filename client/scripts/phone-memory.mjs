@@ -98,7 +98,8 @@ try {
       const of = (type) => Math.max(0, ...ids.filter((p) => p.type === type).map((p) => bytes.get(p.id) ?? 0));
       const inside = await page
         .evaluate(() => {
-          const memory = window.__sect?.scene?.()?.stage?.gpu?.memory;
+          const scene = window.__sect?.scene;
+          const memory = typeof scene === "function" ? scene()?.stage?.gpu?.memory : null;
           return { ...window.__held, card: memory?.bytes ?? 0, frame: window.__sect?.store?.frame ?? 0, heap: performance.memory?.usedJSHeapSize ?? 0 };
         })
         .catch(() => null);
@@ -124,7 +125,10 @@ try {
   await page.waitForTimeout(3000);
   stop = true;
   await watch;
-  const list = await page.evaluate(() => window.__sect?.scene?.()?.stage?.gpu?.memory?.list?.() ?? []);
+  const list = await page.evaluate(() => {
+    const scene = window.__sect?.scene;
+    return typeof scene === "function" ? (scene()?.stage?.gpu?.memory?.list() ?? []) : [];
+  });
   const most = await page.evaluate(() => window.__held.most);
   const mb = (n) => Math.round(n / 1e6);
   const top = (stages, key) => mb(Math.max(0, ...samples.filter((s) => stages.includes(s.stage)).map((s) => s[key])));

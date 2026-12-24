@@ -1,0 +1,43 @@
+name: Safari memory
+
+# How much memory the flight takes in the real Safari, on one of GitHub's Macs (client/scripts/safari-memory.mjs,
+# docs/scene/phone-memory.md). An iPhone ends a page that takes too much, and nobody at a PC can see that.
+#
+# First it asks whether Safari can use WebGPU there at all: WebKit turned it off in virtual machines for a while. The visit
+# itself only runs when it can. Nothing leaves the runner.
+#
+# It runs when a branch changes the test or this file, and by hand from the Actions tab.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/safari-memory.yml"
+      - "client/scripts/safari-memory.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Can Safari draw it (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-27]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: client/scripts
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Ask Safari
+        working-directory: client
+        run: |
+          sw_vers
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString || true
+          defaults write -g WebKitAllowWebGPUOnVMs -bool YES || true
+          node scripts/safari-memory.mjs --check
