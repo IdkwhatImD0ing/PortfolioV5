@@ -227,7 +227,8 @@ export class Life implements Pass {
     p.setIndexBuffer(this.index, "uint16");
     let pipe: Way | null = null;
     for (const r of runs) {
-      const built = this.pipes[r.way === "petal" && touch ? "petal, touched" : r.way].get();
+      // The plain petals fall on until the ones that give way to a hand are there.
+      const built = (r.way === "petal" && touch && this.pipes["petal, touched"].get()) || this.pipes[r.way].get();
       if (!built) continue;
       if (r.way !== pipe) p.setPipeline(built);
       pipe = r.way;
