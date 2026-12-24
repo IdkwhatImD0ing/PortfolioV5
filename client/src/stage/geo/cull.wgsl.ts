@@ -7,7 +7,7 @@ const C_CHUNKS = 0u; const C_SOLID = 1u; const C_LEAF = 2u; const C_REJECTED = 3
 const C_SOLID_IDX = 4u; const C_LEAF_IDX = 5u;
 // Where the first round stopped, so the second draws only what it added.
 const C_SOLID_FROM = 6u; const C_LEAF_FROM = 7u; const C_SOLID_IDX_FROM = 8u; const C_LEAF_IDX_FROM = 9u;
-struct Caps { chunks: u32, visible: u32, indices: u32, instances: u32, hidden: u32, /** 1: the view has jumped, nothing fades */ cut: u32, /** seconds since the last frame */ dt: f32, /** 1: the flight goes backwards */ back: u32 }
+struct Caps { chunks: u32, visible: u32, indices: u32, instances: u32, hidden: u32, /** 1: the view has jumped, nothing fades */ cut: u32, /** seconds since the last frame */ dt: f32, /** 1: the flight goes backwards */ back: u32, /** corners of triangles for solid things; the leaves' come after them */ solid: u32 }
 // One dispatch takes at most 65535 groups along a side; the runs of a wide view are more, so they go in rows. The last row is
 // filled up with idle groups, so a row is short: with rows of 65535 the next cluster after that cost 0.2 ms.
 const ROW = 2048u;
@@ -191,11 +191,11 @@ fn dispatch(at: u32, n: u32) { a[at] = min(n, ROW); a[at + 1u] = (n + ROW - 1u) 
   dispatch(8u, min(c[C_LEAF], caps.visible) - min(c[C_LEAF_FROM], caps.visible));
 }
 @compute @workgroup_size(1) fn draws() {
-  let half = caps.indices / 2u;
-  let s = min(c[C_SOLID_IDX], half); let sf = min(c[C_SOLID_IDX_FROM], half);
-  let l = min(c[C_LEAF_IDX], half); let lf = min(c[C_LEAF_IDX_FROM], half);
+  let leaves = caps.indices - caps.solid;
+  let s = min(c[C_SOLID_IDX], caps.solid); let sf = min(c[C_SOLID_IDX_FROM], caps.solid);
+  let l = min(c[C_LEAF_IDX], leaves); let lf = min(c[C_LEAF_IDX_FROM], leaves);
   a[16] = s - sf; a[17] = 1u; a[18] = sf; a[19] = 0u; a[20] = 0u;
-  a[24] = l - lf; a[25] = 1u; a[26] = half + lf; a[27] = 0u; a[28] = 0u;
+  a[24] = l - lf; a[25] = 1u; a[26] = caps.solid + lf; a[27] = 0u; a[28] = 0u;
 }
 @compute @workgroup_size(1) fn second() {
   c[C_SOLID_FROM] = c[C_SOLID]; c[C_LEAF_FROM] = c[C_LEAF];
@@ -258,9 +258,8 @@ var<workgroup> base: u32;
   }
   let start = workgroupUniformLoad(&base);
   let count = atomicLoad(&n);
-  let half = caps.indices / 2u;
-  if (start + count * 3u > half) { return; }
-  let shift = select(0u, half, LEAF);
+  if (start + count * 3u > select(caps.solid, caps.indices - caps.solid, LEAF)) { return; }
+  let shift = select(0u, caps.solid, LEAF);
   for (var t = i; t < count; t += 64u) {
     let tri = kept[t];
     let at = shift + start + t * 3u;

@@ -58,6 +58,8 @@ export interface SceneHandle {
   warm?(): void;
   /** Something is downloading. */
   loading(): boolean;
+  /** MB on the graphics card, where the scene counts them. */
+  cardMB?(): number;
   /** False: this tier needs a new scene (the page takes this one down and makes another). */
   setTier(tier: Tier, picked: boolean): boolean;
 }

@@ -316,6 +316,8 @@ visitor. Low has 0.3 MB of vertex room left.
 - The readers have no box. Ink soaks in from the side, the view turns the landmark clear of it (`src/lib/sect/reading-view.ts`),
   and the scene goes on beside the text. Why: `docs/decisions/README.md`, 2026-12-23.
 - A pond does not glow gold when its line in a reader is pointed at. It looked like paint.
+- The owner's phone closed the page ("A problem repeatedly occurred"). Low builds its shaders two at a time and trimmed, holds 90 MB
+  less, and a flight that was cut off opens as one page next time. The cause is likely, not proven: `phone-memory.md`.
 
 ## Next
 

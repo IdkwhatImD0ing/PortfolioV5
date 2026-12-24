@@ -423,10 +423,14 @@ export function keepPlan(current: MusicKey | null, dir: Direction, opening: Area
   return out.slice(0, Math.max(1, budget));
 }
 
-/** Phones and small-memory devices keep two decoded tracks (the current and the next), others three. */
+/**
+ * Decoded tracks to have at a time. A phone has the one that plays (and the one before it while they cross): its browser ends
+ * a page that takes too much memory (docs/scene/phone-memory.md). A computer with little memory has the next one too,
+ * others three.
+ */
 export function musicBudget(device: { deviceMemory?: number; coarse: boolean }): number {
-  const low = device.coarse || (device.deviceMemory !== undefined && device.deviceMemory <= 4);
-  return low ? 2 : 3;
+  if (device.coarse) return 1;
+  return device.deviceMemory !== undefined && device.deviceMemory <= 4 ? 2 : 3;
 }
 
 // --- the visitor -------------------------------------------------------------------------------------

@@ -204,8 +204,12 @@ function localStore(): Storage | null {
 
 const LOAD_FAILED = "The scene failed to load.";
 const CONTEXT_LOST = "The graphics card dropped the scene.";
+/** How often the page writes down how far the flight has come (ms). */
+const NOTE_MS = 3000;
+const stepName = (phase: Phase, store: { frame: number } | null) =>
+  phase === "ready" ? `flying at frame ${Math.round(store?.frame ?? 0)}` : phase === "loaded" ? "waiting for Enter" : phase === "assets" ? "loading the scene" : "loading";
 /** How many times a visit the sect loads again by itself after the graphics card dropped it... */
-const CONTEXT_RESTARTS = 2;
+const CONTEXT_RESTARTS = 1;
 /** ...and how long the error screen shows first (ms). */
 const CONTEXT_RESTART_DELAY_MS = 1500;
 /** The loading screen's label, and its live region's; a load for a new tier says "Switching to Low". */
@@ -529,13 +533,35 @@ export default function SectExperience({ start }: { start: SceneStart }) {
     window.location.reload();
     return true;
   }, [start]);
+  /**
+   * On a phone the graphics give out for want of memory, and the old scene takes more of it than the new one. So the page
+   * loads again as one page, with a link to try the flight again. Never the scene again by itself: Safari ends a page whose
+   * graphics process has died three times in half a minute. False on a computer, or when nothing can be remembered.
+   */
+  const land = useCallback(
+    (step: string): boolean => {
+      if (!start.mark.phoneFell(step, probe.coarse)) return false;
+      window.location.reload();
+      return true;
+    },
+    [start, probe],
+  );
   const onSceneFailed = useCallback(
     (e: unknown) => {
       console.error(e);
+      if (e instanceof CardTrouble && probe.coarse) {
+        // Whoever tries the flight again gets the old scene in this tab: this one would only fail the same way.
+        try {
+          giveUpNewScene(window.location.search, window.sessionStorage);
+        } catch {
+          // Not allowed here: then it is this one again.
+        }
+        if (land(`could not start (${e.message.slice(0, 80)})`)) return;
+      }
       if (e instanceof CardTrouble && switchToOldScene()) return;
       fail(LOAD_FAILED);
     },
-    [fail, switchToOldScene],
+    [fail, switchToOldScene, land, probe],
   );
 
   // The poster still behind the loading screen (the attribute shows it; the server's script may have
@@ -571,9 +597,28 @@ export default function SectExperience({ start }: { start: SceneStart }) {
     // Where the visitor was, or was flying to: loading again after this (by itself or by Reload on
     // the error screen) goes back there, as a tier change does.
     const { store: s, phase: p } = liveRef.current;
+    if (land(`graphics lost, ${stepName(p, s)}`)) return;
     if (p === "ready" && s) resume.current = { u: s.flight ? s.flight.toU : s.targetU, frame: s.frameOverride };
     fail(CONTEXT_LOST);
-  }, [fail]);
+  }, [fail, land]);
+
+  // How this flight goes, for the next visit (lib/sect/last-try.ts).
+  const flying = !load.suspended && phase !== "error" && phase !== "nowebgl";
+  useEffect(() => {
+    const { mark } = start;
+    mark.show(flying);
+    if (!flying) return;
+    const note = () => {
+      const { store: s, phase: p } = liveRef.current;
+      mark.step(stepName(p, s), sceneRef.current?.cardMB?.() ?? 0, p === "ready" && !document.hidden);
+    };
+    note();
+    const timer = window.setInterval(note, NOTE_MS);
+    return () => {
+      window.clearInterval(timer);
+      mark.show(false);
+    };
+  }, [start, flying]);
 
   /** Takes the scene down for a new load: the canvas goes, and the loading screen comes back. */
   const clearWorld = useCallback((label: string) => {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { flightHref, pageViewHref, POSTER_ATTR, POSTER_SCRIPT, posterStart, skippedNote, startView, startYaw, type NetworkHint } from "./content-start";
+import { mayFly, TRY_FORGET_MS, type LastTry } from "./last-try";
 import { POSTER_STILLS } from "./opening";
 
 /** Runs POSTER_SCRIPT against a fake page; the scene whose still it set, or null. */
-function runPosterScript(search: string, hash: string, net?: NetworkHint, card: { gpu?: object; failed?: boolean } = { gpu: {} }): string | null {
+function runPosterScript(search: string, hash: string, net?: NetworkHint, card: { gpu?: object; failed?: boolean; last?: Partial<LastTry>; phone?: boolean } = { gpu: {} }): string | null {
   const attrs = new Map<string, string>();
   const links: Record<string, string>[] = [];
   const document = {
@@ -15,7 +16,9 @@ function runPosterScript(search: string, hash: string, net?: NetworkHint, card: 
     head: { appendChild: (l: Record<string, string>) => links.push(l) },
   };
   const sessionStorage = { getItem: () => (card.failed ? "1" : null) };
-  Function("location", "navigator", "document", "sessionStorage", POSTER_SCRIPT)({ search, hash }, { connection: net, gpu: card.gpu }, document, sessionStorage);
+  const localStorage = { getItem: () => (card.last ? JSON.stringify(card.last) : null) };
+  const matchMedia = () => ({ matches: card.phone ?? false });
+  Function("location", "navigator", "document", "sessionStorage", "localStorage", "matchMedia", POSTER_SCRIPT)({ search, hash }, { connection: net, gpu: card.gpu }, document, sessionStorage, localStorage, matchMedia);
   // It preloads both stills of the scene that is coming, each for its own orientation (the browser fetches the matching one).
   const stills = POSTER_STILLS[attrs.get(POSTER_ATTR) as keyof typeof POSTER_STILLS];
   expect(links.map((l) => [l.rel, l.as, l.href, l.media])).toEqual(
@@ -86,6 +89,21 @@ describe("posterStart", () => {
   });
 });
 
+describe("the poster after a flight that was cut off", () => {
+  it("stays away exactly when the flight does", () => {
+    const now = Date.now();
+    for (const phone of [true, false])
+      for (const open of [true, false])
+        for (const again of [true, false])
+          for (const cut of [0, 1, 2])
+            for (const at of [now - 1000, now - TRY_FORGET_MS - 5000]) {
+              const last = { at, scene: "new", open, again, cut, step: "", mb: 0 } as const;
+              const flies = mayFly(now - at > TRY_FORGET_MS ? null : last, phone);
+              expect(runPosterScript("", "", undefined, { gpu: {}, last, phone }), JSON.stringify({ phone, ...last })).toBe(flies ? "new" : null);
+            }
+  });
+});
+
 describe("startView", () => {
   it("flies by default", () => {
     expect(startView("")).toEqual({ view: "flight" });
@@ -144,6 +162,7 @@ describe("startYaw", () => {
 describe("skippedNote", () => {
   it("says why the flight was skipped, with its size when known", () => {
     expect(skippedNote("asked", 22)).toBe("");
+    expect(skippedNote("cut-off", null)).toBe("The 3D flight quit on this device last time, so here's everything on one page.");
     expect(skippedNote("save-data", 19)).toBe("Your browser asked to save data, so the 3D flight (about 19 MB) was skipped.");
     expect(skippedNote("slow-network", 22)).toBe("Your connection looks slow, so the 3D flight (about 22 MB) was skipped.");
     expect(skippedNote("slow-network", null)).toBe("Your connection looks slow, so the 3D flight was skipped.");

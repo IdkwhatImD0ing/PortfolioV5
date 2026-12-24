@@ -1,0 +1,73 @@
+name: Safari memory
+
+# How much memory the flight takes in the real Safari, on one of GitHub's Macs (client/scripts/safari-memory.mjs,
+# docs/scene/phone-memory.md). An iPhone ends a page that takes too much, and nobody at a PC can see that.
+#
+# First it asks whether Safari can use WebGPU there at all: WebKit turned it off in virtual machines for a while. The visit
+# itself only runs when it can. Nothing leaves the runner but the downloads of the scene's files (Git LFS, about 100 MB,
+# kept in the cache until the scene changes).
+#
+# It runs when a branch changes the test or this file, and by hand from the Actions tab. A Mac may take a while to come free.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/safari-memory.yml"
+      - "client/scripts/safari-memory.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  visit:
+    name: A phone's visit in Safari
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Can Safari draw it here?
+        id: check
+        run: |
+          sw_vers
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString || true
+          defaults write -g WebKitAllowWebGPUOnVMs -bool YES || true
+          node scripts/safari-memory.mjs --check
+          node -e 'const n = require("./out/safari/check.json").last; console.log("draws=" + !!(n && n.device))' >> "$GITHUB_OUTPUT"
+      - name: The scene's files, from the cache
+        if: steps.check.outputs.draws == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: stage-low-${{ hashFiles('client/public/sect/stage/scene.json') }}
+      - name: The scene's files
+        if: steps.check.outputs.draws == 'true'
+        run: git lfs pull --include "client/public/sect/stage/low/**,client/public/sect/stage/tex/*1k*,client/public/sect/stage/*.bin,client/public/sect/stage/*light*"
+      - uses: pnpm/action-setup@v4
+        if: steps.check.outputs.draws == 'true'
+        with:
+          version: 10
+      - name: Build and start the page
+        if: steps.check.outputs.draws == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          nohup pnpm start --port 3000 > "$RUNNER_TEMP/site.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 1; done
+      - name: The visit
+        if: steps.check.outputs.draws == 'true'
+        run: node scripts/safari-memory.mjs --base http://127.0.0.1:3000 --label phone
+      - name: Keep what was counted
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-memory
+          path: client/out/safari
+          if-no-files-found: warn
+          retention-days: 14

@@ -319,8 +319,10 @@ export function SectMusic({
       const opening = s ? areaAtFrame(spans, s.frame) : null;
       // While the scene downloads, only the loading track does (the scene needs the bandwidth).
       // Once it has, the opening place's track loads behind the loading screen, ready for "Enter".
-      const load = loadPlan(cur, dir, opening).slice(0, busy ? 1 : 2);
-      engine.setPlan(cur, load, keepPlan(cur, dir, opening, budget));
+      // A phone has room for one song in the air, but for these two short ones as well before that.
+      const room = veil ? Math.max(2, budget) : budget;
+      const load = loadPlan(cur, dir, opening).slice(0, busy ? 1 : Math.min(2, room));
+      engine.setPlan(cur, load, keepPlan(cur, dir, opening, room));
     };
     choose.current = tick;
     tick();

@@ -25,13 +25,29 @@ export interface StageQuality {
   /** Fewer samples for soft shadows, mirrors and the darkening where surfaces meet (passes/lighting.ts LEAN). */
   lean: boolean;
   /** Room on the card, fixed when the stage is made (geo/geometry.ts GeometryCaps). */
-  room: { indices: number; chunks: number; visible: number; hidden: number };
+  room: { /** Corners of triangles, and how many of them are for solid things (the others are for leaves). */ indices: number; solid: number; chunks: number; visible: number; hidden: number };
   /** Sky, clouds and mist (passes/air.ts AIR). */
   air?: "high" | "medium" | "low";
   /** The part of the petals, birds and other small living things that is drawn, 0 to 1. */
   life?: number;
+  /**
+   * Set for devices with little memory (docs/scene/phone-memory.md). A phone's browser gives the page's graphics process
+   * about 300 MB, and shaders under construction are most of what is in there.
+   */
+  thrift?: Thrift;
   /** Cloth: small steps a second, and how far off it still moves, as a part of how far one sees it (passes/cloth.ts). */
   cloth?: { rate: number; share: number };
+}
+
+export interface Thrift {
+  /** Shaders built side by side. */
+  builds: number;
+  /** Pictures and packs unpacked or on their way to the card at one time. */
+  loads: number;
+  /** Threads that unpack them. */
+  workers: number;
+  /** Largest side of the pictures of walls, floors and rock. */
+  tiles: number;
 }
 
 export const HIGH: StageQuality = {
@@ -47,7 +63,7 @@ export const HIGH: StageQuality = {
   aniso: 8,
   lean: false,
   bumps: 1,
-  room: { indices: 24_000_000, chunks: 262_144, visible: 196_608, hidden: 262_144 },
+  room: { indices: 24_000_000, solid: 12_000_000, chunks: 262_144, visible: 196_608, hidden: 262_144 },
   air: "high",
   life: 1,
   cloth: { rate: 480, share: 1 },
@@ -77,11 +93,14 @@ export const LOW: StageQuality = {
   aniso: 2,
   lean: true,
   bumps: 0.5,
-  // Leaves need up to 1.55 million triangles at the steles and get half of this: with less, trees there stood bare.
-  room: { indices: 12_000_000, chunks: 98_304, visible: 65_536, hidden: 131_072 },
+  // Counted along the whole flight on three screens, for the lens and every shadow map. Leaves need up to 4.9 million corners
+  // (the lens at the steles, a phone held sideways): with less, trees there stood bare. Solid things need up to 2.02 million, and
+  // not in the lens but in the third shadow map, at the mission hall.
+  room: { indices: 8_400_000, solid: 2_700_000, chunks: 98_304, visible: 65_536, hidden: 131_072 },
   air: "low",
   life: 0.35,
   cloth: { rate: 240, share: 0.4 },
+  thrift: { builds: 2, loads: 3, workers: 2, tiles: 512 },
 };
 
 /** In which frame of its own round each map is drawn, so that as few as possible fall on one frame. */

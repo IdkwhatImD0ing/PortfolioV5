@@ -33,6 +33,7 @@ listed under "Kept beside the code".
 - [`scene/green-country.md`](scene/green-country.md): How are the forested mountains round the flight made and drawn?
 - [`scene/floating-islands.md`](scene/floating-islands.md): How are the floating islands made, and how do I place one so that it hangs in clear air?
 - [`scene/quality-levels.md`](scene/quality-levels.md): What do High, Medium and Low draw in the new scene, what do they cost, and what is only an estimate?
+- [`scene/phone-memory.md`](scene/phone-memory.md): Why did Safari close the flight on a phone, what are its limits, and what happens now when a flight is cut off?
 - [`scene/nine-stops-plan.md`](scene/nine-stops-plan.md): What is each of the other nine stops, what lights it, what moves, and who builds which part?
 - [`scene/stage-asset-credits.md`](scene/stage-asset-credits.md): Who made the scans, fonts and models in the new scene, and what must be credited on the site?
 - [`decisions/2026-12-21-own-webgpu-renderer.md`](decisions/2026-12-21-own-webgpu-renderer.md): Why our own WebGPU renderer, and what lost?

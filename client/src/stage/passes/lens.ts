@@ -155,14 +155,17 @@ export class Lens implements Pass {
     const add: GPUBlendState = { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "zero", dstFactor: "one" } };
     const f: GPUTextureFormat = gpu.has.rg11 ? "rg11b10ufloat" : "rgba16float";
     const on = (code: string, name: string) => code.replace(`${name}: bool = false`, `${name}: bool = true`);
-    [this.down0, this.down, this.up, this.finish, this.down0Life, this.finishLife] = await Promise.all([
-      fullscreen(gpu, on(DOWN, "FIRST"), [this.lBlur], [f], "glow first"),
+    // Where memory is short the ones for living things do both: laid over with nothing they draw the same.
+    const alone = <T,>(build: () => Promise<T>) => (gpu.thrift ? null : build());
+    const [down0, finish] = [alone(() => fullscreen(gpu, on(DOWN, "FIRST"), [this.lBlur], [f], "glow first")), alone(() => fullscreen(gpu, FINISH, [this.lFinish], [this.format], "finish"))];
+    [this.down, this.up, this.down0Life, this.finishLife] = await Promise.all([
       fullscreen(gpu, DOWN, [this.lBlur], [f], "glow down"),
       fullscreen(gpu, UP, [this.lBlur], [{ format: f, blend: add }], "glow up"),
-      fullscreen(gpu, FINISH, [this.lFinish], [this.format], "finish"),
       fullscreen(gpu, on(on(DOWN, "FIRST"), "LIFE"), [this.lBlur], [f], "glow first with life"),
       fullscreen(gpu, on(FINISH, "LIFE"), [this.lFinish], [this.format], "finish with life"),
     ]);
+    this.down0 = (await down0) ?? this.down0Life;
+    this.finish = (await finish) ?? this.finishLife;
   }
   resize(gpu: Gpu, t: Targets) {
     for (const l of this.levels) l.destroy();

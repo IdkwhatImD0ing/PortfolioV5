@@ -1590,3 +1590,18 @@ time (`client/src/stage/scene/sway.ts`). Stone lanterns stand still.
 
 **Why.** The owner asked whether they were meant to move. They were not moving, and in a scene where everything else goes with
 the wind that looked wrong.
+
+### 2026-12-23 · A phone that cannot hold the flight gets the page
+
+**Decided.** When a flight is cut off (the browser ended the page, or the graphics went away), the next load on a phone opens the
+portfolio as one page with a link to try the flight again. A computer gets a second flight first. The old scene is no longer
+the fallback on phones. Low also got lighter: shaders are trimmed and built two at a time, pictures of stone and wood are 512
+wide, one song is unpacked at a time.
+
+**Why.** The owner opened the preview on his phone: "I'm getting a problem repeatedly occurred on my phone". Safari had ended the
+page, loaded it again and ended it again. The page itself had a part in that: it restarted the scene twice when the graphics
+died, and Safari ends a page after the third death in half a minute. The old scene takes more than twice the memory of the
+new one. Which limit his phone hit is not proven, so the way out does not depend on it.
+
+**Where.** `client/src/lib/sect/last-try.ts` (the safety net), `thrift` in `client/src/stage/quality.ts` (the settings),
+`docs/scene/phone-memory.md` (limits, numbers, how to measure).

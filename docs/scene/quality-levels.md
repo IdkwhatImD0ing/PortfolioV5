@@ -11,7 +11,7 @@ place and no baked light yet; the last changes of that day (`new-renderer-log.md
 | For | graphics cards | chips built into laptops, small machines | phones, tablets, cards with little room |
 | Most pixels of the canvas | 5.2 million | 3.7 million | 1.6 million |
 | Drawn at (a side), then built up over time | 100% | 75% | 67% |
-| Textures | 2K | 2K | 1K, relief 512 |
+| Textures | 2K | 2K | stone and wood 512, relief 256; leaves 1K, relief 512 |
 | Geometry files | all detail | all detail | light copies (below) |
 | Detail may be off by, pixels | 1 | 1.5 | 4 (letters 1.2, leaves 1.5, cast figures 2.4) |
 | Sun shadow maps | 4 of 2048 | 4 of 1536 | 4 of 1024 |
@@ -59,19 +59,20 @@ Counted from every buffer and texture the renderer makes (`gpu/memory.ts`), in M
 
 | | High | Medium | Low |
 |---|---|---|---|
-| Textures of surfaces | 458 | 458 | 72 |
-| Geometry | 250 | 250 | 179 |
-| List of visible triangles | 96 | 96 | 24 |
+| Textures of surfaces | 458 | 458 | 28 |
+| Geometry | 250 | 250 | 201 |
+| List of visible triangles | 96 | 96 | 34 |
 | Shadow maps | 67 | 38 | 17 |
 | Pictures the size of the screen | 291 | 204 | 79 |
-| Sky, cloud, mist, probes and the rest | 162 | 98 | 64 |
-| **Together** | **1,324** | **1,144** | **435** |
+| Sky, cloud, mist, probes and the rest | 162 | 98 | 99 |
+| **Together** | **1,324** | **1,144** | **458** |
 
 High stays under its 1.5 GB. At the largest canvas (5.2 million pixels) the screen pictures grow by about 120 MB, to 1.45 GB,
 so there is little room left. The cheapest next cut is the list of visible triangles: 96 MB hold 24 million corners, and the
 fullest view seen needs 6.4 of the 12 million in its half.
 
-**Low misses its aim of 350 MB** by about 85. What would close the gap: letting go of packs far behind (the buffers only
+**Low misses its aim of 350 MB** by about 100. Its column was counted again on 23 December with the baked light in it, as a phone
+sees it (393 x 852 at 3); the day before, without that light, it was 435, and with it 544. `phone-memory.md` has what was cut. What would close the gap: letting go of packs far behind (the buffers only
 grow today, so it needs a list of free places), or vertices of 16 bytes in place of 24.
 
 ## The light copies for Low

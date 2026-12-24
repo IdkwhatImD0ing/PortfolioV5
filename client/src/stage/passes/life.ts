@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Gpu } from "../gpu/device";
-import { bind, layout, RENDERED, shader, texture } from "../gpu/make";
+import { bind, inTurn, layout, RENDERED, seldom, shader, texture, type Seldom } from "../gpu/make";
 import { viewBlock } from "../geo/layout";
 import { LIFE, type LifeEntry } from "../scene/life";
 import { flare } from "../scene/kicks";
@@ -71,7 +71,7 @@ export class Life implements Pass {
   private index: GPUBuffer;
   private job: GPUBuffer;
   private jobData = new Float32Array(LIFE_JOB_FLOATS);
-  private pipes!: Record<Way | "petal, touched", GPURenderPipeline>;
+  private pipes!: Record<Way | "petal, touched", Seldom<GPURenderPipeline>>;
   private l!: GPUBindGroupLayout;
   private group?: GPUBindGroup;
   private groupFor?: GPUTexture;
@@ -112,20 +112,28 @@ export class Life implements Pass {
     const at = gpu.device.createPipelineLayout({ bindGroupLayouts: [this.l] });
     // Light and cover are added up: the pictures of one thing share its pixels, and two things rarely do.
     const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one" };
-    const make = (label: string, code: string, vs: string, fs: string) => {
-      const program = shader(gpu, code, `life ${label}`);
-      return gpu.device.createRenderPipelineAsync({
-        label: `life ${label}`,
-        layout: at,
-        vertex: { module: program, entryPoint: vs },
-        fragment: { module: program, entryPoint: fs, targets: [{ format: FORMAT, blend: { color: add, alpha: add } }] },
-        primitive: { topology: "triangle-list", cullMode: "none" },
-      });
+    const make = (label: string, code: string, vs: string, fs: string) =>
+      seldom(gpu, () =>
+        inTurn(gpu, () => {
+          const program = shader(gpu, code, `life ${label}`);
+          return gpu.device.createRenderPipelineAsync({
+            label: `life ${label}`,
+            layout: at,
+            vertex: { module: program, entryPoint: vs },
+            fragment: { module: program, entryPoint: fs, targets: [{ format: FORMAT, blend: { color: add, alpha: add } }] },
+            primitive: { topology: "triangle-list", cullMode: "none" },
+          });
+        }),
+      );
+    this.pipes = {
+      petal: make("petal", petals(false), "petal", "solid"),
+      "petal, touched": make("petal, touched", petals(true), "petal", "solid"),
+      wing: make("wing", WINGS, "wing", "solid"),
+      glow: make("glow", GLOWS, "glow", "spot"),
+      smoke: make("smoke", SMOKE, "smoke", "wisp"),
+      lantern: make("lantern", LANTERNS, "lantern", "paper"),
     };
-    const [petal, touched, wing, glow, smoke, lantern] = await Promise.all([
-      make("petal", petals(false), "petal", "solid"), make("petal, touched", petals(true), "petal", "solid"), make("wing", WINGS, "wing", "solid"), make("glow", GLOWS, "glow", "spot"), make("smoke", SMOKE, "smoke", "wisp"), make("lantern", LANTERNS, "lantern", "paper"),
-    ]);
-    this.pipes = { petal, "petal, touched": touched, wing, glow, smoke, lantern };
+    await Promise.all(Object.values(this.pipes).map((p) => p.ready));
   }
 
   /** The picture is made when the first thing shows: a visit without any never pays for it. */
@@ -219,7 +227,10 @@ export class Life implements Pass {
     p.setIndexBuffer(this.index, "uint16");
     let pipe: Way | null = null;
     for (const r of runs) {
-      if (r.way !== pipe) p.setPipeline(this.pipes[(pipe = r.way) === "petal" && touch ? "petal, touched" : pipe]);
+      const built = this.pipes[r.way === "petal" && touch ? "petal, touched" : r.way].get();
+      if (!built) continue;
+      if (r.way !== pipe) p.setPipeline(built);
+      pipe = r.way;
       const subs = r.way === "petal" || r.way === "wing" ? SUBS : 1;
       const s = this.shapes.at[r.shape];
       p.drawIndexed(s.indices, r.count * subs, s.firstIndex, s.firstPoint, r.first * subs);

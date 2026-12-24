@@ -3,6 +3,7 @@
  * Opens the graphics card. Everything optional is asked for here, once, so the rest of the stage can
  * read `gpu.has.*` and never ask the browser again.
  */
+import type { Thrift } from "../quality";
 import { MemoryCount } from "./memory";
 
 export interface Gpu {
@@ -12,6 +13,8 @@ export interface Gpu {
   has: { bc: boolean; astc: boolean; f16: boolean; timestamps: boolean; rg11: boolean; depthClip: boolean; filter32: boolean };
   /** Turned on in the lab and in tests: labels, scopes and timers cost time a visitor should not pay. */
   debug: boolean;
+  /** Memory is short (quality.ts): set before anything is built. */
+  thrift?: Thrift;
   /** What is on the card, counted only with `debug`. */
   memory?: MemoryCount;
 }
