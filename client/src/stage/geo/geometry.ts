@@ -32,8 +32,9 @@ export interface GeometryCaps {
   clusters: number;
   meshes: number;
   instances: number;
-  /** Room for index values per view (three per triangle, half for solid things, half for leaves). */
+  /** Room for index values per view (three per triangle), and how much of it is for solid things: the leaves have the rest. */
   indices: number;
+  solid: number;
   /** Runs of up to 64 clusters. */
   chunks: number;
   /** Clusters in view, solid and leafy each. The middle of the flight looks over five stops at once and needs 94,000 on High. */
@@ -103,7 +104,7 @@ export class Geometry {
     this.spare = store("spare", 64);
     this.there = store("how much is there", Math.max(256, limits.instances * 4));
     this.movers = device.createBuffer({ label: "movers", size: MAX_MOVERS * 2 * 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.caps = device.createBuffer({ label: "caps", size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.caps = device.createBuffer({ label: "caps", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
   async prepare() {
@@ -171,7 +172,7 @@ export class Geometry {
 
   /** `cut`: the view has jumped, so things are there or not at once. `dt`: seconds since the last frame, for those that fade. `back`: the flight goes backwards. */
   writeCaps(cut: boolean, dt: number, back = false) {
-    const caps = new Uint32Array([this.limits.chunks, this.limits.visible, this.limits.indices, this.instances.used, this.limits.hidden, cut ? 1 : 0, 0, back ? 1 : 0]);
+    const caps = new Uint32Array([this.limits.chunks, this.limits.visible, this.limits.indices, this.instances.used, this.limits.hidden, cut ? 1 : 0, 0, back ? 1 : 0, this.limits.solid, 0, 0, 0]);
     new Float32Array(caps.buffer)[6] = dt;
     this.gpu.queue.writeBuffer(this.caps, 0, caps);
   }

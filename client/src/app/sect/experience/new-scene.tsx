@@ -101,6 +101,7 @@ export default function NewScene(props: SceneViewProps) {
         }),
       settle: (frame, opening) => scene?.settle(frame, opening) ?? { frames: 0, chunks: [], leaving: 0, busy: ["scene"], gpu: "", late: [], lateMs: 0, arriving: [] },
       loading: () => scene?.loading() ?? true,
+      cardMB: () => scene?.cardMB() ?? 0,
       setTier(t, picked) {
         // Without a scene yet, the one being made takes it (above), unless its files are another tier's.
         if (scene ? !scene.setTier(t, picked) : files.small !== null && files.small !== (t === "low")) return false;

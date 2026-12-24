@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { POSTER_SCRIPT, SUMMARY_ID, startView, type NetworkHint, type StartReason } from "@/lib/sect/content-start";
+import { groundTry, mayFly, readTry } from "@/lib/sect/last-try";
 import { firstScene, newSceneAdapter } from "@/lib/sect/scene-choice";
 import { brushFont } from "./brush-font";
 import { startScene, type SceneStart } from "./experience/scene-start";
@@ -41,6 +42,18 @@ export function SectClient() {
     const v = startView(window.location.search, nav.connection);
     if (v.view === "page") {
       setStart(v);
+      return;
+    }
+    // The last flight here was cut off, by a browser short of memory most likely: the same again would end the same way.
+    let kept: Storage | null = null;
+    try {
+      kept = window.localStorage;
+    } catch {
+      // Not allowed here: then nothing is known of it.
+    }
+    if (!mayFly(readTry(kept, Date.now()), window.matchMedia("(pointer: coarse)").matches)) {
+      groundTry(kept, Date.now());
+      setStart({ view: "page", reason: "cut-off" });
       return;
     }
     importFlight().catch(() => {

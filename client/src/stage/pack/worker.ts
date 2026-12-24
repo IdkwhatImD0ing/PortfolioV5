@@ -1,10 +1,10 @@
 /// <reference lib="webworker" />
 import { MeshoptDecoder } from "meshoptimizer/decoder";
-import { PROBE_BYTES, unpackProbes, type ProbeGrid } from "../bake/volume";
+import { PROBE_BYTES, tighten, unpackProbes, type ProbeGrid } from "../bake/volume";
 import { decodePack, meshNames, unsqueeze, type PackBase, type VertexDecoder } from "./pack";
 
 /** Downloads and unpacks away from the page's own thread. */
-export type LoadJob = { id: number; kind: "pack"; url: string; base: PackBase } | { id: number; kind: "image"; url: string; size: number } | { id: number; kind: "bytes"; url: string } | { id: number; kind: "probes"; url: string; grids: ProbeGrid[]; all: ProbeGrid[] };
+export type LoadJob = { id: number; kind: "pack"; url: string; base: PackBase } | { id: number; kind: "image"; url: string; size: number } | { id: number; kind: "bytes"; url: string } | { id: number; kind: "probes"; url: string; grids: ProbeGrid[]; all: ProbeGrid[]; /** In half the bytes (rgb9e5ufloat). */ tight?: boolean };
 
 self.onmessage = async (e: MessageEvent<LoadJob>) => {
   const job = e.data;
@@ -27,7 +27,8 @@ self.onmessage = async (e: MessageEvent<LoadJob>) => {
       const raw = new Uint8Array(count * PROBE_BYTES);
       await MeshoptDecoder.ready;
       MeshoptDecoder.decodeVertexBuffer(raw, count, PROBE_BYTES, new Uint8Array(await unsqueeze(data)));
-      const probes = unpackProbes(raw, job.grids, job.all);
+      const loose = unpackProbes(raw, job.grids, job.all);
+      const probes = job.tight ? { sky: tighten(loose.sky), sun: tighten(loose.sun) } : loose;
       post({ bytes: data.byteLength, probes }, [probes.sky.buffer, probes.sun.buffer]);
     } else {
       const data = await res.arrayBuffer();

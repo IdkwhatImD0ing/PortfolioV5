@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Gpu } from "../../gpu/device";
-import { bind, compute, layout, STORED, texture } from "../../gpu/make";
+import { bind, compute, layout, seldom, STORED, texture, type Seldom } from "../../gpu/make";
 import type { Vec3 } from "../../gpu/math";
 import { viewBlock } from "../../geo/layout";
 import { DENTS, DENT_MAP, FURROW_ROW, FURROW_S, FURROWS } from "../../wgsl/air/dents";
@@ -26,7 +26,7 @@ export class Dents {
   private way = new Stroke(FURROWS, FURROW_S);
   private data = new Float32Array(4 + FURROWS * FURROW_ROW);
   private job: GPUBuffer;
-  private pipe!: GPUComputePipeline;
+  private pipe!: Seldom<GPUComputePipeline>;
   private group!: GPUBindGroup;
 
   constructor(private gpu: Gpu, private views: GPUBuffer, private env: GPUBuffer) {
@@ -35,8 +35,9 @@ export class Dents {
   }
   async prepare() {
     const l = layout(this.gpu, { 0: "uniform", 1: "uniform", 2: "uniform", 3: "store:rgba16float" }, GPUShaderStage.COMPUTE, "dents");
-    this.pipe = await compute(this.gpu, DENTS, [l], "dents");
+    this.pipe = seldom(this.gpu, () => compute(this.gpu, DENTS, [l], "dents"));
     this.group = bind(this.gpu, l, { 0: { buffer: this.views, size: viewBlock().size }, 1: this.env, 2: this.job, 3: this.map });
+    await this.pipe.ready;
   }
 
   /** The pointer is over this place of the sea, seen from `eye`. */
@@ -49,12 +50,14 @@ export class Dents {
     return this.way.settle(second).at(-1)?.to[1] ?? null;
   }
   encode({ enc, timers }: FrameContext) {
+    const pipe = this.pipe.get();
+    if (!pipe) return;
     const { rows } = this.way;
     this.data[0] = rows.length;
     rows.forEach((r, i) => this.data.set(furrowRow(r), 4 + i * FURROW_ROW));
     this.gpu.queue.writeBuffer(this.job, 0, this.data);
     const p = enc.beginComputePass({ label: "dents", timestampWrites: timers.pass("dents") });
-    p.setPipeline(this.pipe);
+    p.setPipeline(pipe);
     p.setBindGroup(0, this.group);
     p.dispatchWorkgroups(DENT_MAP.size[0] / 8, DENT_MAP.size[1] / 8);
     p.end();

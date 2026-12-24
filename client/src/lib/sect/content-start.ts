@@ -13,9 +13,11 @@
 
 import { wrapYaw } from "./free-look";
 import { POSTER_STILLS } from "./opening";
+import { TRY_FORGET_MS, TRY_KEY } from "./last-try";
 import { askedScene, DEFAULT_SCENE, GAVE_UP, type SceneKind } from "./scene-choice";
 
-export type StartReason = "asked" | "save-data" | "slow-network";
+/** "cut-off": the last flight did not end by the visitor's leaving (last-try.ts). */
+export type StartReason = "asked" | "save-data" | "slow-network" | "cut-off";
 
 export type StartView = { view: "flight" } | { view: "page"; reason: StartReason };
 
@@ -72,10 +74,10 @@ export function posterStart(search: string, hash: string, net?: NetworkHint | nu
  * own scripts come seconds later on a phone): it sets POSTER_ATTR on <html>, so the loading screen's
  * poster shows from the first paint, and preloads the still for the screen's orientation (the
  * browser fetches only the one whose media matches). Without WebGPU, or on a card that failed at the new scene in this
- * tab, it is the old scene's still at once. The flight then keeps the attribute in step
+ * tab, it is the old scene's still at once; where the last flight was cut off, none (last-try.ts mayFly). The flight then keeps the attribute in step
  * with its own decision (sect-experience.tsx). Plain ES5, and it never throws.
  */
-export const POSTER_SCRIPT = `(function(){try{var p=new URLSearchParams(location.search),v=(p.get("view")||"").trim().toLowerCase(),f=${JSON.stringify(FLIGHT_OPTIONS)},e=${JSON.stringify(ELSEWHERE_OPTIONS)},has=function(k){return p.has(k)};if(v==="page"||location.hash.replace(/^#/,"")!=="")return;if(v!=="flight"&&v!=="3d"&&!f.some(has)){var n=navigator.connection;if(n&&(n.saveData||/^(slow-2g|2g)$/i.test(n.effectiveType||"")))return}if(e.some(has))return;var s=(p.get("set")||"").trim().toLowerCase();if(s!==""&&s!=="full")return;var c=(p.get("scene")||"").trim().toLowerCase();if(c!=="new"&&c!=="old"){c=${JSON.stringify(DEFAULT_SCENE)};try{if(sessionStorage.getItem(${JSON.stringify(GAVE_UP)})==="1")c="old"}catch(y){}}if(!navigator.gpu)c="old";var t=${JSON.stringify(POSTER_STILLS)}[c];if(!t)return;document.documentElement.setAttribute(${JSON.stringify(POSTER_ATTR)},c);[[t.landscape,"landscape"],[t.portrait,"portrait"]].forEach(function(i){var l=document.createElement("link");l.rel="preload";l.as="image";l.href=i[0];l.media="(orientation: "+i[1]+")";l.setAttribute("fetchpriority","high");document.head.appendChild(l)})}catch(x){}})();`;
+export const POSTER_SCRIPT = `(function(){try{var p=new URLSearchParams(location.search),v=(p.get("view")||"").trim().toLowerCase(),f=${JSON.stringify(FLIGHT_OPTIONS)},e=${JSON.stringify(ELSEWHERE_OPTIONS)},has=function(k){return p.has(k)};if(v==="page"||location.hash.replace(/^#/,"")!=="")return;if(v!=="flight"&&v!=="3d"&&!f.some(has)){var n=navigator.connection;if(n&&(n.saveData||/^(slow-2g|2g)$/i.test(n.effectiveType||"")))return}if(e.some(has))return;try{var k=JSON.parse(localStorage.getItem(${JSON.stringify(TRY_KEY)}));if(k&&Date.now()-k.at<=${TRY_FORGET_MS}&&!(k.again&&!k.open)&&k.cut+(k.open?1:0)>=(matchMedia("(pointer: coarse)").matches?1:2))return}catch(w){}var s=(p.get("set")||"").trim().toLowerCase();if(s!==""&&s!=="full")return;var c=(p.get("scene")||"").trim().toLowerCase();if(c!=="new"&&c!=="old"){c=${JSON.stringify(DEFAULT_SCENE)};try{if(sessionStorage.getItem(${JSON.stringify(GAVE_UP)})==="1")c="old"}catch(y){}}if(!navigator.gpu)c="old";var t=${JSON.stringify(POSTER_STILLS)}[c];if(!t)return;document.documentElement.setAttribute(${JSON.stringify(POSTER_ATTR)},c);[[t.landscape,"landscape"],[t.portrait,"portrait"]].forEach(function(i){var l=document.createElement("link");l.rel="preload";l.as="image";l.href=i[0];l.media="(orientation: "+i[1]+")";l.setAttribute("fetchpriority","high");document.head.appendChild(l)})}catch(x){}})();`;
 
 /**
  * The page view's line on why the flight was skipped for the visitor (empty when they asked for the
@@ -83,6 +85,7 @@ export const POSTER_SCRIPT = `(function(){try{var p=new URLSearchParams(location
  */
 export function skippedNote(reason: StartReason, megabytes: number | null): string {
   if (reason === "asked") return "";
+  if (reason === "cut-off") return "The 3D flight quit on this device last time, so here's everything on one page.";
   const size = megabytes !== null ? ` (about ${megabytes} MB)` : "";
   return reason === "save-data"
     ? `Your browser asked to save data, so the 3D flight${size} was skipped.`

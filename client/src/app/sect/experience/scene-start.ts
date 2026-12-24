@@ -4,6 +4,7 @@
  * downloads one of them. No renderer in here.
  */
 import { fetchUrl, parseCameraData, parseClouds, parseFlyerPath, parseManifest, parseMeta, resolveAsset } from "@/lib/sect/parse";
+import { FlightMark } from "@/lib/sect/last-try";
 import { fetchJson } from "@/lib/sect/retry";
 import { parseSectParams, readTierChoice, resolveTier, sectAssetBase } from "@/lib/sect/runtime";
 import { onlyLow, STAGE_SET, stageTier, type AdapterLike, type SceneKind } from "@/lib/sect/scene-choice";
@@ -13,6 +14,8 @@ import type { NewSceneData, OldSceneData, Probe, SceneData, SceneModule } from "
 
 export interface SceneStart {
   kind: SceneKind;
+  /** Tells the next visit how this flight went (lib/sect/last-try.ts). */
+  mark: FlightMark;
   /** What the WebGPU adapter said about the machine; null: the page asks WebGL (the old scene). */
   probe: Probe | null;
   /** The scene's component. After a failed download the next call tries again. */
@@ -81,6 +84,21 @@ export function startScene(kind: SceneKind, adapter: AdapterLike | null): SceneS
   const load = (signal: AbortSignal): Promise<SceneData> => (kind === "new" ? newFiles(base, atTop, low(), signal) : oldFiles(base, params.flyer, signal));
   const importView = (): Promise<SceneModule> => (kind === "new" ? import("./new-scene") : import("./old-scene"));
 
+  let kept: Storage | null = null;
+  try {
+    kept = window.localStorage;
+  } catch {
+    // Not allowed here: then the next visit knows nothing.
+  }
+  // Before the first download: the browser may end the page at any point from here on.
+  const mark = new FlightMark(kept, kind);
+  // From the first moment: a visitor who leaves while the page's code is still coming has seen no crash.
+  const look = () => mark.look(!document.hidden);
+  look();
+  document.addEventListener("visibilitychange", look);
+  window.addEventListener("pageshow", look);
+  window.addEventListener("pagehide", () => mark.look(false));
+
   let view: Promise<SceneModule> | null = importView();
   view.catch(() => {});
   const earlyStop = new AbortController();
@@ -89,6 +107,7 @@ export function startScene(kind: SceneKind, adapter: AdapterLike | null): SceneS
 
   return {
     kind,
+    mark,
     probe,
     view() {
       const now = (view ??= importView());

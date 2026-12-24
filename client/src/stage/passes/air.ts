@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Gpu } from "../gpu/device";
-import { bind, compute, fullscreen, layout, STORED, texture } from "../gpu/make";
+import { bind, compute, fullscreen, layout, seldom, STORED, texture, type Seldom } from "../gpu/make";
 import { viewBlock } from "../geo/layout";
 import { cloudMarch, CLOUD_RESOLVE, COMPOSE, MIST_FILL, MIST_SUM } from "../wgsl/air/march";
 import { Atmosphere } from "./air/atmosphere";
@@ -74,7 +74,7 @@ export class Air implements Pass {
   private compare: GPUSampler;
   private moon: GPUTexture;
   private job: GPUBuffer;
-  private pipes!: { fill: GPUComputePipeline; sum: GPUComputePipeline; march: GPUComputePipeline; dented: GPUComputePipeline; resolve: GPUComputePipeline; compose: GPURenderPipeline };
+  private pipes!: { fill: GPUComputePipeline; sum: GPUComputePipeline; march: GPUComputePipeline; dented: Seldom<GPUComputePipeline>; resolve: GPUComputePipeline; compose: GPURenderPipeline };
   private l!: Record<"fill" | "sum" | "march" | "resolve" | "compose" | "clouds", GPUBindGroupLayout>;
   private mist: GPUTexture[] = [];
   private cells!: [number, number, number];
@@ -139,11 +139,11 @@ export class Air implements Pass {
       compose: layout(gpu, { 0: u, 1: u, 2: u, 3: "depth", 4: "tex-3d", 5: "tex", 6: "tex-raw", 7: "tex", 8: "tex", 9: "tex", 10: "tex" }, F, "air"),
     };
     const over: GPUBlendState = { color: { srcFactor: "one", dstFactor: "src-alpha" }, alpha: { srcFactor: "zero", dstFactor: "one" } };
-    const [fill, sum, march, dented, resolve, compose] = await Promise.all([
+    const dented = seldom(gpu, () => compute(gpu, cloudMarch(true), [this.l.march, this.l.clouds], "cloud march, dented"));
+    const [fill, sum, march, resolve, compose] = await Promise.all([
       compute(gpu, MIST_FILL, [this.l.fill, this.l.clouds], "mist"),
       compute(gpu, MIST_SUM, [this.l.sum], "mist sum"),
       compute(gpu, cloudMarch(false), [this.l.march, this.l.clouds], "cloud march"),
-      compute(gpu, cloudMarch(true), [this.l.march, this.l.clouds], "cloud march, dented"),
       compute(gpu, CLOUD_RESOLVE, [this.l.resolve, this.l.clouds], "cloud resolve"),
       fullscreen(gpu, COMPOSE, [this.l.compose, this.l.clouds], [{ format: "rgba16float", blend: over }], "air"),
       this.atmosphere.prepare(this.clamp),
@@ -151,6 +151,7 @@ export class Air implements Pass {
       this.pour.prepare(this.maps.rock, this.maps.noise, this.wrap, this.clamp, this.l.clouds),
       this.readMoon(),
       this.dents.prepare(),
+      dented.ready,
       this.heaps.prepare(this.maps.noise, this.wrap),
     ]);
     this.pipes = { fill, sum, march, dented, resolve, compose };
@@ -260,7 +261,7 @@ export class Air implements Pass {
       [this.pipes.fill, this.gFill[i], Math.ceil(mx / 8), Math.ceil(my / 8), Math.ceil(mz / 4)],
       [this.pipes.sum, this.gSum[i], Math.ceil(mx / 8), Math.ceil(my / 8), 1],
     ]);
-    run("cloud march", [[this.dented ? this.pipes.dented : this.pipes.march, this.gMarch, Math.ceil(w / 16), Math.ceil(h / 16), 1]]);
+    run("cloud march", [[(this.dented && this.pipes.dented.get()) || this.pipes.march, this.gMarch, Math.ceil(w / 16), Math.ceil(h / 16), 1]]);
     run("cloud resolve", [[this.pipes.resolve, this.gResolve[i], Math.ceil(w / 8), Math.ceil(h / 8), 1]]);
     const p = enc.beginRenderPass({ label: "air", colorAttachments: [{ view: this.targets!.hdr.createView(), loadOp: "load", storeOp: "store" }], timestampWrites: timers.pass("air") });
     p.setPipeline(this.pipes.compose);

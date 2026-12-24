@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import type { Gpu } from "../gpu/device";
 import type { Vec3 } from "../gpu/math";
-import { bind, layout, RENDERED, shader, texture } from "../gpu/make";
+import { bind, inTurn, layout, RENDERED, seldom, shader, texture, type Seldom } from "../gpu/make";
 import { viewBlock } from "../geo/layout";
 import { FX, type FxEntry, type Qi } from "../scene/fx";
 import { fxKick } from "../scene/kicks";
@@ -101,6 +101,11 @@ export interface FxLook {
 
 type Pipe = "fall" | "flame" | "dome" | "puff" | "bow" | "qi" | "grit";
 
+/** Smoke, spray and the rainbow: drawn at half size and laid over the scene. */
+const isSoft = (e: FxEntry) => e.kind === "column" || e.kind === "blast" || e.kind === "bank" || e.kind === "bow";
+/** The pipelines that draw it. */
+const pipesOf = (e: FxEntry): (Pipe | "over")[] => (e.kind === "qi" ? ["qi", "grit"] : isSoft(e) ? [e.kind === "bow" ? "bow" : "puff", "over"] : [e.kind as Pipe]);
+
 /**
  * Falling water, fire, smoke, steam, spray, the dome and the rainbow. Laid over the lit picture before the smoothing over
  * time, so that whatever stands in front of them has smooth edges and wet ground mirrors them. A second small picture
@@ -126,7 +131,7 @@ export class Fx implements Pass {
   private jobSoft: GPUBuffer;
   private data = new Float32Array(FX_JOB_FLOATS);
   private boxes: FxBox[];
-  private pipes!: Record<Pipe | "over", GPURenderPipeline>;
+  private pipes!: Record<Pipe | "over", Seldom<GPURenderPipeline>>;
   private l!: GPUBindGroupLayout;
   private lSoft!: GPUBindGroupLayout;
   private group?: GPUBindGroup;
@@ -179,34 +184,43 @@ export class Fx implements Pass {
     ];
     const half: GPUColorTargetState[] = [0, 1].map(() => ({ format: LIT, blend: { color: over, alpha: over } }));
     const at = gpu.device.createPipelineLayout({ bindGroupLayouts: [this.l] });
-    const programs = { fall: shader(gpu, FALL, "fall"), flame: shader(gpu, FLAME, "flame"), dome: shader(gpu, DOME, "dome"), puff: shader(gpu, PUFF, "puff"), qi: shader(gpu, QI, "qi") };
-    const make = (name: Pipe, module: GPUShaderModule, targets: GPUColorTargetState[], [vs, fs] = ["box", name as string]) =>
-      gpu.device.createRenderPipelineAsync({
-        label: `effects ${name}`,
-        layout: at,
-        vertex: { module, entryPoint: vs },
-        fragment: { module, entryPoint: fs, targets },
-        // A box shows its far sides. A ribbon is a list of loose triangles, seen from both sides.
-        primitive: { topology: name === "qi" ? "triangle-list" : "triangle-strip", cullMode: vs === "box" ? "front" : "none" },
-      });
-    const lay = shader(gpu, FX_OVER, "effects over");
-    const [fall, flame, dome, puff, bow, qi, grit, last] = await Promise.all([
-      make("fall", programs.fall, onScene),
-      make("flame", programs.flame, onScene),
-      make("dome", programs.dome, onScene),
-      make("puff", programs.puff, half),
-      make("bow", programs.puff, half),
-      make("qi", programs.qi, onScene, ["silk", "thread"]),
-      make("grit", programs.qi, onScene, ["grit", "grain"]),
-      gpu.device.createRenderPipelineAsync({
-        label: "effects over",
-        layout: gpu.device.createPipelineLayout({ bindGroupLayouts: [this.l, this.lSoft] }),
-        vertex: { module: lay, entryPoint: "screen" },
-        fragment: { module: lay, entryPoint: "over", targets: onScene },
-        primitive: { topology: "triangle-list" },
+    const make = (name: Pipe, code: string, targets: GPUColorTargetState[], [vs, fs] = ["box", name as string]) =>
+      seldom(gpu, () =>
+        inTurn(gpu, () => {
+          const program = shader(gpu, code, name, [vs, fs]);
+          return gpu.device.createRenderPipelineAsync({
+            label: `effects ${name}`,
+            layout: at,
+            vertex: { module: program, entryPoint: vs },
+            fragment: { module: program, entryPoint: fs, targets },
+            // A box shows its far sides. A ribbon is a list of loose triangles, seen from both sides.
+            primitive: { topology: name === "qi" ? "triangle-list" : "triangle-strip", cullMode: vs === "box" ? "front" : "none" },
+          });
+        }),
+      );
+    const last = seldom(gpu, () =>
+      inTurn(gpu, () => {
+        const program = shader(gpu, FX_OVER, "effects over");
+        return gpu.device.createRenderPipelineAsync({
+          label: "effects over",
+          layout: gpu.device.createPipelineLayout({ bindGroupLayouts: [this.l, this.lSoft] }),
+          vertex: { module: program, entryPoint: "screen" },
+          fragment: { module: program, entryPoint: "over", targets: onScene },
+          primitive: { topology: "triangle-list" },
+        });
       }),
-    ]);
-    this.pipes = { fall, flame, dome, puff, bow, qi, grit, over: last };
+    );
+    this.pipes = {
+      fall: make("fall", FALL, onScene),
+      flame: make("flame", FLAME, onScene),
+      dome: make("dome", DOME, onScene),
+      puff: make("puff", PUFF, half),
+      bow: make("bow", PUFF, half),
+      qi: make("qi", QI, onScene, ["silk", "thread"]),
+      grit: make("grit", QI, onScene, ["grit", "grain"]),
+      over: last,
+    };
+    await Promise.all(Object.values(this.pipes).map((p) => p.ready));
   }
 
   resize(gpu: Gpu, t: Targets) {
@@ -253,6 +267,8 @@ export class Fx implements Pass {
       const fade = !this.failed && (!only || only.includes(e.kind)) ? fxFade(e, at) : 0;
       live[12 + i * 4] = fade;
       if (fade <= 0) return;
+      // Asked for before it comes into view: where memory is short it is built only now.
+      for (const name of pipesOf(e)) this.pipes[name].get();
       // How far a stoked fire has flared up, or how a thread of books has flown.
       live.set(hands ? fxKick(e, hands) : [0, 0, 0], 13 + i * 4);
       const { mid, half } = this.boxes[i];
@@ -271,7 +287,6 @@ export class Fx implements Pass {
     const wl = Math.hypot(wx, wz) || 1;
     live.set([wx / wl, wz / wl, strength / RESTING_WIND, seconds, 1, moment.lamps, steps, passed, this.look.wheel ?? seconds]);
     this.gpu.queue.writeBuffer(this.job, 0, live, 0, 12 + this.table.length * 4);
-    const isSoft = (e: FxEntry) => e.kind === "column" || e.kind === "blast" || e.kind === "bank" || e.kind === "bow";
     const soft = seen.filter((s) => isSoft(s.e));
     const crisp = seen.filter((s) => !isSoft(s.e) && s.e.kind !== "qi");
     const qi = seen.filter((s) => s.e.kind === "qi");
@@ -280,10 +295,13 @@ export class Fx implements Pass {
       for (const s of qi) {
         const { books } = s.e as Qi;
         if (books && !front) continue;
-        p.setPipeline(this.pipes.qi);
+        const silk = this.pipes.qi.get();
+        const grit = this.pipes.grit.get();
+        if (!silk || !grit) continue;
+        p.setPipeline(silk);
         for (const r of books ? [RIBBONS.page] : [RIBBONS.stream, RIBBONS.wake, RIBBONS.rise]) p.draw(r.along * r.across * (steps < 1 ? 3 : 6), r.count, 0, (2 * s.i + (front ? 1 : 0)) * QI_STRIDE + r.first);
         if (books) continue;
-        p.setPipeline(this.pipes.grit);
+        p.setPipeline(grit);
         p.draw(4, Math.round(GRIT * (steps < 1 ? 0.5 : 1)), 0, (2 * s.i + (front ? 1 : 0)) * 4096);
       }
     };
@@ -291,7 +309,10 @@ export class Fx implements Pass {
       let last: Pipe | null = null;
       for (const s of list) {
         const want = pipe(s.e);
-        if (want !== last) p.setPipeline(this.pipes[(last = want)]);
+        const built = this.pipes[want].get();
+        if (!built) continue;
+        if (want !== last) p.setPipeline(built);
+        last = want;
         p.draw(14, 1, 0, s.i);
       }
     };
@@ -320,8 +341,9 @@ export class Fx implements Pass {
     p.setBindGroup(0, this.group!);
     wind(p, false);
     draw(p, crisp, (e) => e.kind as Pipe);
-    if (soft.length) {
-      p.setPipeline(this.pipes.over);
+    const over = soft.length ? this.pipes.over.get() : undefined;
+    if (over) {
+      p.setPipeline(over);
       p.setBindGroup(1, this.gOver!);
       p.draw(3);
     }

@@ -81,6 +81,8 @@ export interface SectScene {
   easy(): boolean;
   /** Something is still downloading. */
   loading(): boolean;
+  /** What the scene holds on the card in MB, or 0 where nobody counts (gpu/memory.ts). */
+  cardMB(): number;
   /** False: this tier needs a new scene (the page disposes this one and makes another). */
   setTier(tier: Tier, picked: boolean): boolean;
   /** For window.__sect and the ?debug=1 readout. */
@@ -630,6 +632,10 @@ class StageScene implements SectScene {
     return this.opts.files.busy > 0;
   }
 
+  cardMB(): number {
+    return (this.stage.gpu.memory?.bytes ?? 0) / 1e6;
+  }
+
   setTier(tier: Tier, picked: boolean): boolean {
     this.picked = picked;
     if (this.opts.files.small !== null && this.opts.files.small !== (tier === "low")) return false;
@@ -688,6 +694,7 @@ export const createSectScene: CreateScene = async (canvas, opts) => {
   // Light files hold no more detail than Low draws, and a card that was given them for want of room can do no more.
   const tier: Tier = files.small ? "low" : opts.tier;
   const quality = structuredClone(TIER_LOOKS[tier].quality);
+  if (quality.thrift) index.sizes.tile = Math.min(index.sizes.tile, quality.thrift.tiles);
   const stage = await Stage.create(canvas, index, `${files.base}/`, { debug: opts.debug, quality }).catch((e: unknown) => {
     throw new CardTrouble(e instanceof Error ? e.message : String(e), { cause: e });
   });

@@ -10,6 +10,8 @@
  * On the card one grid is four slabs stacked along y (level, then lean x, y and z as 0.5 + 0.5 * lean), and
  * the grids stand behind each other along z.
  */
+import { rgb9e5 } from "../pack/pack";
+
 export interface ProbeGrid {
   min: [number, number, number];
   size: [number, number, number];
@@ -142,6 +144,18 @@ export function half(x: number): number {
 }
 
 /** Two rgba16float atlases (sky, sun) from the packed records, grid after grid, x fastest, then y, then z. `all`: the atlas they are part of, for its width and height. */
+/** Half floats of 0 and more, four to a cell (the fourth says nothing), as one word a cell: half the bytes, for cards with little room. */
+export function tighten(cells: Uint16Array): Uint32Array<ArrayBuffer> {
+  const out = new Uint32Array(cells.length / 4);
+  for (let i = 0; i < out.length; i++) out[i] = rgb9e5(unhalf(cells[i * 4]), unhalf(cells[i * 4 + 1]), unhalf(cells[i * 4 + 2]));
+  return out;
+}
+/** The number a half float of 0 and more stands for. */
+export const unhalf = (h: number) => {
+  const e = h >> 10;
+  return e ? (1 + (h & 1023) / 1024) * 2 ** (e - 15) : ((h & 1023) / 1024) * 2 ** -14;
+};
+
 export function unpackProbes(bytes: Uint8Array, grids: ProbeGrid[], all: ProbeGrid[] = grids): { sky: Uint16Array<ArrayBuffer>; sun: Uint16Array<ArrayBuffer> } {
   const { width, rows, height } = atlasOf(all);
   const a = { ...atlasOf(grids), width, rows, height };

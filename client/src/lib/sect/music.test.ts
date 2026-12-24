@@ -519,7 +519,8 @@ describe("what to load and keep", () => {
   });
 
   it("gives phones and small-memory devices a smaller budget", () => {
-    expect(musicBudget({ coarse: true, deviceMemory: 8 })).toBe(2);
+    expect(musicBudget({ coarse: true, deviceMemory: 8 })).toBe(1);
+    expect(musicBudget({ coarse: true })).toBe(1);
     expect(musicBudget({ coarse: false, deviceMemory: 4 })).toBe(2);
     expect(musicBudget({ coarse: false, deviceMemory: 8 })).toBe(3);
     expect(musicBudget({ coarse: false })).toBe(3);

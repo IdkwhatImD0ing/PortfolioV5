@@ -1,8 +1,9 @@
 /// <reference types="@webgpu/types" />
 import { gridUniforms, PROBE_FIELDS } from "./bake/volume";
 import { openGpu, type Gpu } from "./gpu/device";
+import { MemoryCount } from "./gpu/memory";
 import { Timers } from "./gpu/timers";
-import { bind, layout, RENDERED, shader, texture } from "./gpu/make";
+import { bind, inTurn, layout, RENDERED, shader, texture } from "./gpu/make";
 import { defineUniforms } from "./gpu/uniforms";
 import { cross, dot, invert, length, lookAlong, multiply, normalize, orthographic, perspective, planes, rotate, scale, sub, transform, viewMatrix, type Mat4, type Vec3 } from "./gpu/math";
 import { Geometry } from "./geo/geometry";
@@ -240,6 +241,8 @@ export class Stage {
       gpu.device.destroy();
       throw new Error(`this card's buffers end at ${Math.round(gpu.device.limits.maxStorageBufferBindingSize / 1048576)} MB and the scene needs ${Math.round(need / 1048576)}`);
     }
+    gpu.thrift = opts.quality?.thrift;
+    if (gpu.thrift) gpu.memory ??= new MemoryCount(gpu.device);
     const s = new Stage(gpu, canvas, index, base, opts.quality ?? HIGH);
     await s.prepare();
     return s;
@@ -253,8 +256,9 @@ export class Stage {
     this.lGeo = layout(gpu, { 0: "uniform+offset", 1: "read", 2: "read", 3: "read", 4: "read", 5: "read", 6: "read", 7: "uniform", 8: "tex-3d", 9: "tex-3d", 10: "sampler", 11: "uniform", 12: "read:vertex", 13: "tex", 14: "tex", 15: "sampler" }, V | F, "surface");
     this.lMat = layout(gpu, { 0: "read", 1: "tex-array", 2: "tex-array", 3: "tex-array", 4: "tex-array", 5: "tex-array", 6: "tex-array", 7: "sampler" }, F, "materials");
     this.lMatShadow = layout(gpu, { 0: "read", 5: "tex-array", 7: "sampler" }, F, "shadow materials");
-    const g = shader(gpu, GBUFFER, "surface");
-    const s = shader(gpu, SHADOW, "shadow");
+    // Each is made for the first of the three that share it.
+    let gbuffer: GPUShaderModule | undefined;
+    let shades: GPUShaderModule | undefined;
     const full = device.createPipelineLayout({ bindGroupLayouts: [this.lGeo, this.lMat] });
     const shadowLayout = device.createPipelineLayout({ bindGroupLayouts: [this.lGeo, this.lMatShadow] });
     const targets: GPUColorTargetState[] = [
@@ -264,22 +268,28 @@ export class Stage {
       { format: "rgba8unorm" },
     ];
     const surface = (label: string, entry: string, cull: GPUCullMode) =>
-      device.createRenderPipelineAsync({
-        label,
-        layout: full,
-        vertex: { module: g, entryPoint: "vs" },
-        fragment: { module: g, entryPoint: entry, targets },
-        primitive: { topology: "triangle-list", cullMode: cull },
-        depthStencil: { format: DEPTH, depthCompare: "greater", depthWriteEnabled: true },
+      inTurn(gpu, () => {
+        const program = (gbuffer ??= shader(gpu, GBUFFER, "surface"));
+        return device.createRenderPipelineAsync({
+          label,
+          layout: full,
+          vertex: { module: program, entryPoint: "vs" },
+          fragment: { module: program, entryPoint: entry, targets },
+          primitive: { topology: "triangle-list", cullMode: cull },
+          depthStencil: { format: DEPTH, depthCompare: "greater", depthWriteEnabled: true },
+        });
       });
     const cast = (label: string, vs: string, fs?: string) =>
-      device.createRenderPipelineAsync({
-        label,
-        layout: shadowLayout,
-        vertex: { module: s, entryPoint: vs },
-        fragment: fs ? { module: s, entryPoint: fs, targets: [] } : undefined,
-        primitive: { topology: "triangle-list", cullMode: "none" },
-        depthStencil: { format: DEPTH, depthCompare: "greater", depthWriteEnabled: true, depthBias: -2, depthBiasSlopeScale: -1.6 },
+      inTurn(gpu, () => {
+        const program = (shades ??= shader(gpu, SHADOW, "shadow"));
+        return device.createRenderPipelineAsync({
+          label,
+          layout: shadowLayout,
+          vertex: { module: program, entryPoint: vs },
+          fragment: fs ? { module: program, entryPoint: fs, targets: [] } : undefined,
+          primitive: { topology: "triangle-list", cullMode: "none" },
+          depthStencil: { format: DEPTH, depthCompare: "greater", depthWriteEnabled: true, depthBias: -2, depthBiasSlopeScale: -1.6 },
+        });
       });
     [this.pSolid, this.pSolidFading, this.pLeaf, this.pShadow, this.pShadowFading, this.pShadowLeaf] = await Promise.all([
       surface("solid", "fs", "none"),

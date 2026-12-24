@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Gpu } from "../gpu/device";
-import { bind, fullscreen, layout, RENDERED, texture } from "../gpu/make";
+import { bind, fullscreen, layout, RENDERED, seldom, texture, type Seldom } from "../gpu/make";
 import { viewBlock } from "../geo/layout";
 import { FULLSCREEN, LAMP_BUFFER_BYTES, LIGHTING, LIGHTING_ANSWERING, SCREEN_HEAD } from "../wgsl/light";
 import type { FrameContext, Pass, Targets } from "./frame";
@@ -99,7 +99,7 @@ export class Lighting implements Pass {
   last!: () => GPUTexture;
   private pShade!: GPURenderPipeline;
   private pLight!: GPURenderPipeline;
-  private pAnswering!: GPURenderPipeline;
+  private pAnswering!: Seldom<GPURenderPipeline>;
   /** Something that was tapped is not over yet (env.touched.y says the same to the shader). */
   answering = false;
   private lShade!: GPUBindGroupLayout;
@@ -124,10 +124,11 @@ export class Lighting implements Pass {
       "lighting",
     );
     const light = (code: string, label: string) => fullscreen(gpu, this.lean ? leaner(code, LEAN.light) : code, [this.lLight], ["rgba16float"], label);
-    [this.pShade, this.pLight, this.pAnswering] = await Promise.all([
+    this.pAnswering = seldom(gpu, () => light(LIGHTING_ANSWERING, "lighting, answering"));
+    [this.pShade, this.pLight] = await Promise.all([
       fullscreen(gpu, this.lean ? leaner(SHADE, LEAN.shade) : SHADE, [this.lShade], ["r8unorm"], "shade"),
       light(LIGHTING, "lighting"),
-      light(LIGHTING_ANSWERING, "lighting, answering"),
+      this.pAnswering.ready,
     ]);
   }
 
@@ -180,7 +181,7 @@ export class Lighting implements Pass {
       colorAttachments: [{ view: targets.hdr.createView(), loadOp: "clear", clearValue: [0, 0, 0, 1], storeOp: "store" }],
       timestampWrites: timers.pass("lighting"),
     });
-    p.setPipeline(this.answering ? this.pAnswering : this.pLight);
+    p.setPipeline((this.answering && this.pAnswering.get()) || this.pLight);
     p.setBindGroup(0, this.group(targets));
     p.draw(3);
     p.end();

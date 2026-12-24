@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { joinUp } from "../scene/joins";
 import { showsFrom } from "../scene/layout";
-import { atlasOf, type unpackProbes } from "../bake/volume";
+import { atlasOf } from "../bake/volume";
 import type { Gpu } from "../gpu/device";
 import type { Geometry } from "../geo/geometry";
 import type { MaterialDef, SceneIndex, TextureEntry } from "../scene/types";
@@ -9,7 +9,7 @@ import { MATERIAL_BYTES } from "../wgsl/surface";
 import type { DecodedPack, PackBase } from "./pack";
 import { TextureEncoder as Encoder, TextureSet, textureSide } from "./textures";
 
-type Answer = { id: number; bytes?: number; pack?: DecodedPack; names?: string[]; bitmap?: ImageBitmap; data?: ArrayBuffer; probes?: ReturnType<typeof unpackProbes>; error?: string };
+type Answer = { id: number; bytes?: number; pack?: DecodedPack; names?: string[]; bitmap?: ImageBitmap; data?: ArrayBuffer; probes?: Record<"sky" | "sun", Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>; error?: string };
 
 /** Brings files in off the page's thread and feeds them to the card in small steps. */
 export class Loader {
@@ -33,6 +33,9 @@ export class Loader {
   /** Work for the card, oldest first. */
   private queue: (() => void)[] = [];
   private bases = new Map<string, PackBase>();
+  /** Files being unpacked or waiting for the card, and those that may not begin yet (quality.ts Thrift.loads). */
+  private open = 0;
+  private outside: (() => void)[] = [];
 
   constructor(private gpu: Gpu, private index: SceneIndex, private base: string, private geometry: Geometry, private materials: GPUBuffer, /** Side of the relief as a part of the colours' side (quality.ts). */ bumps = 1) {
     this.encoder = new Encoder(gpu);
@@ -46,7 +49,7 @@ export class Loader {
 
   async prepare() {
     await this.encoder.prepare();
-    const n = Math.min(4, Math.max(2, (navigator.hardwareConcurrency ?? 4) - 2));
+    const n = this.gpu.thrift?.workers ?? Math.min(4, Math.max(2, (navigator.hardwareConcurrency ?? 4) - 2));
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       w.onmessage = (e: MessageEvent<Answer>) => {
@@ -71,6 +74,22 @@ export class Loader {
     return first.error ? once() : first;
   }
 
+  /**
+   * Runs `load` when it may begin. An unpacked file is many times its size and stays in memory until the card has it, and
+   * the unpacking is much faster than the card: without this they would all lie there at once.
+   */
+  private async inTurn<T>(load: () => Promise<T>): Promise<T> {
+    if (this.open >= (this.gpu.thrift?.loads ?? Infinity)) await new Promise<void>((go) => this.outside.push(go));
+    else this.open++;
+    try {
+      return await load();
+    } finally {
+      const next = this.outside.shift();
+      if (next) next();
+      else this.open--;
+    }
+  }
+
   private url = (file: string) => new URL(file, new URL(this.base, location.href)).href;
 
   /** Runs a few steps of waiting work. `budget` is milliseconds of this thread. */
@@ -90,7 +109,8 @@ export class Loader {
   async loadPack(id: string): Promise<void> {
     const entry = this.index.packs.find((p) => p.id === id);
     if (!entry || this.bases.has(id)) return;
-    if (entry.light) return this.loadLight(entry.file, entry.light);
+    const { light } = entry;
+    if (light) return this.inTurn(() => this.loadLight(entry.file, light));
     const g = this.geometry;
     const c = entry.counts;
     const base: PackBase = {
@@ -102,7 +122,12 @@ export class Loader {
       instances: g.instances.take(c.instances),
     };
     this.bases.set(id, base);
-    const a = await this.ask({ kind: "pack", url: this.url(entry.file), base });
+    return this.inTurn(() => this.bringPack(id, entry.file, base));
+  }
+
+  private async bringPack(id: string, file: string, base: PackBase): Promise<void> {
+    const g = this.geometry;
+    const a = await this.ask({ kind: "pack", url: this.url(file), base });
     if (a.error || !a.pack) {
       this.errors.push(a.error ?? `no data for ${id}`);
       return;
@@ -142,9 +167,8 @@ export class Loader {
   async loadTexture(t: TextureEntry): Promise<void> {
     const set = this.sets[t.set];
     await Promise.all(
-      (["color", "normal"] as const).map(async (kind) => {
+      (["color", "normal"] as const).filter((kind) => t[kind]).map((kind) => this.inTurn(async () => {
         const file = t[kind];
-        if (!file) return;
         const a = await this.ask({ kind: "image", url: this.url(file), size: set[kind].size });
         if (a.error || !a.bitmap) {
           this.errors.push(a.error ?? `no picture for ${t.name}`);
@@ -153,14 +177,15 @@ export class Loader {
         this.bytes += a.bytes ?? 0;
         const bitmap = a.bitmap;
         await new Promise<void>((resolve) => this.queue.push(...this.encoder.steps(bitmap, set[kind], t.layer), resolve));
-      }),
+      })),
     );
   }
 
   /** Probe light: one volume for the sky's part and one for the sun's bounce, all grids in each. It comes stop by stop. */
   private async loadLight(file: string, which: number[]): Promise<void> {
     const all = this.index.volume?.grids ?? [];
-    const a = await this.ask({ kind: "probes", url: this.url(file), grids: which.map((i) => all[i]), all });
+    const tight = !!this.gpu.thrift;
+    const a = await this.ask({ kind: "probes", url: this.url(file), grids: which.map((i) => all[i]), all, tight });
     if (a.error || !a.probes) {
       this.errors.push(a.error ?? `no light in ${file}`);
       return;
@@ -169,19 +194,20 @@ export class Loader {
     const { width, height, depth, z } = atlasOf(all);
     if (!this.volumeSky) {
       const make = (label: string) =>
-        this.gpu.device.createTexture({ label, size: [width, height, depth], dimension: "3d", format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        this.gpu.device.createTexture({ label, size: [width, height, depth], dimension: "3d", format: tight ? "rgb9e5ufloat" : "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
       this.volumeSky = make("probe sky");
       this.volumeSun = make("probe bounce");
       this.onVolume?.();
     }
     const { sky, sun } = a.probes;
+    const cell = tight ? 4 : 8;
     await new Promise<void>((resolve) => {
       let from = 0;
       for (const i of which) {
         const layers = all[i].dim[2];
-        const offset = from * width * height * 8;
+        const offset = from * width * height * cell;
         for (const [texture, data] of [[this.volumeSky!, sky], [this.volumeSun!, sun]] as const)
-          this.queue.push(() => this.gpu.queue.writeTexture({ texture, origin: [0, 0, z[i]] }, data, { offset, bytesPerRow: width * 8, rowsPerImage: height }, [width, height, layers]));
+          this.queue.push(() => this.gpu.queue.writeTexture({ texture, origin: [0, 0, z[i]] }, data, { offset, bytesPerRow: width * cell, rowsPerImage: height }, [width, height, layers]));
         from += layers;
       }
       this.queue.push(() => {

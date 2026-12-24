@@ -8,6 +8,7 @@ const TEXEL: Partial<Record<GPUTextureFormat, number>> = {
   bgra8unorm: 4,
   rgb10a2unorm: 4,
   rg11b10ufloat: 4,
+  rgb9e5ufloat: 4,
   r32float: 4,
   depth32float: 4,
   rg32float: 8,
