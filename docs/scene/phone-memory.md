@@ -3,8 +3,24 @@
 On 23 December 2026 the owner opened the preview on his phone and got Safari's "A problem repeatedly occurred". That is
 what Safari shows when it has ended a page, loaded it again and had to end it again. A page gets no word of it.
 
-**Not proven:** which limit his phone ran into. Nobody here has seen it happen, and Safari cannot be tried on this PC. What
-follows is what the limits are, what the flight did against them, and what was changed.
+**Not proven:** what his phone ran into. Nobody here has seen it happen, and Safari cannot be tried on this PC. What follows is
+what the limits are, what the flight did against them, and what was changed.
+
+The first runs in Safari itself, on 24 December, are below.
+
+## What Safari on GitHub's Macs says
+
+Those Macs are virtual machines, and their Safari (27.2) cannot handle pictures: a page with a line of text and a red box stays
+white on the screen, and a canvas gives no picture. So nothing there proves how the scene looks on a real Mac or iPhone.
+
+- The flight at Low goes to the summit on one load. The page takes 634 MB at most, the graphics process 48 MB: far below both
+  limits. The shaders build, and shapes, sky, clouds and light are drawn. The stone, wood and leaves are blank.
+- It lost all 88 pictures on their way from the worker to the page. WebKit's code allows that: no error, `null` in the picture's
+  place. Whether a real Safari ever does it is not known. The loader took it badly, though, in every browser: a pack that was
+  loading at that moment took the trouble for its own, and the visitor got "The scene failed to load." in place of the page view
+  (phone) or the old scene (computer).
+- Now a load tells its own asker what went wrong, and after the first lost picture the page unpacks them itself, four at a time
+  at most (`client/src/stage/pack/loader.ts`, `lost`).
 
 ## The limits
 
@@ -68,8 +84,8 @@ thing to ask for when a phone fails again.
 - `node scripts/phone-memory.mjs --base <page> --label <name>`: a phone's visit in Chrome on this PC. Good for before and after,
   not for what an iPhone will say.
 - `scripts/safari-memory.mjs`, run by `.github/workflows/safari-memory.yml` on one of GitHub's Macs: the real Safari. It asks first
-  whether Safari can use WebGPU in a virtual machine at all, which WebKit had turned off for a while. On 23 December no Mac came
-  free, so there is no answer yet.
+  whether Safari can use WebGPU in a virtual machine at all, which WebKit had turned off for a while. It can. It also
+  copies seven frames off the graphics card, since those Macs do not show them on the screen. The files are under the run on GitHub.
 - The iPhone in Apple's simulator gives no WebGPU adapter, so it is no help.
 
 ## If it still fails

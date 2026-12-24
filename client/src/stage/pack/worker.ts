@@ -2,6 +2,7 @@
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { PROBE_BYTES, tighten, unpackProbes, type ProbeGrid } from "../bake/volume";
 import { decodePack, meshNames, unsqueeze, type PackBase, type VertexDecoder } from "./pack";
+import { unpackPicture } from "./picture";
 
 /** Downloads and unpacks away from the page's own thread. */
 export type LoadJob = { id: number; kind: "pack"; url: string; base: PackBase } | { id: number; kind: "image"; url: string; size: number } | { id: number; kind: "bytes"; url: string } | { id: number; kind: "probes"; url: string; grids: ProbeGrid[]; all: ProbeGrid[]; /** In half the bytes (rgb9e5ufloat). */ tight?: boolean };
@@ -19,7 +20,7 @@ self.onmessage = async (e: MessageEvent<LoadJob>) => {
       post({ bytes: data.byteLength, pack: out, names: meshNames(whole) }, Object.values(out).map((v) => v.buffer));
     } else if (job.kind === "image") {
       const blob = await res.blob();
-      const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none", resizeWidth: job.size, resizeHeight: job.size, resizeQuality: "high" });
+      const bitmap = await unpackPicture(blob, job.size);
       post({ bytes: blob.size, bitmap }, [bitmap]);
     } else if (job.kind === "probes") {
       const data = await res.arrayBuffer();
