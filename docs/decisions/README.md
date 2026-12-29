@@ -1605,3 +1605,27 @@ new one. Which limit his phone hit is not proven, so the way out does not depend
 
 **Where.** `client/src/lib/sect/last-try.ts` (the safety net), `thrift` in `client/src/stage/quality.ts` (the settings),
 `docs/scene/phone-memory.md` (limits, numbers, how to measure).
+
+### 2026-12-28 · The map is painted anew from today's scene
+
+**Decided.** The map (`M`) has a new painting and a new dotted route. It keeps the first one's ink-scroll look, its red seal and its
+frame, so `world_to_uv` and the eleven seals did not move. The land is now what the flight shows: a chain of crags over the cloud,
+green ranges to both sides, and Ice-Fire Island as large as it is. Visitors without WebGPU see the same map over the old scene,
+whose land it no longer matches; the stops are in the same places there.
+
+**Why.** The owner: "we changed the sceneary so much now, is it time to regenerate the map?" The first painting (22 October) came
+from the old scene and showed one joined, wooded mountain. Its route missed the ways that stand now on four stretches: gate to
+mirror, mirror to forge, mission to library, abode to summit.
+
+**How, for the next time.** The first painting's recipe was never written down, so here is this one's:
+
+1. The scene drawn straight down in the lab, at frame 1260 with every pack shown, no petals, lamps or steam, and a high sun from
+   the upper left; the perspective taken out with `height.bin`, into the map's frame.
+2. The route from the numbers the ways were built with (`layout.ts`, `forge/way.py`, `summit/night_lights.mjs`), the bends of the
+   last three ways and the walks inside the stops traced on that picture.
+3. Repainted by GPT Image 2.5 Sunburst at 2048 x 3072, with the old map as the reference for style only. Nano Banana 3 pasted
+   pieces of the old land into the new one. The arena, the steles and the abode were corrected on small crops.
+4. The painting drifts by up to 14 px at 1536 high. It was moved back by a smooth warp fitted along the route; every stop now lies
+   within about 3 px.
+
+**Where.** `client/public/sect/map/` (`map.json` holds the route), `.github/readme/map.jpg`.
